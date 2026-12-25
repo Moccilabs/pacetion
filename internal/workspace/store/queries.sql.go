@@ -595,6 +595,40 @@ func (q *Queries) ListMemberWorkspaces(ctx context.Context, arg ListMemberWorksp
 	return items, nil
 }
 
+const listRoles = `-- name: ListRoles :many
+SELECT user_id, role FROM memberships WHERE workspace_id = $1 AND user_id = ANY ($2::uuid[])
+`
+
+type ListRolesParams struct {
+	WorkspaceID uuid.UUID
+	UserIds     []uuid.UUID
+}
+
+type ListRolesRow struct {
+	UserID uuid.UUID
+	Role   string
+}
+
+func (q *Queries) ListRoles(ctx context.Context, arg ListRolesParams) ([]ListRolesRow, error) {
+	rows, err := q.db.Query(ctx, listRoles, arg.WorkspaceID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRolesRow
+	for rows.Next() {
+		var i ListRolesRow
+		if err := rows.Scan(&i.UserID, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspacesToPurge = `-- name: ListWorkspacesToPurge :many
 SELECT id FROM workspaces WHERE archived_at <= now() - $1::interval
 `
@@ -721,6 +755,19 @@ type SetMemberRoleParams struct {
 func (q *Queries) SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error {
 	_, err := q.db.Exec(ctx, setMemberRole, arg.Role, arg.WorkspaceID, arg.UserID)
 	return err
+}
+
+const shareWorkspace = `-- name: ShareWorkspace :one
+SELECT id FROM workspaces WHERE id = $1 AND archived_at IS NULL FOR SHARE
+`
+
+// Roles cannot change until the transaction ends, because that needs LockWorkspace.
+// Several transactions can hold this at once. An archived workspace returns no row.
+func (q *Queries) ShareWorkspace(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, shareWorkspace, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const slugTaken = `-- name: SlugTaken :one

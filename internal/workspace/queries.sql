@@ -133,3 +133,11 @@ RETURNING expires_at;
 
 -- name: DeleteJoinLink :one
 DELETE FROM join_links WHERE workspace_id = @workspace_id RETURNING id;
+
+-- name: ShareWorkspace :one
+-- Roles cannot change until the transaction ends, because that needs LockWorkspace.
+-- Several transactions can hold this at once. An archived workspace returns no row.
+SELECT id FROM workspaces WHERE id = @id AND archived_at IS NULL FOR SHARE;
+
+-- name: ListRoles :many
+SELECT user_id, role FROM memberships WHERE workspace_id = @workspace_id AND user_id = ANY (sqlc.arg(user_ids)::uuid[]);

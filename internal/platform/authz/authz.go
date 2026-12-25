@@ -21,6 +21,16 @@ const (
 	WorkspaceDelete Permission = "workspace.delete"
 	// ProjectView allows seeing a project and what is in it.
 	ProjectView Permission = "project.view"
+	// ProjectViewOpen allows seeing every project that is not private.
+	ProjectViewOpen Permission = "project.view_open"
+	// ProjectCreate allows creating projects.
+	ProjectCreate Permission = "project.create"
+	// ProjectLead allows being the lead of a project.
+	ProjectLead Permission = "project.lead"
+	// ProjectManage allows changing the settings, statuses and people of a project, and archiving it.
+	ProjectManage Permission = "project.manage"
+	// LabelManage allows changing the labels that all projects share.
+	LabelManage Permission = "label.manage"
 	// MemberView allows seeing who belongs to the workspace.
 	MemberView Permission = "member.view"
 	// MemberManage allows inviting and removing people and changing their roles.
@@ -45,18 +55,35 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // Permissions that hold in the whole workspace. A role or permission that is not
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
-	Owner:  {WorkspaceView, WorkspaceManage, WorkspaceDelete, ProjectView, MemberView, MemberManage, OwnerManage},
-	Admin:  {WorkspaceView, WorkspaceManage, ProjectView, MemberView, MemberManage},
-	Member: {WorkspaceView, ProjectView, MemberView},
+	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
+		LabelManage, MemberView, MemberManage, OwnerManage},
+	Admin: {WorkspaceView, WorkspaceManage, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
+		LabelManage, MemberView, MemberManage},
+	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
 
-// Permissions a guest has inside the projects shared with them.
-var sharedProjectGrants = []Permission{ProjectView}
+var (
+	// projectGrants hold for everyone in the projects that they may see.
+	projectGrants = []Permission{ProjectView}
+	// leadGrants also hold for the lead of a project.
+	leadGrants = []Permission{ProjectManage}
+)
 
 // Grants returns the permissions that a role has in the whole workspace. Clients use
 // them to decide what to show; the server decides with Can.
 func Grants(role Role) []Permission { return slices.Clone(workspaceGrants[role]) }
+
+// GrantsIn returns the permissions that the actor has in one project, wherever they come from.
+func GrantsIn(actor Actor, resource Resource) []Permission {
+	granted := []Permission{}
+	for _, permission := range slices.Concat(projectGrants, leadGrants) {
+		if Can(actor, permission, resource) {
+			granted = append(granted, permission)
+		}
+	}
+	return granted
+}
 
 // ToManage returns the permission that is needed to give someone a role, or to change
 // or remove someone who has it.
@@ -69,10 +96,12 @@ func ToManage(role Role) Permission {
 
 // Actor is a user acting inside one workspace.
 type Actor struct {
-	UserID         uuid.UUID
-	WorkspaceID    uuid.UUID
-	Role           Role
-	SharedProjects []uuid.UUID // only used for guests
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+	Role        Role
+	// The projects that the actor may see, and those among them that they lead. Both stay
+	// empty for a role that has every permission in all projects anyway.
+	Projects, Leads []uuid.UUID
 }
 
 // Resource is what the actor wants to touch. ProjectID is empty for resources
@@ -114,8 +143,14 @@ func Scope(actor Actor, permission Permission) ProjectScope {
 	if slices.Contains(workspaceGrants[actor.Role], permission) {
 		return ProjectScope{All: true}
 	}
-	if actor.Role == Guest && slices.Contains(sharedProjectGrants, permission) {
-		return ProjectScope{Projects: slices.Clone(actor.SharedProjects)}
+	if _, known := workspaceGrants[actor.Role]; !known {
+		return ProjectScope{}
+	}
+	switch {
+	case slices.Contains(projectGrants, permission):
+		return ProjectScope{Projects: slices.Clone(actor.Projects)}
+	case slices.Contains(leadGrants, permission):
+		return ProjectScope{Projects: slices.Clone(actor.Leads)}
 	}
 	return ProjectScope{}
 }

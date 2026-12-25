@@ -1,11 +1,7 @@
-import { UserAdd01Icon } from "@hugeicons/core-free-icons";
-import { useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import type { User, Workspace } from "../../api/client";
 import { AppShell } from "../../components/app-shell";
-import { Button } from "../../components/button";
-import { can } from "../../roles";
-import { InviteModal } from "../members/invite-modal";
+import { InviteButton } from "../members/invite-button";
 
 type PageProps = {
   user: User;
@@ -19,21 +15,13 @@ type PageProps = {
 
 /** The frame of the settings pages. The members page has its own, because of its tabs. */
 export function SettingsPage({ user, workspace, title, description, aside, children }: PageProps) {
-  const navigate = useNavigate();
-  const [inviting, setInviting] = useState(false);
   return (
     <AppShell
       user={user}
       workspace={workspace}
       title={title}
       section="settings"
-      actions={
-        can(workspace, "member.manage") && (
-          <Button icon={UserAdd01Icon} onClick={() => setInviting(true)}>
-            Invite
-          </Button>
-        )
-      }
+      actions={<InviteButton workspace={workspace} />}
     >
       <title>{`${title} · ${workspace.name} · Pacetion`}</title>
       <div className="flex flex-col gap-1 border-b border-border px-4 pt-7 pb-5 lg:px-10">
@@ -44,16 +32,6 @@ export function SettingsPage({ user, workspace, title, description, aside, child
         <div className="flex min-w-0 flex-1 flex-col gap-6">{children}</div>
         <div className={`w-full shrink-0 xl:block xl:w-[272px] ${aside ? "" : "hidden"}`}>{aside}</div>
       </div>
-      {inviting && (
-        <InviteModal
-          workspace={workspace}
-          onClose={() => setInviting(false)}
-          onSent={() => {
-            setInviting(false);
-            void navigate({ to: "/$slug/settings/members", params: { slug: workspace.slug }, search: { tab: "invites" } });
-          }}
-        />
-      )}
     </AppShell>
   );
 }

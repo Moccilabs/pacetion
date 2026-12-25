@@ -1,18 +1,10 @@
-import { expect, type Page, test } from "@playwright/test";
-import { capture, heading, pacetion, password, runInOrder, serverLog, signIn, watch } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { capture, heading, pacetion, password, runInOrder, secondBrowser, serverLog, signIn } from "./helpers";
 
 runInOrder();
 
 const rafi = "rafi@company.com";
 const priya = "priya@company.com";
-
-/** Opens another browser. */
-async function secondBrowser(page: Page, baseURL: string, options: { colorScheme?: "dark" | "light" } = {}) {
-  const context = await page.context().browser()!.newContext({ baseURL, ...options });
-  const other = await context.newPage();
-  watch(other, baseURL);
-  return other;
-}
 
 test("two admins change the settings, and nobody's work gets lost", async ({ page, baseURL }) => {
   await signIn(page, rafi);

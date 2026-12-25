@@ -1,6 +1,7 @@
-import { infiniteQueryOptions, queryOptions, useQuery } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type { Role } from "../roles";
-import { api, ApiError } from "./client";
+import { api, ApiError, type Label } from "./client";
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -56,6 +57,15 @@ export const membersQuery = (slug: string, { search, role }: ListFilter) =>
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor,
   });
+
+/** Every member, however many pages that takes, for a choice among them. */
+export function useEveryone(slug: string) {
+  const { data, error, hasNextPage, isFetching, fetchNextPage } = useInfiniteQuery(membersQuery(slug, { search: "", role: "" }));
+  useEffect(() => {
+    if (hasNextPage && !isFetching && !error) void fetchNextPage();
+  }, [hasNextPage, isFetching, error, fetchNextPage]);
+  return { members: data?.pages.flatMap((page) => page.items) ?? [], error, isComplete: data !== undefined && !hasNextPage };
+}
 
 export const rolesQuery = (slug: string) =>
   queryOptions({
@@ -125,3 +135,53 @@ export const resetLinkQuery = (token: string) =>
 export function useSendsEmail(): boolean {
   return useQuery({ ...instanceQuery, staleTime: 60_000 }).data?.features.includes("email") ?? false;
 }
+
+export type ProjectFilter = { search?: string; lead?: string; manage?: boolean };
+
+/** The projects that the user sees, or only those whose settings they may change. */
+export const projectsQuery = (slug: string, { search = "", lead = "", manage = false }: ProjectFilter = {}) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "projects", slug, search, lead, manage],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { ...(search && { search }), ...(lead && { lead }), ...(manage && { manage }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** `project` is an ID, or any identifier that the project has or had. */
+export const projectQuery = (slug: string, project: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "project", slug, project],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/projects/{project}", { params: { path: { slug, project } }, signal })).data!,
+  });
+
+export const statusesQuery = (slug: string, project: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "project", slug, project, "statuses"],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/statuses", { params: { path: { slug, project } }, signal })).data!,
+  });
+
+export const projectMembersQuery = (slug: string, project: string, role: Role | "") =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "project", slug, project, "members", role],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(role && { role }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/members", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+export const labelsQuery = (slug: string, group: Label["group"], search: string) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "labels", slug, group, search],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { group, ...(search && { search }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/labels", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });

@@ -11,10 +11,17 @@ export const isOnline = (lastActiveAt: string | undefined, now = Date.now()) =>
 export function lastActive(at: string | undefined, now = Date.now()): string {
   if (at === undefined) return "Never";
   if (isOnline(at, now)) return "Online";
+  const ago = shortTimeAgo(at, now);
+  return ago === "yesterday" ? "Yesterday" : ago;
+}
+
+/** For narrow places, and after another word: "2h ago". */
+export function shortTimeAgo(at: string, now = Date.now()): string {
   const ago = now - Date.parse(at);
+  if (ago < minute) return "just now";
   if (ago < hour) return `${Math.floor(ago / minute)}m ago`;
   if (ago < day) return `${Math.floor(ago / hour)}h ago`;
-  if (ago < 2 * day) return "Yesterday";
+  if (ago < 2 * day) return "yesterday";
   if (ago < 7 * day) return `${Math.floor(ago / day)}d ago`;
   return `${Math.floor(ago / (7 * day))}w ago`;
 }

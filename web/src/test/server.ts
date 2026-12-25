@@ -1,7 +1,8 @@
 import { vi } from "vitest";
-import type { Instance, Invite, Member, Session, User, Workspace } from "../api/client";
+import type { Instance, Invite, Label, Member, Session, User, Workspace } from "../api/client";
+import { answerProjects, type FakeProject } from "./projects";
 
-type Answer = { status?: number; body?: unknown };
+export type Answer = { status?: number; body?: unknown };
 type Handler = (request: { url: URL; body: unknown }) => Answer | Promise<Answer>;
 
 export const rafi: User = {
@@ -15,9 +16,9 @@ export const rafi: User = {
   password_changed_at: "2026-12-25T00:00:00Z",
 };
 export const permissions = {
-  owner: ["workspace.view", "workspace.manage", "workspace.delete", "member.view", "member.manage", "owner.manage"],
-  admin: ["workspace.view", "workspace.manage", "member.view", "member.manage"],
-  member: ["workspace.view", "member.view"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
+  admin: ["workspace.view", "workspace.manage", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage"],
+  member: ["workspace.view", "project.create", "member.view"],
   guest: ["workspace.view"],
 };
 export const acme: Workspace = {
@@ -71,7 +72,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[] } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[] } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -80,6 +81,8 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     invites: initial.invites ?? [],
     sessions: initial.sessions ?? [session("s1", { current: true })],
     joinToken: "team-token",
+    projects: initial.projects ?? [],
+    labels: initial.labels ?? [],
   };
   const calls: { operation: string; body: unknown }[] = [];
   const signedIn = (answer: () => Answer) => () => (state.user ? answer() : problem(401, "unauthenticated"));
@@ -176,7 +179,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
         if (operation.endsWith("reset")) state.joinToken = "fresh-token";
         return { body: { url: `http://localhost:3000/join/${state.joinToken}`, expires_at: new Date(Date.now() + 6.5 * 86_400_000).toISOString() } };
       default:
-        return undefined;
+        return answerProjects(state, operation, url, body);
     }
   };
 

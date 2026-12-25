@@ -92,6 +92,9 @@ func (s *Service) changeRole(ctx context.Context, actor authz.Actor, userID uuid
 		if err := s.expireInvites(ctx, tx, q, actor, lost); err != nil {
 			return err
 		}
+		if err := s.projects.RoleChanged(ctx, tx, actor, userID, role); err != nil {
+			return err
+		}
 		if err := q.SetMemberRole(ctx, store.SetMemberRoleParams{WorkspaceID: actor.WorkspaceID, UserID: userID, Role: string(role)}); err != nil {
 			return err
 		}
@@ -127,6 +130,9 @@ func (s *Service) removeMember(ctx context.Context, actor authz.Actor, userID uu
 			return err
 		}
 		if err := s.expireInvites(ctx, tx, q, actor, lostRoles(actor.WorkspaceID, authz.Role(role), "")); err != nil {
+			return err
+		}
+		if err := s.projects.MemberLeaves(ctx, tx, actor, userID); err != nil {
 			return err
 		}
 		if err := q.DeleteMembership(ctx, store.DeleteMembershipParams{WorkspaceID: actor.WorkspaceID, UserID: userID}); err != nil {

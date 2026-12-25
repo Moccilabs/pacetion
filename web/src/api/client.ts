@@ -9,6 +9,11 @@ export type Member = components["schemas"]["MemberBody"];
 export type Invite = components["schemas"]["InviteBody"];
 export type Session = components["schemas"]["SessionBody"];
 export type Invitation = components["schemas"]["InvitationBody"];
+export type Project = components["schemas"]["ProjectBody"];
+export type ProjectItem = components["schemas"]["ProjectItemBody"];
+export type ProjectMember = components["schemas"]["ProjectMemberBody"];
+export type Status = components["schemas"]["StatusBody"];
+export type Label = components["schemas"]["LabelItemBody"];
 type Problem = components["schemas"]["Problem"];
 
 /** Every failed request, including the ones that never reached the server. */

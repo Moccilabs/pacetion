@@ -40,6 +40,10 @@
   --info-muted: light-dark(#eff6ff, #3b82f61f);
   --violet: light-dark(#8b5cf6, #a78bfa);
   --warning-muted: light-dark(#fffbeb, #f59e0b1f);
+  --chart-1: light-dark(#2563eb, #3b82f6);
+  --chart-2: #f59e0b;
+  --chart-3: light-dark(#16a34a, #22c55e);
+  --chart-5: light-dark(#8b5cf6, #a78bfa);
   --glow: light-dark(#c7d2fee6, #6366f140);
   --hover-overlay: light-dark(#ffffff1a, #0000001f);
   --overlay: light-dark(#0000004d, #000000a6);
@@ -51,6 +55,18 @@
   --brand-to: #2563eb;
   --on-brand: #ffffff;
   --violet-muted: #8b5cf61f;
+  --tile-sky-from: #38bdf8;
+  --tile-sky-to: #2563eb;
+  --tile-indigo-from: #60a5fa;
+  --tile-indigo-to: #4f46e5;
+  --tile-green-from: #4ade80;
+  --tile-green-to: #16a34a;
+  --tile-violet-from: #c084fc;
+  --tile-violet-to: #9333ea;
+  --tile-orange-from: #fb923c;
+  --tile-orange-to: #ea580c;
+  --tile-pink-from: #f472b6;
+  --tile-pink-to: #db2777;
   --destructive-border: #ef444433;
   --danger-border: #ef444466;
   --warning-border: #f59e0b4d;
@@ -66,10 +82,12 @@
   --shadow-control: 0 1px 2px #0000000d;
   --shadow-menu: 0 4px 12px #0000001a;
   --shadow-card: 0 12px 32px #0000000f, 0 1px 2px #0000000d;
+  --shadow-toast: 0 10px 30px #0000001f;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-dropdown-open: 250ms;
   --motion-modal-open: 250ms;
   --motion-panel-open: 400ms;
+  --motion-toast-open: 350ms;
 }
 
 @theme inline {
@@ -104,6 +122,10 @@
   --color-violet: var(--violet);
   --color-violet-muted: var(--violet-muted);
   --color-on-brand: var(--on-brand);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-5: var(--chart-5);
   --color-overlay: var(--overlay);
   --color-preview-light: var(--preview-light);
   --color-preview-light-line: var(--preview-light-line);
@@ -122,6 +144,7 @@
   --shadow-control: var(--shadow-control);
   --shadow-menu: var(--shadow-menu);
   --shadow-card: var(--shadow-card);
+  --shadow-toast: var(--shadow-toast);
 }
 
 @layer base {
@@ -166,6 +189,31 @@
   background-image: linear-gradient(180deg, var(--brand-from), var(--brand-to));
 }
 
+/* The colors of projects. */
+@utility bg-tile-sky {
+  background-image: linear-gradient(180deg, var(--tile-sky-from), var(--tile-sky-to));
+}
+
+@utility bg-tile-indigo {
+  background-image: linear-gradient(180deg, var(--tile-indigo-from), var(--tile-indigo-to));
+}
+
+@utility bg-tile-green {
+  background-image: linear-gradient(180deg, var(--tile-green-from), var(--tile-green-to));
+}
+
+@utility bg-tile-violet {
+  background-image: linear-gradient(180deg, var(--tile-violet-from), var(--tile-violet-to));
+}
+
+@utility bg-tile-orange {
+  background-image: linear-gradient(180deg, var(--tile-orange-from), var(--tile-orange-to));
+}
+
+@utility bg-tile-pink {
+  background-image: linear-gradient(180deg, var(--tile-pink-from), var(--tile-pink-to));
+}
+
 @utility bg-showcase {
   background:
     radial-gradient(ellipse 60% 50% at 10% 100%, var(--showcase-pink), transparent),
@@ -206,6 +254,17 @@
 
 @utility animate-sheet {
   animation: sheet-in var(--motion-panel-open) var(--motion-ease);
+}
+
+@utility animate-toast {
+  animation: toast-in var(--motion-toast-open) var(--motion-ease);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
 }
 
 @keyframes menu-in {

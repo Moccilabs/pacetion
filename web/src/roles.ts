@@ -1,4 +1,4 @@
-import type { Member, Workspace } from "./api/client";
+import type { Member, Project, Workspace } from "./api/client";
 
 export type Role = Workspace["role"];
 
@@ -10,10 +10,20 @@ export const roles: Record<Role, { name: string; phrase: string }> = {
   guest: { name: "Guest", phrase: "a Guest" },
 };
 
-type Permission = "workspace.manage" | "workspace.delete" | "member.view" | "member.manage" | "owner.manage";
+type Permission =
+  | "workspace.manage"
+  | "workspace.delete"
+  | "project.create"
+  | "label.manage"
+  | "member.view"
+  | "member.manage"
+  | "owner.manage";
 
 /** What the signed-in user may do. Only for deciding what to show: the server checks every request. */
 export const can = (workspace: Workspace, permission: Permission) => workspace.permissions.includes(permission);
+
+/** The same for one project: owners, admins and its lead may change it. */
+export const canManageProject = (project: Project) => project.permissions.includes("project.manage");
 
 /** The roles the signed-in user may give, change and take away. */
 export function manageableRoles(workspace: Workspace): Role[] {

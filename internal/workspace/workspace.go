@@ -32,20 +32,32 @@ type Users interface {
 	Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
+// Projects is what this module needs to know about projects. Every method runs inside the
+// transaction of the caller.
+type Projects interface {
+	// WithAccess returns the actor with the projects they may see and lead.
+	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
+	// RoleChanged is called when a member gets another role.
+	RoleChanged(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, role authz.Role) error
+	// MemberLeaves is called before a membership ends.
+	MemberLeaves(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID) error
+}
+
 // Service manages workspaces.
 type Service struct {
-	db     *tenancy.DB
-	jobs   *river.Client[pgx.Tx]
-	events *event.Publisher
-	users  Users
-	links  *Links
+	db       *tenancy.DB
+	jobs     *river.Client[pgx.Tx]
+	events   *event.Publisher
+	users    Users
+	projects Projects
+	links    *Links
 	// sendsEmail tells whether new invites go out by email. Without it, people copy the links.
 	sendsEmail bool
 }
 
 // New returns the service. jobs must know the jobs from AddJobs.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, links *Links, sendsEmail bool) *Service {
-	return &Service{db: db, jobs: jobs, events: event.NewPublisher(jobs), users: users, links: links, sendsEmail: sendsEmail}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, projects Projects, links *Links, sendsEmail bool) *Service {
+	return &Service{db: db, jobs: jobs, events: event.NewPublisher(jobs), users: users, projects: projects, links: links, sendsEmail: sendsEmail}
 }
 
 // Workspace is a workspace as one of its members sees it.

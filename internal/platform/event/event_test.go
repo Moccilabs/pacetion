@@ -119,7 +119,8 @@ func TestDispatchReachesEveryConsumerOnce(t *testing.T) {
 	if err := f.jobs.Start(context.WithoutCancel(t.Context())); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.publish(t, event.Event{Type: "thing.renamed", Changes: map[string]event.Change{"name": {Old: "a", New: "b"}}}); err != nil {
+	project := uuid.New()
+	if err := f.publish(t, event.Event{Type: "thing.renamed", ProjectID: project, Changes: map[string]event.Change{"name": {Old: "a", New: "b"}}}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -137,7 +138,7 @@ func TestDispatchReachesEveryConsumerOnce(t *testing.T) {
 			t.Fatalf("%s handled %d events, want 1", name, len(handled[name]))
 		}
 		e := handled[name][0]
-		if e.Type != "thing.renamed" || e.WorkspaceID != f.workspace || e.Changes["name"].Old != "a" || e.Changes["name"].New != "b" {
+		if e.Type != "thing.renamed" || e.WorkspaceID != f.workspace || e.ProjectID != project || e.Changes["name"].Old != "a" || e.Changes["name"].New != "b" {
 			t.Errorf("%s got %+v", name, e)
 		}
 	}

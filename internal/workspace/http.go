@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
@@ -170,8 +171,26 @@ func (s *Service) MemberGroup(authed huma.API) huma.API {
 			return
 		}
 		ctx = huma.WithValue(ctx, workspaceKey{}, w)
-		ctx = httpapi.WithActor(ctx, authz.Actor{UserID: user.ID, WorkspaceID: w.ID, Role: w.Role})
+		actor, err := s.withAccess(ctx.Context(), authz.Actor{UserID: user.ID, WorkspaceID: w.ID, Role: w.Role})
+		if err != nil {
+			_ = huma.WriteErr(authed, ctx, http.StatusInternalServerError, "", err)
+			return
+		}
+		ctx = httpapi.WithActor(ctx, actor)
 		next(ctx)
 	})
 	return group
+}
+
+// withAccess adds the projects that the actor may see and lead. Reading them once per
+// request keeps every answer in it consistent.
+func (s *Service) withAccess(ctx context.Context, actor authz.Actor) (_ authz.Actor, err error) {
+	if authz.Scope(actor, authz.ProjectView).All && authz.Scope(actor, authz.ProjectManage).All {
+		return actor, nil
+	}
+	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) (err error) {
+		actor, err = s.projects.WithAccess(ctx, tx, actor)
+		return err
+	})
+	return actor, err
 }

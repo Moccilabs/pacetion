@@ -2,12 +2,13 @@ import { type FormEvent, useState } from "react";
 import type { User, Workspace } from "../../api/client";
 import { TimezoneOptions } from "../../components/timezone-select";
 import { Button } from "../../components/button";
-import { Alert, Notice } from "../../components/feedback";
+import { Alert } from "../../components/feedback";
 import { TextAreaField, TextField } from "../../components/field";
 import { Select } from "../../components/select";
 import { required, useFieldErrors } from "../../form";
 import { can } from "../../roles";
 import { slugProblems, useSlugAvailability } from "../../slug-availability";
+import { ConflictNotice } from "./conflict-notice";
 import { DangerZone } from "./danger-zone";
 import { MembersCard } from "./members-card";
 import { OnThisPage, type PageSection } from "./on-this-page";
@@ -35,18 +36,11 @@ export function GeneralScreen({ user, workspace }: { user: User; workspace: Work
       aside={<OnThisPage sections={sections} />}
     >
       {settings.conflict && (
-        <Notice
-          title="Someone else changed these settings"
-          action={
-            <Button variant="outline" size="small" loading={settings.loadLatest.isPending} onClick={() => settings.loadLatest.mutate()}>
-              Load latest
-            </Button>
-          }
-        >
+        <ConflictNotice title="Someone else changed these settings" loading={settings.loadLatest.isPending} onLoad={() => settings.loadLatest.mutate()}>
           {settings.loadLatest.error
             ? settings.loadLatest.error.message
             : `Everyone in ${settings.saved.name} already sees the newer version. Your changes are still here, but not saved. Loading the latest version replaces them.`}
-        </Notice>
+        </ConflictNotice>
       )}
       <ProfileCard settings={settings} />
       <PreferencesCard settings={settings} />

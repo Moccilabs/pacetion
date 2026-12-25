@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -8,8 +9,9 @@ import (
 
 func TestCan(t *testing.T) {
 	home, other := uuid.New(), uuid.New()
-	shared, hidden := uuid.New(), uuid.New()
-	guest := Actor{WorkspaceID: home, Role: Guest, SharedProjects: []uuid.UUID{shared}}
+	shared, hidden, led := uuid.New(), uuid.New(), uuid.New()
+	guest := Actor{WorkspaceID: home, Role: Guest, Projects: []uuid.UUID{shared}}
+	member := Actor{WorkspaceID: home, Role: Member, Projects: []uuid.UUID{shared, led}, Leads: []uuid.UUID{led}}
 
 	for name, tc := range map[string]struct {
 		actor      Actor
@@ -18,7 +20,18 @@ func TestCan(t *testing.T) {
 		want       bool
 	}{
 		"owner opens workspace":        {Actor{WorkspaceID: home, Role: Owner}, WorkspaceView, Resource{WorkspaceID: home}, true},
-		"member sees any project":      {Actor{WorkspaceID: home, Role: Member}, ProjectView, Resource{home, hidden}, true},
+		"admin sees any project":       {Actor{WorkspaceID: home, Role: Admin}, ProjectView, Resource{home, hidden}, true},
+		"member sees open project":     {member, ProjectView, Resource{home, shared}, true},
+		"member misses private one":    {member, ProjectView, Resource{home, hidden}, false},
+		"member creates projects":      {member, ProjectCreate, Resource{WorkspaceID: home}, true},
+		"guest creates no projects":    {guest, ProjectCreate, Resource{WorkspaceID: home}, false},
+		"guest leads no projects":      {guest, ProjectLead, Resource{WorkspaceID: home}, false},
+		"admin manages any project":    {Actor{WorkspaceID: home, Role: Admin}, ProjectManage, Resource{home, hidden}, true},
+		"lead manages own project":     {member, ProjectManage, Resource{home, led}, true},
+		"lead leaves others alone":     {member, ProjectManage, Resource{home, shared}, false},
+		"guest manages no project":     {guest, ProjectManage, Resource{home, shared}, false},
+		"admin manages labels":         {Actor{WorkspaceID: home, Role: Admin}, LabelManage, Resource{WorkspaceID: home}, true},
+		"lead manages no labels":       {member, LabelManage, Resource{WorkspaceID: home}, false},
 		"guest opens workspace":        {guest, WorkspaceView, Resource{WorkspaceID: home}, true},
 		"guest sees shared project":    {guest, ProjectView, Resource{home, shared}, true},
 		"guest misses other project":   {guest, ProjectView, Resource{home, hidden}, false},
@@ -51,11 +64,22 @@ func TestScope(t *testing.T) {
 	if s := Scope(Actor{WorkspaceID: home, Role: Admin}, ProjectView); !s.All {
 		t.Error("admin should cover all projects")
 	}
-	s := Scope(Actor{WorkspaceID: home, Role: Guest, SharedProjects: []uuid.UUID{shared}}, ProjectView)
+	s := Scope(Actor{WorkspaceID: home, Role: Guest, Projects: []uuid.UUID{shared}}, ProjectView)
 	if s.All || !s.Includes(shared) || s.Includes(uuid.New()) {
 		t.Errorf("guest scope = %+v", s)
 	}
-	for _, actor := range []Actor{{}, {Role: Owner}, {WorkspaceID: home, Role: "root", SharedProjects: []uuid.UUID{shared}}} {
+	led := uuid.New()
+	member := Actor{WorkspaceID: home, Role: Member, Projects: []uuid.UUID{shared, led}, Leads: []uuid.UUID{led}}
+	if s := Scope(member, ProjectManage); s.All || !s.Includes(led) || s.Includes(shared) {
+		t.Errorf("scope of a lead = %+v", s)
+	}
+	if got := GrantsIn(member, Resource{home, led}); !slices.Equal(got, []Permission{ProjectView, ProjectManage}) {
+		t.Errorf("a lead has %v", got)
+	}
+	if got := GrantsIn(member, Resource{home, shared}); !slices.Equal(got, []Permission{ProjectView}) {
+		t.Errorf("a member has %v", got)
+	}
+	for _, actor := range []Actor{{}, {Role: Owner}, {WorkspaceID: home, Role: "root", Projects: []uuid.UUID{shared}}} {
 		if s := Scope(actor, ProjectView); s.All || len(s.Projects) > 0 {
 			t.Errorf("Scope(%+v) = %+v, want nothing", actor, s)
 		}

@@ -476,6 +476,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the labels for all projects
+         * @description In the order in which they were created.
+         */
+        get: operations["list-labels"];
+        put?: never;
+        /**
+         * Create a label for all projects
+         * @description For owners and admins. A name that is taken in the group gets 409 with the code `label_name_taken`.
+         */
+        post: operations["create-label"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/labels/{label_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a label
+         * @description For owners and admins. It disappears from all projects.
+         */
+        delete: operations["delete-label"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a label
+         * @description For owners and admins. It changes in all projects. A name that is taken in the group gets 409 with the code `label_name_taken`, an outdated version `version_conflict`.
+         */
+        patch: operations["update-label"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/members": {
         parameters: {
             query?: never;
@@ -518,6 +566,203 @@ export interface paths {
          * @description The new role counts from the member's next request. Open invites for roles that the member can no longer give stop working, and can be renewed. The join link ends when the member can no longer invite members.
          */
         patch: operations["change-member-role"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List projects
+         * @description Only those that the signed-in user may see, in the order in which they were created.
+         */
+        get: operations["list-projects"];
+        put?: never;
+        /**
+         * Create a project
+         * @description For everyone but guests. It starts with the statuses Backlog, Not started, Working on and Completed. An identifier that another project has or had gets 409 with the code `identifier_taken`.
+         */
+        post: operations["create-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a project
+         * @description Also under an identifier from before. The answer has the current one.
+         */
+        get: operations["get-project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the settings of a project
+         * @description For owners, admins and the lead. Fields that are missing stay as they are. An identifier that is taken gets 409 with the code `identifier_taken`, an outdated version 409 with the code `version_conflict`.
+         */
+        patch: operations["update-project"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a project
+         * @description For owners, admins and the lead. The project disappears for everyone, with everything in it. It can be restored for 90 days.
+         */
+        post: operations["archive-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the people in a project
+         * @description For owners, admins and the lead. These are the guests that the project is shared with, and the people of a private project. Others can see the project because of their role.
+         */
+        get: operations["list-project-members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Share a project with a guest, or add a member to a private one
+         * @description For owners, admins and the lead. It counts from the person's next request. Anyone who sees the project already because of their role gets 422.
+         */
+        put: operations["add-project-member"];
+        post?: never;
+        /**
+         * Stop sharing a project with a guest, or remove a member from a private one
+         * @description For owners, admins and the lead. It counts from the person's next request. The lead gets 409 with the code `project_lead`.
+         */
+        delete: operations["remove-project-member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring an archived project back
+         * @description For those who may archive it. It comes back as it was.
+         */
+        post: operations["restore-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/status-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the order of the statuses
+         * @description For owners, admins and the lead. A list that misses a status gets 409 with the code `version_conflict`.
+         */
+        put: operations["reorder-statuses"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the statuses of a project */
+        get: operations["list-statuses"];
+        put?: never;
+        /**
+         * Add a status
+         * @description For owners, admins and the lead. It becomes the last one. A name that is taken gets 409 with the code `status_name_taken`.
+         */
+        post: operations["create-status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/statuses/{status_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a status
+         * @description For owners, admins and the lead. While work items have the status, a missing replacement gets 409 with the code `status_in_use`. The last status that is open or done gets 409 with the code `last_status`.
+         */
+        delete: operations["delete-status"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a status
+         * @description For owners, admins and the lead. A name that is taken gets 409 with the code `status_name_taken`, an outdated version `version_conflict`, and the last status that is open or done cannot change its category: `last_status`.
+         */
+        patch: operations["update-status"];
         trace?: never;
     };
     "/api/v1/workspaces/{slug}/roles": {
@@ -652,6 +897,76 @@ export interface components {
             /** @description Anyone with this link can join as a member. */
             url: string;
         };
+        LabelBody: {
+            /**
+             * @description The name of a design token, so that it fits every theme.
+             * @enum {string}
+             */
+            color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            /** @description Can be empty. */
+            description: string;
+            /**
+             * @description A work item has at most one label of the group type, and any number of the group area.
+             * @enum {string}
+             */
+            group: "type" | "area";
+            id: string;
+            name: string;
+            /**
+             * Format: int32
+             * @description Send it along when you change the label.
+             */
+            version: number;
+        };
+        LabelChangeBody: {
+            /** @enum {string} */
+            color?: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            /** @description Empty removes it. */
+            description?: string;
+            name?: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the label has changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        LabelItemBody: {
+            /**
+             * @description The name of a design token.
+             * @enum {string}
+             */
+            color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            /** @description Can be empty. */
+            description: string;
+            /** @enum {string} */
+            group: "type" | "area";
+            id: string;
+            /**
+             * Format: int64
+             * @description How many work items with the label the signed-in user sees.
+             */
+            item_count: number;
+            name: string;
+            /**
+             * Format: int32
+             * @description Send it along when you change the label.
+             */
+            version: number;
+        };
+        LabelListBody: {
+            items: components["schemas"]["LabelItemBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /**
+             * Format: int64
+             * @description How many labels there are in the group, or in both, whatever the search.
+             */
+            total: number;
+        };
+        LeadBody: {
+            name: string;
+            user_id: string;
+        };
         LoginBody: {
             email: string;
             password: string;
@@ -708,6 +1023,40 @@ export interface components {
         NewInvitesBody: {
             invites: components["schemas"]["NewInviteBody"][];
         };
+        NewLabelBody: {
+            /** @enum {string} */
+            color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            description?: string;
+            /**
+             * @description It cannot change later.
+             * @enum {string}
+             */
+            group: "type" | "area";
+            name: string;
+        };
+        NewProjectBody: {
+            description?: string;
+            /**
+             * @description 2 to 6 letters and digits, starting with a letter. Stored in capitals.
+             * @example WEB
+             */
+            identifier: string;
+            /** @description A member who is not a guest. Without it, nobody leads the project. */
+            lead_id?: string;
+            name: string;
+            /**
+             * @default workspace
+             * @enum {string}
+             */
+            visibility: "workspace" | "private";
+        };
+        NewStatusBody: {
+            /** @enum {string} */
+            category: "open" | "in_progress" | "done";
+            /** @enum {string} */
+            color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            name: string;
+        };
         NewWorkspaceBody: {
             name: string;
             slug: string;
@@ -723,6 +1072,10 @@ export interface components {
         PasswordChangeBody: {
             current_password: string;
             new_password: string;
+        };
+        PersonBody: {
+            name: string;
+            user_id: string;
         };
         Problem: {
             /**
@@ -751,6 +1104,102 @@ export interface components {
              * @example about:blank
              */
             type: string;
+        };
+        ProjectBody: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Can be empty. */
+            description: string;
+            id: string;
+            /**
+             * @description The start of the codes of work items, and the project's part of the URL.
+             * @example WEB
+             */
+            identifier: string;
+            /** @description Missing when nobody leads the project. */
+            lead?: components["schemas"]["LeadBody"];
+            name: string;
+            /** @description What the signed-in user may do in this project. Clients ignore names they do not know. */
+            permissions: string[];
+            /**
+             * Format: int32
+             * @description Send it along when you change the settings.
+             */
+            version: number;
+            /**
+             * @description private: only for people in the project, owners and admins. Guests only see projects shared with them either way.
+             * @enum {string}
+             */
+            visibility: "workspace" | "private";
+        };
+        ProjectChangeBody: {
+            /** @description Empty removes it. */
+            description?: string;
+            /** @description Links with the old one still lead to the project, and no other project can take it. */
+            identifier?: string;
+            /** @description A member who is not a guest. null removes the lead. */
+            lead_id?: string | null;
+            name?: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the settings have changed since then, the answer is 409.
+             */
+            version: number;
+            /**
+             * @description A project that becomes private keeps its lead and the people in it.
+             * @enum {string}
+             */
+            visibility?: "workspace" | "private";
+        };
+        ProjectItemBody: {
+            id: string;
+            /** @example WEB */
+            identifier: string;
+            /**
+             * Format: int64
+             * @description How many work items the project has.
+             */
+            item_count: number;
+            /** @description Missing when nobody leads the project. */
+            lead?: components["schemas"]["PersonBody"];
+            name: string;
+            /** Format: int64 */
+            percent_done: number;
+            /**
+             * Format: date-time
+             * @description When something in the project last changed.
+             */
+            updated_at: string;
+            /** @enum {string} */
+            visibility: "workspace" | "private";
+        };
+        ProjectListBody: {
+            items: components["schemas"]["ProjectItemBody"][];
+            /** @description Everyone who leads one of these projects. */
+            leads: components["schemas"]["PersonBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /**
+             * Format: int64
+             * @description How many projects the signed-in user sees, whatever the search and filters.
+             */
+            total: number;
+        };
+        ProjectMemberBody: {
+            email: string;
+            is_lead: boolean;
+            name: string;
+            /**
+             * @description The role in the workspace.
+             * @enum {string}
+             */
+            role: "owner" | "admin" | "member" | "guest";
+            user_id: string;
+        };
+        ProjectMemberListBody: {
+            items: components["schemas"]["ProjectMemberBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
         };
         RegisterBody: {
             /** @description Needed with a join link. An invite already has an address, and no other one is accepted. */
@@ -832,6 +1281,55 @@ export interface components {
              */
             reason?: "invalid" | "reserved" | "taken";
             slug: string;
+        };
+        StatusBody: {
+            /**
+             * @description What the status means for progress.
+             * @enum {string}
+             */
+            category: "open" | "in_progress" | "done";
+            /**
+             * @description The name of a design token, so that it fits every theme.
+             * @enum {string}
+             */
+            color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            id: string;
+            name: string;
+            /**
+             * Format: int32
+             * @description Send it along when you change the status.
+             */
+            version: number;
+        };
+        StatusChangeBody: {
+            /** @enum {string} */
+            category?: "open" | "in_progress" | "done";
+            /** @enum {string} */
+            color?: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            name?: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the status has changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        StatusListBody: {
+            /** @description All statuses of the project in their order. */
+            items: components["schemas"]["StatusBody"][];
+            /**
+             * Format: int32
+             * @description Send it along when you change the order.
+             */
+            order_version: number;
+        };
+        StatusOrderBody: {
+            /**
+             * Format: int32
+             * @description The version from the list. If the order has changed since then, the answer is 409.
+             */
+            order_version: number;
+            /** @description All statuses of the project in their new order. */
+            status_ids: string[];
         };
         TransferBody: {
             /** @description The member who becomes the owner. */
@@ -2271,6 +2769,248 @@ export interface operations {
             };
         };
     };
+    "list-labels": {
+        parameters: {
+            query?: {
+                /** @description Part of a name or description. */
+                search?: string;
+                group?: "type" | "area";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-label": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLabelBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "delete-label": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                label_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-label": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                label_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabelChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "list-members": {
         parameters: {
             query?: {
@@ -2418,6 +3158,818 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-projects": {
+        parameters: {
+            query?: {
+                /** @description Part of a name or identifier. */
+                search?: string;
+                /** @description Only projects that this person leads. */
+                lead?: string;
+                /** @description Only projects whose settings the signed-in user may change. */
+                manage?: boolean;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProjectBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "archive-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-project-members": {
+        parameters: {
+            query?: {
+                role?: "owner" | "admin" | "member" | "guest";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMemberListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "add-project-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "remove-project-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "restore-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "reorder-statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusOrderBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusListBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusListBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStatusBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "delete-status": {
+        parameters: {
+            query?: {
+                /** @description The status that work items with the deleted one get. Only needed if there are any. */
+                replacement?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                status_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                status_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusBody"];
+                };
             };
             /** @description Forbidden */
             403: {

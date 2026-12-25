@@ -1,5 +1,7 @@
 import {
   ArrowLeft01Icon,
+  CheckmarkCircle02Icon,
+  CubeIcon,
   Folder01Icon,
   Home01Icon,
   Logout01Icon,
@@ -7,12 +9,15 @@ import {
   PreferenceHorizontalIcon,
   SecurityCheckIcon,
   Settings01Icon,
+  Tag01Icon,
   UserIcon,
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
 import type { User, Workspace } from "../api/client";
+import { projectsQuery } from "../api/queries";
 import { can } from "../roles";
 import { useSignOut } from "../session";
 import { initials } from "./avatar";
@@ -21,25 +26,27 @@ import { Icon, type IconSvgElement } from "./icon";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "settings";
+type Section = "home" | "projects" | "settings";
 
 type ShellProps = {
   user: User;
   workspace: Workspace;
   title: string;
   section?: Section;
+  /** Stands before the title in the header. */
+  parent?: ReactNode;
   /** Buttons at the right end of the header. */
   actions?: ReactNode;
   children: ReactNode;
 };
 
 /** The frame around every page of a workspace. Entries appear once their page exists. */
-export function AppShell({ user, workspace, title, section = "home", actions, children }: ShellProps) {
+export function AppShell({ user, workspace, title, section = "home", parent, actions, children }: ShellProps) {
   return (
     <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
       <IconRail user={user} workspace={workspace} section={section} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
-        <Header workspace={workspace} title={title} section={section} actions={actions} />
+        <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
         <MobileTopBar workspace={workspace} title={title} section={section} />
         <div className="flex min-h-0 flex-1">
           <Sidebar workspace={workspace} section={section} className="hidden border-r border-border md:flex" />
@@ -66,7 +73,7 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         activeOptions={{ exact: true }}
         params={{ slug: workspace.slug }}
         aria-label={workspace.name}
-        className={railItem(section === "home")}
+        className={railItem(section !== "settings")}
       >
         <Icon icon={Folder01Icon} size={18} />
       </Link>
@@ -88,14 +95,15 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
   );
 }
 
-function Header({ workspace, title, section, actions }: { workspace: Workspace; title: string; section: Section; actions: ReactNode }) {
+function Header({ workspace, title, section, parent, actions }: Pick<ShellProps, "workspace" | "title" | "parent" | "actions"> & { section: Section }) {
   return (
     <header className="hidden h-[60px] shrink-0 items-center gap-1 border-b border-border px-4 text-[15px] md:flex">
       <span className="truncate text-muted-foreground">{workspace.name}</span>
       {section === "settings" && <span className="text-muted-foreground">/ Settings</span>}
+      {parent && <span className="flex shrink-0 gap-1 text-muted-foreground">/ {parent}</span>}
       <span className="text-muted-foreground">/</span>
-      <span className="font-medium">{title}</span>
-      {actions && <div className="ml-auto flex gap-2">{actions}</div>}
+      <span className="truncate font-medium">{title}</span>
+      {actions && <div className="ml-auto flex shrink-0 gap-2 pl-3">{actions}</div>}
     </header>
   );
 }
@@ -115,7 +123,7 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
   return (
     <nav
       aria-label={section === "settings" ? "Settings" : workspace.name}
-      className={`w-56 shrink-0 flex-col gap-0.5 bg-background px-3 py-3.5 ${className ?? "flex"}`}
+      className={`w-56 shrink-0 flex-col gap-0.5 overflow-y-auto bg-background px-3 py-3.5 ${className ?? "flex"}`}
     >
       {section === "settings" ? (
         <>
@@ -146,8 +154,12 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
               <SidebarLink to="/$slug/settings/members" workspace={workspace} icon={UserMultipleIcon}>
                 Members
               </SidebarLink>
+              <SidebarLink to="/$slug/settings/labels" workspace={workspace} icon={Tag01Icon}>
+                Labels
+              </SidebarLink>
             </div>
           )}
+          <ProjectLinks workspace={workspace} settings />
         </>
       ) : (
         <>
@@ -162,6 +174,13 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
               Settings
             </SidebarLink>
           )}
+          <div className="mt-3 flex flex-col gap-0.5">
+            <SidebarHeading>Workspace</SidebarHeading>
+            <SidebarLink to="/$slug/projects" workspace={workspace} icon={Folder01Icon}>
+              Projects
+            </SidebarLink>
+          </div>
+          <ProjectLinks workspace={workspace} />
         </>
       )}
     </nav>
@@ -169,11 +188,46 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
 }
 
 function SidebarHeading({ children }: { children: string }) {
-  return <p className="flex h-8 items-center px-2 text-[11px] font-medium tracking-[0.6px] text-muted-foreground uppercase">{children}</p>;
+  return <p className="flex h-8 shrink-0 items-center px-2 text-[11px] font-medium tracking-[0.6px] text-muted-foreground uppercase">{children}</p>;
 }
 
+type ProjectLinksProps = {
+  workspace: Workspace;
+  /** Leads to their settings, and leaves out the projects whose settings the user may not change. */
+  settings?: boolean;
+};
+
+function ProjectLinks({ workspace, settings = false }: ProjectLinksProps) {
+  const query = useInfiniteQuery(projectsQuery(workspace.slug, { manage: settings }));
+  const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
+  if (projects.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-col gap-0.5">
+      <SidebarHeading>Projects</SidebarHeading>
+      {projects.map((project) => (
+        <Link
+          key={project.id}
+          to={settings ? "/$slug/settings/projects/$project" : "/$slug/projects/$project"}
+          params={{ slug: workspace.slug, project: project.identifier }}
+          className={`${sidebarLink} aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
+        >
+          <Icon icon={CubeIcon} />
+          <span className="truncate">{project.name}</span>
+        </Link>
+      ))}
+      {query.hasNextPage && (
+        <button type="button" onClick={() => void query.fetchNextPage()} className={`${sidebarLink} text-muted-foreground`}>
+          Show more
+        </button>
+      )}
+    </div>
+  );
+}
+
+const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
+
 type SidebarLinkProps = {
-  to: "/$slug" | `/$slug/settings/${"general" | "members" | "profile" | "preferences" | "security"}`;
+  to: "/$slug" | "/$slug/projects" | `/$slug/settings/${"general" | "members" | "labels" | "profile" | "preferences" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   children: ReactNode;
@@ -185,7 +239,7 @@ function SidebarLink({ to, workspace, icon, children }: SidebarLinkProps) {
       to={to}
       params={{ slug: workspace.slug }}
       activeOptions={{ exact: true, includeSearch: false }}
-      className={`flex h-8 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent ${
+      className={`${sidebarLink} ${
         to === "/$slug" ? "" : "aria-[current=page]:bg-muted aria-[current=page]:font-medium"
       }`}
     >
@@ -232,6 +286,10 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
       <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" ? "" : "text-muted-foreground"}`}>
         <Icon icon={Home01Icon} size={22} />
         Home
+      </Link>
+      <Link to="/$slug/projects" params={{ slug: workspace.slug }} className={`${item} ${section === "projects" ? "" : "text-muted-foreground"}`}>
+        <Icon icon={CheckmarkCircle02Icon} size={22} />
+        Work
       </Link>
       <button type="button" popoverTarget={accountMenuId} className={`${item} ${section === "settings" ? "" : "text-muted-foreground"}`}>
         <Icon icon={UserIcon} size={22} />

@@ -12,6 +12,22 @@ import (
 	"github.com/google/uuid"
 )
 
+const countLabels = `-- name: CountLabels :one
+SELECT count(*) FROM labels WHERE workspace_id = $1 AND ($2::text = '' OR label_group = $2::text)
+`
+
+type CountLabelsParams struct {
+	WorkspaceID uuid.UUID
+	LabelGroup  string
+}
+
+func (q *Queries) CountLabels(ctx context.Context, arg CountLabelsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLabels, arg.WorkspaceID, arg.LabelGroup)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countMembers = `-- name: CountMembers :one
 SELECT count(*) FROM memberships WHERE workspace_id = $1
 `
@@ -21,6 +37,113 @@ func (q *Queries) CountMembers(ctx context.Context, workspaceID uuid.UUID) (int6
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countProjects = `-- name: CountProjects :one
+SELECT count(*) FROM projects
+WHERE workspace_id = $1 AND archived_at IS NULL
+  AND ($2::boolean OR id = ANY ($3::uuid[]))
+`
+
+type CountProjectsParams struct {
+	WorkspaceID uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+}
+
+func (q *Queries) CountProjects(ctx context.Context, arg CountProjectsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjects, arg.WorkspaceID, arg.AllProjects, arg.Projects)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const findProject = `-- name: FindProject :one
+SELECT p.id FROM projects p
+WHERE p.workspace_id = $1 AND p.archived_at IS NULL
+  AND ($2::boolean OR p.id = ANY ($3::uuid[]))
+  AND (p.id::text = lower($4::text) OR EXISTS (
+    SELECT FROM project_identifiers i
+    WHERE i.workspace_id = p.workspace_id AND i.project_id = p.id AND i.identifier = upper($4::text)))
+`
+
+type FindProjectParams struct {
+	WorkspaceID uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+	Ref         string
+}
+
+// ref is an ID, or any identifier that the project has or had.
+func (q *Queries) FindProject(ctx context.Context, arg FindProjectParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, findProject,
+		arg.WorkspaceID,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Ref,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const listLabels = `-- name: ListLabels :many
+SELECT id, label_group, name, description, color, version FROM labels
+WHERE workspace_id = $1 AND id > $2::uuid
+  AND ($3::text = '' OR label_group = $3::text)
+  AND (strpos(lower(name), lower($4::text)) > 0 OR strpos(lower(description), lower($4::text)) > 0)
+ORDER BY id
+LIMIT $5::int
+`
+
+type ListLabelsParams struct {
+	WorkspaceID uuid.UUID
+	After       uuid.UUID
+	LabelGroup  string
+	Search      string
+	MaxRows     int32
+}
+
+type ListLabelsRow struct {
+	ID          uuid.UUID
+	LabelGroup  string
+	Name        string
+	Description string
+	Color       string
+	Version     int32
+}
+
+func (q *Queries) ListLabels(ctx context.Context, arg ListLabelsParams) ([]ListLabelsRow, error) {
+	rows, err := q.db.Query(ctx, listLabels,
+		arg.WorkspaceID,
+		arg.After,
+		arg.LabelGroup,
+		arg.Search,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLabelsRow
+	for rows.Next() {
+		var i ListLabelsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LabelGroup,
+			&i.Name,
+			&i.Description,
+			&i.Color,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMembers = `-- name: ListMembers :many
@@ -81,6 +204,176 @@ func (q *Queries) ListMembers(ctx context.Context, arg ListMembersParams) ([]Lis
 			&i.Version,
 			&i.JoinedAt,
 			&i.LastActiveAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectLeads = `-- name: ListProjectLeads :many
+SELECT DISTINCT u.id, u.name
+FROM projects p JOIN users u ON u.id = p.lead_id
+WHERE p.workspace_id = $1 AND p.archived_at IS NULL
+  AND ($2::boolean OR p.id = ANY ($3::uuid[]))
+ORDER BY u.name, u.id
+`
+
+type ListProjectLeadsParams struct {
+	WorkspaceID uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+}
+
+type ListProjectLeadsRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) ListProjectLeads(ctx context.Context, arg ListProjectLeadsParams) ([]ListProjectLeadsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectLeads, arg.WorkspaceID, arg.AllProjects, arg.Projects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectLeadsRow
+	for rows.Next() {
+		var i ListProjectLeadsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectMembers = `-- name: ListProjectMembers :many
+SELECT pm.id AS project_member_id, u.id AS user_id, u.name, u.email, m.role, (p.lead_id IS NOT DISTINCT FROM u.id)::boolean AS leads
+FROM project_members pm
+JOIN projects p ON p.workspace_id = pm.workspace_id AND p.id = pm.project_id
+JOIN memberships m ON m.workspace_id = pm.workspace_id AND m.user_id = pm.user_id
+JOIN users u ON u.id = pm.user_id
+WHERE pm.workspace_id = $1 AND pm.project_id = $2 AND pm.id > $3::uuid
+  AND ($4::text = '' OR m.role = $4::text)
+ORDER BY pm.id
+LIMIT $5::int
+`
+
+type ListProjectMembersParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	After       uuid.UUID
+	Role        string
+	MaxRows     int32
+}
+
+type ListProjectMembersRow struct {
+	ProjectMemberID uuid.UUID
+	UserID          uuid.UUID
+	Name            string
+	Email           string
+	Role            string
+	Leads           bool
+}
+
+func (q *Queries) ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error) {
+	rows, err := q.db.Query(ctx, listProjectMembers,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.After,
+		arg.Role,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectMembersRow
+	for rows.Next() {
+		var i ListProjectMembersRow
+		if err := rows.Scan(
+			&i.ProjectMemberID,
+			&i.UserID,
+			&i.Name,
+			&i.Email,
+			&i.Role,
+			&i.Leads,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjects = `-- name: ListProjects :many
+SELECT p.id, p.name, p.identifier, p.visibility, p.lead_id, COALESCE(u.name, '') AS lead_name,
+    COALESCE((SELECT max(e.created_at) FROM events e WHERE e.workspace_id = p.workspace_id AND e.project_id = p.id), p.created_at)::timestamptz AS updated_at
+FROM projects p LEFT JOIN users u ON u.id = p.lead_id
+WHERE p.workspace_id = $1 AND p.archived_at IS NULL AND p.id > $2::uuid
+  AND ($3::boolean OR p.id = ANY ($4::uuid[]))
+  AND ($5::uuid IS NULL OR p.lead_id = $5::uuid)
+  AND (strpos(lower(p.name), lower($6::text)) > 0 OR strpos(p.identifier, upper($6::text)) > 0)
+ORDER BY p.id
+LIMIT $7::int
+`
+
+type ListProjectsParams struct {
+	WorkspaceID uuid.UUID
+	After       uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+	LeadID      *uuid.UUID
+	Search      string
+	MaxRows     int32
+}
+
+type ListProjectsRow struct {
+	ID         uuid.UUID
+	Name       string
+	Identifier string
+	Visibility string
+	LeadID     *uuid.UUID
+	LeadName   string
+	UpdatedAt  time.Time
+}
+
+// The scope says which projects the actor may see, or manage when that is what they asked for.
+func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]ListProjectsRow, error) {
+	rows, err := q.db.Query(ctx, listProjects,
+		arg.WorkspaceID,
+		arg.After,
+		arg.AllProjects,
+		arg.Projects,
+		arg.LeadID,
+		arg.Search,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectsRow
+	for rows.Next() {
+		var i ListProjectsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Identifier,
+			&i.Visibility,
+			&i.LeadID,
+			&i.LeadName,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

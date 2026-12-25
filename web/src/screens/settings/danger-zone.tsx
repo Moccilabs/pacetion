@@ -1,8 +1,8 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { api, type User, type Workspace } from "../../api/client";
-import { firstWorkspaceQuery, membersQuery } from "../../api/queries";
+import { firstWorkspaceQuery, useEveryone } from "../../api/queries";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { SelectField, TextField } from "../../components/field";
@@ -40,12 +40,8 @@ function TransferModal({ user, workspace, onClose, onDenied }: ModalProps & { us
   const router = useRouter();
   const queryClient = useQueryClient();
   const [chosen, setChosen] = useState("");
-  const { data, error, hasNextPage, isFetching, fetchNextPage } = useInfiniteQuery(membersQuery(workspace.slug, { search: "", role: "" }));
-  // Everyone has to be in the list, however many pages that takes.
-  useEffect(() => {
-    if (hasNextPage && !isFetching && !error) void fetchNextPage();
-  }, [hasNextPage, isFetching, error, fetchNextPage]);
-  const others = data?.pages.flatMap((page) => page.items).filter((member) => member.user_id !== user.id) ?? [];
+  const { members, error, isComplete } = useEveryone(workspace.slug);
+  const others = members.filter((member) => member.user_id !== user.id);
 
   const transfer = useMutation({
     mutationFn: () => api.POST("/api/v1/workspaces/{slug}/transfer", { params: { path: { slug: workspace.slug } }, body: { user_id: chosen } }),
@@ -59,7 +55,7 @@ function TransferModal({ user, workspace, onClose, onDenied }: ModalProps & { us
     },
   });
   const problem = transfer.error ?? error;
-  const nobody = data !== undefined && !hasNextPage && others.length === 0;
+  const nobody = isComplete && others.length === 0;
 
   return (
     <Modal

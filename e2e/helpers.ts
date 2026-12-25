@@ -49,3 +49,11 @@ export async function signIn(page: Page, email: string, secret = password) {
   const answer = await page.request.post("/api/v1/auth/login", { data: { email, password: secret } });
   expect(answer.status()).toBe(200);
 }
+
+/** Opens another browser. */
+export async function secondBrowser(page: Page, baseURL: string, options: { colorScheme?: "dark" | "light" } = {}) {
+  const context = await page.context().browser()!.newContext({ baseURL, ...options });
+  const other = await context.newPage();
+  watch(other, baseURL);
+  return other;
+}

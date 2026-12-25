@@ -1,9 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, createRoute, createRouter, notFound, redirect, type RouterHistory } from "@tanstack/react-router";
-import { ApiError } from "./api/client";
-import { firstWorkspaceQuery, instanceQuery, invitationQuery, meQuery, resetLinkQuery, workspaceQuery } from "./api/queries";
+import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
+import { ApiError, type Project } from "./api/client";
+import { firstWorkspaceQuery, instanceQuery, invitationQuery, meQuery, projectQuery, resetLinkQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
-import { can } from "./roles";
+import { ToastProvider } from "./components/toast";
+import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
@@ -12,10 +13,14 @@ import { GetStartedScreen } from "./screens/get-started";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
+import { ProjectScreen } from "./screens/projects/project";
+import { ProjectsScreen } from "./screens/projects/projects";
 import { ResetPasswordScreen } from "./screens/reset-password";
 import { GeneralScreen } from "./screens/settings/general";
+import { LabelsScreen } from "./screens/settings/labels";
 import { PreferencesScreen } from "./screens/settings/preferences";
 import { ProfileScreen } from "./screens/settings/profile";
+import { ProjectSettingsScreen } from "./screens/settings/project";
 import { SecurityScreen } from "./screens/settings/security";
 import { SetupScreen } from "./screens/setup";
 import { SignInScreen } from "./screens/sign-in";
@@ -36,7 +41,13 @@ async function requireUser({ queryClient }: Context, next?: string) {
   throw redirect({ to: "/sign-in", search: next ? { next } : {} });
 }
 
-const rootRoute = createRootRouteWithContext<Context>()();
+const rootRoute = createRootRouteWithContext<Context>()({
+  component: () => (
+    <ToastProvider>
+      <Outlet />
+    </ToastProvider>
+  ),
+});
 
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -163,6 +174,64 @@ const dashboardRoute = createRoute({
   },
 });
 
+const projectsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects",
+  component: function Projects() {
+    const { user, workspace } = projectsRoute.useRouteContext();
+    return <ProjectsScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+/** Returns the project. Its former identifiers also lead to it. */
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: "/$slug/projects/$project" | "/$slug/settings/projects/$project") {
+  let project: Project;
+  try {
+    project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) throw notFound();
+    throw error;
+  }
+  if (project.identifier !== params.project) throw redirect({ to, params: { slug: params.slug, project: project.identifier }, replace: true });
+  return project;
+}
+
+const projectRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project",
+  beforeLoad: async ({ context, params }) => ({ project: await requireProject(context, params, "/$slug/projects/$project") }),
+  component: function OneProject() {
+    const { user, workspace, project } = projectRoute.useRouteContext();
+    return <ProjectScreen user={user} workspace={workspace} project={project} />;
+  },
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/projects/$project",
+  beforeLoad: async ({ context, params }) => {
+    const project = await requireProject(context, params, "/$slug/settings/projects/$project");
+    if (!canManageProject(project)) throw notFound();
+    return { project };
+  },
+  component: function ProjectSettings() {
+    const { user, workspace, project } = projectSettingsRoute.useRouteContext();
+    return <ProjectSettingsScreen key={project.id} user={user} workspace={workspace} project={project} />;
+  },
+});
+
+const labelsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/labels",
+  beforeLoad: ({ context }) => {
+    if (!can(context.workspace, "member.view")) throw notFound();
+  },
+  component: function Labels() {
+    const { user, workspace } = labelsRoute.useRouteContext();
+    return <LabelsScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
 const generalRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/general",
@@ -248,7 +317,20 @@ const routeTree = rootRoute.addChildren([
   joinRoute,
   forgotPasswordRoute,
   resetPasswordRoute,
-  workspaceRoute.addChildren([dashboardRoute, generalRoute, profileRoute, preferencesRoute, securityRoute, membersRoute, inviteTeamRoute, getStartedRoute]),
+  workspaceRoute.addChildren([
+    dashboardRoute,
+    projectsRoute,
+    projectRoute,
+    generalRoute,
+    profileRoute,
+    preferencesRoute,
+    securityRoute,
+    membersRoute,
+    labelsRoute,
+    projectSettingsRoute,
+    inviteTeamRoute,
+    getStartedRoute,
+  ]),
 ]);
 
 export function buildRouter(queryClient: QueryClient, history?: RouterHistory) {

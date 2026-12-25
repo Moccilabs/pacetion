@@ -1,0 +1,181 @@
+import type { Label, Project, ProjectItem, ProjectMember, Status, User } from "../api/client";
+import { type Answer, problem } from "./server";
+
+/** A project with everything that belongs to it. */
+export type FakeProject = Project & { statuses: Status[]; order_version: number; people: ProjectMember[]; former: string[]; archived: boolean };
+
+export const status = (id: string, name: string, category: Status["category"], change: Partial<Status> = {}): Status => ({
+  id,
+  name,
+  category,
+  color: "chart-1",
+  version: 1,
+  ...change,
+});
+
+export const project = (identifier: string, name: string, change: Partial<FakeProject> = {}): FakeProject => ({
+  id: `project-${identifier}`,
+  name,
+  identifier,
+  description: "",
+  visibility: "workspace",
+  permissions: ["project.view", "project.manage"],
+  version: 1,
+  created_at: "2026-12-25T00:00:00Z",
+  statuses: [
+    status("backlog", "Backlog", "open"),
+    status("not-started", "Not started", "open"),
+    status("working-on", "Working on", "in_progress"),
+    status("completed", "Completed", "done"),
+  ],
+  order_version: 1,
+  people: [],
+  former: [],
+  archived: false,
+  ...change,
+});
+
+export const label = (group: Label["group"], name: string, change: Partial<Label> = {}): Label => ({
+  id: `label-${name}`,
+  group,
+  name,
+  description: "",
+  color: "chart-1",
+  version: 1,
+  item_count: 0,
+  ...change,
+});
+
+type State = { user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
+type Change = Record<string, unknown> & { version: number };
+
+const conflict = () => problem(409, "version_conflict", "Someone else changed it in the meantime.");
+const notFound = () => problem(404, "not_found", "Not found.");
+
+/** Answers the operations below a workspace that are about projects and labels. */
+export function answerProjects(state: State, operation: string, url: URL, body: unknown): Answer | undefined {
+  const [method, path = ""] = operation.split(" ");
+  const [, area, ref, part, id] = path.split("/");
+  if (area === "labels") return answerLabels(state, method!, ref, url, body);
+  if (area !== "projects") return undefined;
+  if (!ref) return method === "GET" ? list(state, url) : create(state, body as Partial<Project> & { lead_id?: string });
+  const found = state.projects.find((p) => p.id === ref || p.identifier === ref || p.former.includes(ref));
+  if (!found || (found.archived && part !== "restore")) return notFound();
+  const lead = (userId: unknown) => state.members.find((m) => m.user_id === userId);
+
+  switch (`${method} ${part ?? ""}`) {
+    case "GET ":
+      return { body: found };
+    case "PATCH ": {
+      const { version, lead_id: leadId, ...change } = body as Change;
+      if (version !== found.version) return conflict();
+      if (change.identifier && change.identifier !== found.identifier) found.former.push(found.identifier);
+      Object.assign(found, change, { version: version + 1 });
+      if (leadId !== undefined) {
+        const person = lead(leadId);
+        delete found.lead;
+        if (person) found.lead = { user_id: person.user_id, name: person.name };
+        found.people = found.people.map((other) => ({ ...other, is_lead: other.user_id === leadId }));
+        if (person && found.visibility === "private" && !found.people.some((other) => other.user_id === leadId)) {
+          const { user_id, name, email, role } = person;
+          found.people.push({ user_id, name, email, role, is_lead: true });
+        }
+      }
+      return { body: found };
+    }
+    case "POST archive":
+      found.archived = true;
+      return { status: 204 };
+    case "POST restore":
+      found.archived = false;
+      return { body: found };
+    case "GET statuses":
+      return { body: { items: found.statuses, order_version: found.order_version } };
+    case "POST statuses": {
+      const created = status(`status-${found.statuses.length}`, "", "open", body as Partial<Status>);
+      found.statuses = [...found.statuses, created];
+      return { status: 201, body: created };
+    }
+    case "PUT status-order": {
+      const { status_ids: ids, order_version: version } = body as { status_ids: string[]; order_version: number };
+      if (version !== found.order_version) return conflict();
+      found.statuses = ids.map((statusId) => found.statuses.find((s) => s.id === statusId)!);
+      found.order_version += 1;
+      return { body: { items: found.statuses, order_version: found.order_version } };
+    }
+    case "PATCH statuses": {
+      const { version, ...change } = body as Change;
+      if (found.statuses.find((s) => s.id === id)?.version !== version) return conflict();
+      found.statuses = found.statuses.map((s) => (s.id === id ? { ...s, ...change, version: version + 1 } : s));
+      return { body: found.statuses.find((s) => s.id === id) };
+    }
+    case "DELETE statuses":
+      found.statuses = found.statuses.filter((s) => s.id !== id);
+      return { status: 204 };
+    case "GET members": {
+      const role = url.searchParams.get("role");
+      return { body: { items: found.people.filter((person) => !role || person.role === role) } };
+    }
+    case "PUT members": {
+      const { user_id, name, email, role } = lead(id)!;
+      found.people = [...found.people, { user_id, name, email, role, is_lead: false }];
+      return { status: 204 };
+    }
+    case "DELETE members":
+      found.people = found.people.filter((person) => person.user_id !== id);
+      return { status: 204 };
+    default:
+      return undefined;
+  }
+}
+
+function list(state: State, url: URL): Answer {
+  const visible = state.projects.filter((p) => !p.archived && (!url.searchParams.has("manage") || p.permissions.includes("project.manage")));
+  const search = (url.searchParams.get("search") ?? "").toLowerCase();
+  const lead = url.searchParams.get("lead");
+  const items: ProjectItem[] = visible
+    .filter((p) => `${p.name} ${p.identifier}`.toLowerCase().includes(search) && (!lead || p.lead?.user_id === lead))
+    .map((p) => ({ ...p, item_count: 0, percent_done: 0, updated_at: p.created_at }));
+  const leads = new Map(visible.flatMap((p) => (p.lead ? [[p.lead.user_id, p.lead]] : [])));
+  return { body: { items, total: visible.length, leads: [...leads.values()] } };
+}
+
+function create(state: State, { lead_id: leadId, ...fields }: Partial<Project> & { lead_id?: string }): Answer {
+  if (state.projects.some((p) => p.identifier === fields.identifier || p.former.includes(fields.identifier!))) {
+    return problem(409, "identifier_taken", "This identifier is or was used by another project of this workspace.");
+  }
+  const person = state.members.find((m) => m.user_id === leadId);
+  const created = project(fields.identifier!, fields.name!, { ...fields, ...(person && { lead: { user_id: person.user_id, name: person.name } }) });
+  state.projects.push(created);
+  return { status: 201, body: created };
+}
+
+function answerLabels(state: State, method: string, id: string | undefined, url: URL, body: unknown): Answer | undefined {
+  const group = url.searchParams.get("group");
+  const search = (url.searchParams.get("search") ?? "").toLowerCase();
+  switch (method) {
+    case "GET": {
+      const all = state.labels.filter((l) => !group || l.group === group);
+      return { body: { items: all.filter((l) => `${l.name} ${l.description}`.toLowerCase().includes(search)), total: all.length } };
+    }
+    case "POST": {
+      const fields = body as Label;
+      if (state.labels.some((l) => l.group === fields.group && l.name.toLowerCase() === fields.name.toLowerCase())) return problem(409, "label_name_taken", "Taken.");
+      const created = label(fields.group, fields.name, fields);
+      state.labels.push(created);
+      return { status: 201, body: created };
+    }
+    case "PATCH": {
+      const { version, ...change } = body as Change;
+      const found = state.labels.find((l) => l.id === id)!;
+      if (found.version !== version) return conflict();
+      Object.assign(found, change, { version: version + 1 });
+      return { body: found };
+    }
+    case "DELETE":
+      state.labels = state.labels.filter((l) => l.id !== id);
+      return { status: 204 };
+    default:
+      return undefined;
+  }
+}

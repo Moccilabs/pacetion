@@ -54,8 +54,9 @@ export function TextField(props: InputProps) {
   );
 }
 
-export function TextAreaField(props: FieldProps & Omit<ComponentProps<"textarea">, "id">) {
-  const { label, error, help, helpTone, ...area } = props;
+/** With `growing`, it starts as high as an input and grows with the text where the browser can do that. */
+export function TextAreaField(props: FieldProps & { growing?: boolean } & Omit<ComponentProps<"textarea">, "id">) {
+  const { label, error, help, helpTone, growing = false, ...area } = props;
   return (
     <Field label={label} error={error} help={help} helpTone={helpTone}>
       {(control) => (
@@ -63,7 +64,10 @@ export function TextAreaField(props: FieldProps & Omit<ComponentProps<"textarea"
           <textarea
             {...area}
             {...control}
-            className="h-21 min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-[14px] leading-[21px] outline-none placeholder:text-muted-foreground"
+            {...(growing && { rows: 1 })}
+            className={`min-w-0 flex-1 resize-none bg-transparent px-3 text-[14px] leading-[21px] outline-none placeholder:text-muted-foreground ${
+              growing ? "field-sizing-content max-h-48 min-h-[34px] py-[6.5px]" : "h-21 py-2.5"
+            }`}
           />
         </div>
       )}

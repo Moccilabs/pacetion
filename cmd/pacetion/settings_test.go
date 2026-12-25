@@ -328,6 +328,8 @@ func TestPurge(t *testing.T) {
 	i.addMember(t, rafi, "maya@company.com", "member")
 	rafi.invite("new@company.com", "member")
 	rafi.joinToken()
+	rafi.createProject("WEB", object{"lead_id": rafi.member("maya@company.com")["user_id"], "visibility": "private"})
+	rafi.post(labels, object{"group": "type", "name": "Bug", "color": "chart-1"}).want(t, http.StatusCreated, "")
 	// One event that another one caused: the foreign key between events must not block.
 	i.exec(t, `INSERT INTO events (id, workspace_id, type, subject_type, subject_id, cause_id, depth)
 		SELECT gen_random_uuid(), workspace_id, 'test.happened', 'test', id, id, 1 FROM events WHERE type = 'workspace.created'`)
@@ -349,7 +351,7 @@ func TestPurge(t *testing.T) {
 		}
 		tables = append(tables, table)
 	}
-	if !slices.Contains(tables, "memberships") || !slices.Contains(tables, "events") {
+	if !slices.Contains(tables, "memberships") || !slices.Contains(tables, "events") || !slices.Contains(tables, "project_members") {
 		t.Fatalf("tables = %v", tables)
 	}
 	for _, table := range tables {

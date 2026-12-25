@@ -7,13 +7,15 @@ type ModalProps = {
   description?: ReactNode;
   /** Asks for one decision: narrower, and closed with its own buttons. */
   compact?: boolean;
+  /** Starts higher, for a long form. */
+  tall?: boolean;
   /** Called for Escape, the close button and nothing else: a click outside must not lose what was typed. */
   onClose: () => void;
   children: ReactNode;
 };
 
 /** A dialog over the page. It is open while it is rendered. */
-export function Modal({ title, description, compact = false, onClose, children }: ModalProps) {
+export function Modal({ title, description, compact = false, tall = false, onClose, children }: ModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -32,8 +34,9 @@ export function Modal({ title, description, compact = false, onClose, children }
         event.preventDefault();
         onClose();
       }}
-      className={`open:animate-modal mx-auto mt-[24.5dvh] mb-4 max-h-[calc(75.5dvh-16px)] max-w-[calc(100vw-32px)] overflow-y-auto border border-border bg-card text-foreground shadow-card backdrop:bg-overlay ${
-        compact ? "w-[460px] rounded-lg p-6" : "w-[520px] rounded-[16px] px-6 py-5"
+      className={`open:animate-modal mx-auto mb-4 max-w-[calc(100vw-32px)] overflow-y-auto border border-border bg-card text-foreground shadow-card backdrop:bg-overlay ${
+        tall ? "mt-[4dvh] max-h-[calc(96dvh-16px)] sm:mt-[18dvh] sm:max-h-[calc(82dvh-16px)]" : "mt-[24.5dvh] max-h-[calc(75.5dvh-16px)]"
+      } ${compact ? "w-[460px] rounded-lg p-6" : "w-[520px] rounded-[16px] px-6 py-5"
       }`}
     >
       <div className="flex flex-col gap-5">

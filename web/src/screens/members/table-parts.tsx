@@ -1,10 +1,9 @@
-import { Search01Icon } from "@hugeicons/core-free-icons";
 import { useRouter } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { ListFilter } from "../../api/queries";
 import { Button } from "../../components/button";
-import { Icon } from "../../components/icon";
+import { SearchField, useSearch } from "../../components/search-field";
 import { Select } from "../../components/select";
 import { Cell, Row } from "../../components/table";
 import { type Role, roles } from "../../roles";
@@ -21,34 +20,18 @@ export function useAccessCheck(error: Error | null, onDenied?: () => Promise<voi
   }, [denied]);
 }
 
-/** The search and role filter of one list. The search follows once the typing pauses. */
+/** The search and role filter of one list. */
 export function useListFilter() {
-  const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
+  const { search, ...field } = useSearch();
   const [role, setRole] = useState<Role | "">("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), 300);
-    return () => clearTimeout(timer);
-  }, [typed]);
   const filter: ListFilter = { search, role };
-  return { typed, setTyped, setRole, filter };
+  return { ...field, setRole, filter };
 }
 
 export function ListToolbar({ list, searchLabel }: { list: ReturnType<typeof useListFilter>; searchLabel: string }) {
   return (
     <div className="flex items-center gap-2">
-      <div className="control flex h-[34px] min-w-0 flex-1 items-center gap-2 px-3 sm:max-w-[280px]">
-        <Icon icon={Search01Icon} className="text-muted-foreground" />
-        <input
-          type="search"
-          aria-label={searchLabel}
-          placeholder={searchLabel}
-          maxLength={254}
-          value={list.typed}
-          onChange={(event) => list.setTyped(event.target.value)}
-          className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
-        />
-      </div>
+      <SearchField label={searchLabel} search={list} maxLength={254} className="h-[34px] flex-1 text-[13px] sm:max-w-[280px]" />
       <Select aria-label="Filter by role" size="medium" className="w-[110px] shrink-0 sm:w-[150px]" value={list.filter.role} onChange={(event) => list.setRole(event.target.value as Role | "")}>
         <option value="">All roles</option>
         {Object.entries(roles).map(([value, { name }]) => (
