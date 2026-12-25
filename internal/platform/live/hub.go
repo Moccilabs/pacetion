@@ -45,6 +45,8 @@ type Hub struct {
 	streams map[*stream]struct{}
 	closed  bool
 
+	listeners map[event.Type][]func() // only written before the start
+
 	stop context.CancelFunc
 	done chan struct{}
 }
@@ -58,7 +60,13 @@ type stream struct {
 
 // New returns a hub that listens to the database with a connection of its own.
 func New(database *pgx.ConnConfig, db *tenancy.DB, log *slog.Logger) *Hub {
-	return &Hub{database: database, db: db, log: log, streams: map[*stream]struct{}{}, done: make(chan struct{})}
+	return &Hub{database: database, db: db, log: log, streams: map[*stream]struct{}{}, listeners: map[event.Type][]func(){}, done: make(chan struct{})}
+}
+
+// On calls fn for every signal of a type that is about the whole installation, and whenever one
+// may have been missed. It has to come before Start, and fn must not wait for anything.
+func (h *Hub) On(t event.Type, fn func()) {
+	h.listeners[t] = append(h.listeners[t], fn)
 }
 
 // Start connects in the background, and again whenever the connection breaks.
@@ -167,6 +175,13 @@ func connect(ctx context.Context, database *pgx.ConnConfig) (*pgx.Conn, error) {
 
 // publish gives a signal to every stream that it could be for. It never waits for a stream.
 func (h *Hub) publish(signal event.Signal) {
+	for t, listeners := range h.listeners {
+		if signal.Type == t || signal.Type == missed {
+			for _, fn := range listeners {
+				fn()
+			}
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for s := range h.streams {

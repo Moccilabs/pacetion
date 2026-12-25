@@ -344,6 +344,35 @@ func (q *Queries) HasUsers(ctx context.Context) (bool, error) {
 	return exists, err
 }
 
+const listInstanceAdmins = `-- name: ListInstanceAdmins :many
+SELECT id, email FROM users WHERE is_instance_admin ORDER BY id
+`
+
+type ListInstanceAdminsRow struct {
+	ID    uuid.UUID
+	Email string
+}
+
+func (q *Queries) ListInstanceAdmins(ctx context.Context) ([]ListInstanceAdminsRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceAdmins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInstanceAdminsRow
+	for rows.Next() {
+		var i ListInstanceAdminsRow
+		if err := rows.Scan(&i.ID, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessions = `-- name: ListSessions :many
 SELECT id, user_agent, created_at, last_used_at FROM sessions
 WHERE user_id = $1 AND expires_at > now()

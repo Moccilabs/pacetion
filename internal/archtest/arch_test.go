@@ -4,6 +4,10 @@ package archtest
 import (
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/build/constraint"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -105,6 +109,8 @@ func TestViolation(t *testing.T) {
 		{"internal/workspace", "ee", false},
 		{"internal/platform/db", "ee/saml", false},
 		{"cmd/pacetion", "ee", false},
+		{"internal/entitlement", "ee/license", false},
+		{"ee/license", "cmd/pacetion", false},
 		{"internal/workspace", "internal/workspace/store", true},
 		{"internal/workspace", "internal/platform/db", true},
 		{"cmd/pacetion", "internal/identity", true},
@@ -112,6 +118,75 @@ func TestViolation(t *testing.T) {
 	} {
 		if got := violation(root+tc.from, root+tc.to) == ""; got != tc.allowed {
 			t.Errorf("%s -> %s: allowed = %v, want %v", tc.from, tc.to, got, tc.allowed)
+		}
+	}
+}
+
+// taggedForPaid tells whether a file is only part of builds with the ee tag.
+func taggedForPaid(f *ast.File) bool {
+	for _, group := range f.Comments {
+		for _, line := range group.List {
+			if line.Pos() > f.Package || !constraint.IsGoBuild(line.Text) {
+				continue
+			}
+			expr, err := constraint.Parse(line.Text)
+			// It must not build without the tag, whatever other tags are set.
+			return err == nil && !expr.Eval(func(tag string) bool { return tag != "ee" })
+		}
+	}
+	return false
+}
+
+// AD-7: `go list` sees only the files of one set of tags, so this reads all of them.
+func TestOnlyTaggedFilesImportPaidCode(t *testing.T) {
+	t.Parallel()
+	allowed := 0
+	err := filepath.WalkDir("../..", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		name, err := filepath.Rel("../..", path)
+		if err != nil || !strings.HasSuffix(name, ".go") || strings.HasPrefix(name, "ee/") {
+			return err
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			return err
+		}
+		for _, spec := range f.Imports {
+			if module(strings.Trim(spec.Path.Value, `"`)) != "ee" {
+				continue
+			}
+			if filepath.Dir(name) != "cmd/pacetion" || !taggedForPaid(f) {
+				t.Errorf("%s imports %s: only files with the ee build tag in cmd/pacetion may do that (AD-7)", name, spec.Path.Value)
+			}
+			allowed++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed == 0 {
+		t.Error("the check does not find the imports in cmd/pacetion/ee.go")
+	}
+}
+
+func TestTaggedForPaid(t *testing.T) {
+	t.Parallel()
+	for header, want := range map[string]bool{
+		"//go:build ee\n\n": true, "//go:build ee && devkeys\n\n": true, "": false, "//go:build ee || linux\n\n": false, "//go:build !ee\n\n": false,
+		"//go:build devkeys\n\n": false,
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", header+"package x", parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := taggedForPaid(f); got != want {
+			t.Errorf("%q: %t, want %t", header, got, want)
 		}
 	}
 }

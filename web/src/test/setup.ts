@@ -1,6 +1,9 @@
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { FakeEventSource, fakeLocks } from "./stream";
+
+// One second, the default, is not enough on a busy machine.
+configure({ asyncUtilTimeout: 5_000 });
 
 // jsdom has no scrolling.
 window.scrollTo = vi.fn();

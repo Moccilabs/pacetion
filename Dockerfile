@@ -11,9 +11,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/web/dist web/dist
-ARG TARGETOS TARGETARCH VERSION=0.1.0
+# e2e/run.sh adds the tag devkeys, which accepts test licenses. Never publish such an image.
+ARG TARGETOS TARGETARCH VERSION=0.1.0 GO_TAGS=ee
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags ee \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags "$GO_TAGS" \
     -ldflags "-s -w -X github.com/Moccilabs/pacetion/internal/platform/version.Version=$VERSION" \
     -o /out/pacetion ./cmd/pacetion
 

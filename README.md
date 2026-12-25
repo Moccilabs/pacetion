@@ -185,6 +185,12 @@ Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites and links for n
 
 The connection to the mail server is always encrypted: `smtp://` uses STARTTLS and fails if the server does not offer it, `smtps://` uses TLS from the start. Sign-in uses the user name and password from the URL. Write special characters in them percent-encoded, for example `%40` for `@`.
 
+### License
+
+Everything that this file describes is free, for any number of users. Paid features need a license key. The admin of the installation pastes it under **Settings > License**. Pacetion checks it on your server, without internet, and needs no restart.
+
+Admins of the installation see a reminder 30 days before a license ends, and get one email if the installation sends email. After the end, paid features that are set up keep running, but their settings are locked. Your data stays and can be exported.
+
 ### Configuration
 
 | Variable | Used by | Meaning |
@@ -213,6 +219,7 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion backup` | Writes one backup. `-every 24h -keep 7` repeats it and keeps the newest files |
 | `pacetion restore <file>` | Puts a backup into an empty installation. `-replace` gives up what is in the installation now. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
 | `pacetion reset-password <email>` | Prints a link with which this user can choose a new password. It works once, for 1 hour. Use it when someone forgot their password and the installation sends no email |
+| `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
 
 With Compose, run them in the container of the app:
@@ -237,10 +244,10 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except the three below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds the image, starts it with empty volumes and walks through the first run, invites and settings in a browser |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
-| `make generate` | Updates the SQL code, `openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
+| `make generate` | Updates the SQL code, `openapi.yaml`, `ee/openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
 
 For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173` and run `npm run dev` in `web/`.
 
@@ -251,11 +258,12 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 | `cmd/pacetion` | Commands, and the wiring between modules |
 | `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), HTTP, email |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
+| `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |
 | `web` | React app |
-| `ee` | Paid features |
+| `ee`, `web/src/ee` | [Paid features](ee/README.md). The core never imports them, except in `cmd/pacetion/ee.go` and `web/src/paid.ts` |
 
 ## License
 
-Everything outside `ee/` is licensed under the [GNU AGPL 3.0](LICENSE). Files in `ee/` have a [commercial license](ee/LICENSE). The image contains both.
+Everything outside `ee/` and `web/src/ee/` is licensed under the [GNU AGPL 3.0](LICENSE). Files in those two directories have a [commercial license](ee/LICENSE). The image contains both.

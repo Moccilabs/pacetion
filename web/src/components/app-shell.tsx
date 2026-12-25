@@ -15,11 +15,12 @@ import {
   UserIcon,
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
-import { projectsQuery } from "../api/queries";
+import { instanceQuery, projectsQuery } from "../api/queries";
+import { installationParts, type PaidParts } from "../paid";
 import { can } from "../roles";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { useSignOut } from "../session";
@@ -47,15 +48,18 @@ type ShellProps = {
 
 /** The frame around every page of a workspace. Entries appear once their page exists. */
 export function AppShell({ user, workspace, title, section = "home", project, parent, actions, children }: ShellProps) {
+  const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
+  const parts = installationParts(instance, user);
   return (
     <NewWorkItemProvider user={user} workspace={workspace} project={project}>
       <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
         <IconRail user={user} workspace={workspace} section={section} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
+          {parts && <parts.InstallationNotice workspace={workspace} />}
           <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
-          <MobileTopBar workspace={workspace} title={title} section={section} project={project} />
+          <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} />
           <div className="flex min-h-0 flex-1">
-            <Sidebar workspace={workspace} section={section} project={project} className="hidden border-r border-border md:flex" />
+            <Sidebar workspace={workspace} section={section} project={project} parts={parts} className="hidden border-r border-border md:flex" />
             <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
           </div>
         </div>
@@ -122,12 +126,13 @@ type SidebarProps = {
   workspace: Workspace;
   section: Section;
   project: Project | undefined;
+  parts: PaidParts | undefined;
   /** On a phone the sidebar also has to lead to what the rail shows on larger screens. */
   withRail?: boolean;
   className?: string;
 };
 
-function Sidebar({ workspace, section, project, withRail = false, className }: SidebarProps) {
+function Sidebar({ workspace, section, project, parts, withRail = false, className }: SidebarProps) {
   return (
     <nav
       aria-label={section === "settings" ? "Settings" : workspace.name}
@@ -166,6 +171,22 @@ function Sidebar({ workspace, section, project, withRail = false, className }: S
                 Labels
               </SidebarLink>
               <ImportLink workspace={workspace} />
+            </div>
+          )}
+          {parts && (
+            <div className="mt-3 flex flex-col gap-0.5">
+              <SidebarHeading>Installation</SidebarHeading>
+              {Object.entries(parts.installationPages).map(([name, { title, icon }]) => (
+                <Link
+                  key={name}
+                  to="/$slug/settings/$page"
+                  params={{ slug: workspace.slug, page: name }}
+                  className={`${sidebarLink} aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
+                >
+                  <Icon icon={icon} />
+                  {title}
+                </Link>
+              ))}
             </div>
           )}
           <ProjectLinks workspace={workspace} settings />
@@ -305,7 +326,7 @@ function SidebarLink({ to, workspace, icon, withSubpages = false, children }: Si
   );
 }
 
-function MobileTopBar({ workspace, title, section, project }: Pick<ShellProps, "workspace" | "title" | "project"> & { section: Section }) {
+function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellProps, "workspace" | "title" | "project"> & { section: Section; parts: PaidParts | undefined }) {
   const drawer = useRef<HTMLDialogElement>(null);
   const close = () => drawer.current?.close();
   return (
@@ -329,7 +350,7 @@ function MobileTopBar({ workspace, title, section, project }: Pick<ShellProps, "
         }}
         className="open:animate-sheet m-0 h-dvh max-h-none border-r border-border bg-background text-foreground backdrop:bg-overlay"
       >
-        <Sidebar workspace={workspace} section={section} project={project} withRail />
+        <Sidebar workspace={workspace} section={section} project={project} parts={parts} withRail />
       </dialog>
     </header>
   );

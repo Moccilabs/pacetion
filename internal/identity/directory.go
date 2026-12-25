@@ -37,3 +37,13 @@ func (Directory) Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uui
 	}
 	return names, err
 }
+
+// InstanceAdmins returns the addresses of the accounts that manage the installation.
+func (Directory) InstanceAdmins(ctx context.Context, tx pgx.Tx) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListInstanceAdmins(ctx)
+	emails := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		emails[row.ID] = row.Email
+	}
+	return emails, err
+}

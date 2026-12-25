@@ -7,5 +7,5 @@
     "import/no-unassigned-import": ["error", { "allow": ["**/*.css", "@fontsource-variable/**"] }],
     "react/exhaustive-deps": "error"
   },
-  "ignorePatterns": ["dist", "src/api/schema.d.ts"]
+  "ignorePatterns": ["dist", "src/api/schema.d.ts", "src/ee/schema.d.ts"]
 }

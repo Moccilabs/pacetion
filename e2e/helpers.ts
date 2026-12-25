@@ -5,7 +5,11 @@ export const password = "correct horse battery";
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
 
 /** Runs docker compose for the installation under test. */
-export const compose = (...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8" });
+export const compose = (...args: string[]) => composeWith("", ...args);
+export const composeWith = (input: string, ...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8", input });
+
+/** Changes what no user can, such as the time. */
+export const sql = (statements: string) => composeWith(statements, "exec", "-T", "postgres", "psql", "-U", "pacetion_owner", "-d", "pacetion", "-v", "ON_ERROR_STOP=1", "-At");
 
 export const serverLog = () => compose("logs", "--no-color", "--no-log-prefix", "app");
 

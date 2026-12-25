@@ -8,7 +8,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -77,6 +79,24 @@ func (p *Problem) Write(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p.withRequestID(r.Context())) // the client is gone; nothing left to tell it
+}
+
+// Answer sends the problem from a Huma middleware.
+func (p *Problem) Answer(ctx huma.Context) {
+	ctx.SetHeader("Content-Type", p.ContentType(""))
+	ctx.SetStatus(p.Status)
+	_ = json.NewEncoder(ctx.BodyWriter()).Encode(p.withRequestID(ctx.Context())) // the client is gone; nothing left to tell it
+}
+
+// DescribeError adds an error to the API description of an operation. Modifiers of a group need it,
+// because Huma has already read op.Errors when they run.
+func DescribeError(api huma.API, op *huma.Operation, status int) {
+	op.Responses[strconv.Itoa(status)] = &huma.Response{
+		Description: http.StatusText(status),
+		Content: map[string]*huma.MediaType{(&Problem{}).ContentType(""): {
+			Schema: api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[Problem](), true, "Problem"),
+		}},
+	}
 }
 
 var codeByStatus = map[int]string{

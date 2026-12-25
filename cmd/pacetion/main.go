@@ -12,11 +12,13 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/version"
+	"github.com/Moccilabs/pacetion/internal/workspace"
 )
 
 const usage = `Usage: pacetion <command>
@@ -32,7 +34,7 @@ Commands:
                             put a backup into an empty installation, or replace this one
   reset-password <email>    print a link with which this user can choose a new password
   restore-workspace <slug>  bring back a workspace that was deleted in the last 90 days
-  openapi                   print the API description, then exit
+  openapi [-paid]           print the API description, or only the part for paid features
   version                   print the version, then exit
 `
 
@@ -61,15 +63,20 @@ var commandArguments = map[string]string{
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		fmt.Fprint(stderr, usage, paidUsage)
 		return errUsage
+	}
+	if command, ok := paidCommands[args[0]]; ok {
+		return command(args[1:], stdout, stderr)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	usage := usage + paidUsage
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
 	withWorker := true
 	var backupOpts backupOptions
 	var restoreOpts restoreOptions
+	onlyPaid := false
 	switch args[0] {
 	case "serve":
 		flags.BoolVar(&withWorker, "worker", true, "also run background jobs")
@@ -79,6 +86,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "restore":
 		flags.BoolVar(&restoreOpts.acceptOtherKey, "accept-other-key", false, "continue with another PACETION_SECRET_KEY")
 		flags.BoolVar(&restoreOpts.replace, "replace", false, "give up what is in the installation now")
+	case "openapi":
+		flags.BoolVar(&onlyPaid, "paid", false, "only the operations from ee/")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return errUsage
@@ -139,6 +148,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "restore-workspace":
 		return restoreWorkspace(ctx, flags.Arg(0), stdout, stderr)
 	case "openapi":
+		if onlyPaid {
+			return printPaidOpenAPI(stdout)
+		}
 		return printOpenAPI(stdout)
 	case "version":
 		fmt.Fprintf(stdout, "%s (%s)\n", version.Version, edition)
@@ -155,10 +167,25 @@ func newLogger(w io.Writer, level slog.Level) *slog.Logger {
 	return log
 }
 
-func printOpenAPI(w io.Writer) error {
-	// Registering operations needs no database: handlers only run when called.
-	api := httpapi.NewAPI(chi.NewRouter(), (&app{}).register)
-	out, err := api.OpenAPI().YAML()
+// printOpenAPI describes the core, also in builds that contain more.
+func printOpenAPI(w io.Writer) error { return printAPI(w, (&app{}).register) }
+
+// printPaidOpenAPI describes what the code in ee/ adds.
+func printPaidOpenAPI(w io.Writer) error {
+	if newPaidParts == nil {
+		return errors.New("this build has no paid features: use `go run -tags ee`")
+	}
+	return printAPI(w, registerPaid)
+}
+
+func registerPaid(api huma.API) {
+	authed := httpapi.RequireUser(api, httpapi.SessionCookie{}, nil)
+	newPaidParts(nil, slog.New(slog.DiscardHandler)).Register(authed, (*workspace.Service)(nil).MemberGroup(authed))
+}
+
+// printAPI needs no database for registering operations: handlers only run when called.
+func printAPI(w io.Writer, register func(api huma.API)) error {
+	out, err := httpapi.NewAPI(chi.NewRouter(), register).OpenAPI().YAML()
 	if err != nil {
 		return err
 	}

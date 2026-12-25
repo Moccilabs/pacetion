@@ -18,6 +18,10 @@ const Channel = "pacetion_events"
 // says who has fewer sessions than before.
 const SessionEnded Type = "session.ended"
 
+// LicenseChanged is no event of a workspace either: it tells running processes to read the
+// license of the installation again.
+const LicenseChanged Type = "license.changed"
+
 // Signal says that something happened, with names and IDs but never with content. Whoever
 // passes it on has to check first who may learn of it (INV-1).
 type Signal struct {
@@ -53,12 +57,21 @@ const notify = "SELECT pg_notify('" + Channel + "', $1)"
 
 // AnnounceSessionEnded tells every process that sessions of the user end with this transaction.
 func AnnounceSessionEnded(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
-	payload, err := json.Marshal(Signal{Type: SessionEnded, UserID: userID})
+	return announce(ctx, tx, Signal{Type: SessionEnded, UserID: userID})
+}
+
+// AnnounceLicenseChanged tells every process that the license changes with this transaction.
+func AnnounceLicenseChanged(ctx context.Context, tx pgx.Tx) error {
+	return announce(ctx, tx, Signal{Type: LicenseChanged})
+}
+
+func announce(ctx context.Context, tx pgx.Tx, signal Signal) error {
+	payload, err := json.Marshal(signal)
 	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, notify, string(payload)); err != nil {
-		return fmt.Errorf("announce the end of a session: %w", err)
+		return fmt.Errorf("announce %s: %w", signal.Type, err)
 	}
 	return nil
 }

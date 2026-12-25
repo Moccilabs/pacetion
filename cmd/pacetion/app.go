@@ -61,6 +61,7 @@ type app struct {
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
 	live       *live.Hub
+	paid       paidParts // nil without the code in ee/
 	withWorker bool
 	softStop   time.Duration // shutdownTimeout, and less in tests
 
@@ -90,6 +91,9 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if err != nil {
 		return nil, fmt.Errorf("derive the key for links: %w", err)
 	}
+	if newPaidParts != nil {
+		a.paid = newPaidParts(a.db, log)
+	}
 	links, resetLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL)
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
@@ -107,6 +111,9 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		ProjectItems: a.readmodel, Files: storage.NewDisk(cfg.DataDir), Data: exportedData(),
 	})
 	a.live = live.New(a.pool.Config().ConnConfig, a.db, log)
+	if a.paid != nil {
+		a.live.On(event.LicenseChanged, a.paid.Forget)
+	}
 	return a, nil
 }
 
@@ -154,9 +161,10 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 	// These stay nil without SMTP. A nil *mail.Sender in an interface would not be nil.
 	var inviteMailer workspace.Mailer
 	var resetMailer identity.Mailer
+	var paidMailer emailSender
 	if a.cfg.SMTP != nil {
 		sender := mail.NewSender(a.cfg.SMTP.URL, a.cfg.SMTP.From)
-		inviteMailer, resetMailer = sender, sender
+		inviteMailer, resetMailer, paidMailer = sender, sender, sender
 	}
 	if err := errors.Join(
 		event.AddWorkers(cfg.Workers, a.db, consumers),
@@ -165,6 +173,11 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
 	); err != nil {
 		return nil, err
+	}
+	if a.paid != nil {
+		if err := a.paid.AddJobs(cfg, a.cfg.BaseURL, paidMailer); err != nil {
+			return nil, err
+		}
 	}
 	if a.withWorker {
 		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}}
@@ -190,6 +203,9 @@ func (a *app) register(api huma.API) {
 	a.imports.Register(members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)
+	if a.paid != nil {
+		a.paid.Register(authed, members)
+	}
 }
 
 // access is what someone may still see while they stay connected.

@@ -6,7 +6,7 @@ export PACETION_TEST_DATABASE_URL ?= postgres://postgres:postgres@127.0.0.1:$(TE
 
 SQLC := cd tools && go tool sqlc -f ../sqlc.yaml
 
-.PHONY: setup web build generate check check-go check-ee check-web check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade
+.PHONY: setup web build generate check check-go check-ee check-web check-web-core check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade
 
 setup:
 	cd web && npm ci
@@ -22,11 +22,12 @@ build: web
 generate:
 	$(SQLC) generate
 	go run ./cmd/pacetion openapi > openapi.yaml.tmp && mv openapi.yaml.tmp openapi.yaml
+	go run -tags ee ./cmd/pacetion openapi -paid > ee/openapi.yaml.tmp && mv ee/openapi.yaml.tmp ee/openapi.yaml
 	cd tools && npm run types
 
 # The parts do not depend on each other, so they run side by side.
 check:
-	@$(MAKE) -j4 --output-sync=target check-go check-ee check-web check-generated check-licenses
+	@$(MAKE) -j4 --output-sync=target check-go check-ee check-web check-web-core check-generated check-licenses
 
 # Without the ee tag: the core has to work on its own (AD-7). This also checks
 # table policies, module boundaries, openapi.yaml and Go dependency licenses.
@@ -34,11 +35,20 @@ check-go: test
 	@test -z "$$(gofmt -l cmd ee internal migrations web/*.go)" || { gofmt -l cmd ee internal migrations web/*.go; echo "run gofmt -w on these files"; exit 1; }
 	go vet ./...
 
-check-ee:
+# With the paid code, as in the official image and as in a build with devkeys, whose license
+# keys most tests need.
+check-ee: test-db
 	go vet -tags ee ./...
+	go vet -tags "ee devkeys" ./...
+	go test -tags ee ./ee/...
+	go test -tags "ee devkeys" ./cmd/pacetion ./ee/...
 
 check-web:
 	cd web && npm run typecheck && npm run lint && npm run test
+
+# Without web/src/ee: the core of the web app has to work on its own, too.
+check-web-core:
+	web/scripts/check-core.sh
 
 check-generated:
 	$(SQLC) diff

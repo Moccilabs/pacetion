@@ -363,6 +363,15 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 	); err != nil {
 		t.Fatal(err)
 	}
+	if i.app.paid != nil {
+		var paidMailer emailSender
+		if mailer != nil {
+			paidMailer = mailer
+		}
+		if err := i.app.paid.AddJobs(cfg, i.app.cfg.BaseURL, paidMailer); err != nil {
+			t.Fatal(err)
+		}
+	}
 	worker, err := river.NewClient(riverpgxv5.New(i.app.pool), cfg)
 	if err != nil {
 		t.Fatal(err)

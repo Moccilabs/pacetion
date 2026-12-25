@@ -1,0 +1,12 @@
+# INV-3: the browser tests run without internet. The host still reaches the published port, but
+# nothing gets out of the network, and no name outside of it is found.
+services:
+  postgres: &offline
+    dns: 127.0.0.1
+  migrate: *offline
+  app: *offline
+  backup: *offline
+networks:
+  default:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

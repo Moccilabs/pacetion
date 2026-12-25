@@ -100,6 +100,9 @@ const (
 	// and measure the time from installing to working (OKR-3).
 	FirstAccountCreated   InstanceType = "instance.first_account_created"
 	FirstWorkspaceCreated InstanceType = "instance.first_workspace_created"
+
+	// LicenseInstalled is recorded for every license key that an admin saves.
+	LicenseInstalled InstanceType = "instance.license_installed"
 )
 
 // MaxDepth limits how long a chain of events triggering events may get.
@@ -242,6 +245,18 @@ func RecordFirst(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UU
 		INSERT INTO instance_events (id, type, actor_id) VALUES ($1, $2, $3)
 		ON CONFLICT (type) WHERE type LIKE 'instance.first\_%' DO NOTHING`, id, t, nullable(actorID))
 	if err != nil {
+		return fmt.Errorf("record %s: %w", t, err)
+	}
+	return nil
+}
+
+// Record stores a fact about the installation that can happen again and again.
+func Record(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UUID) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO instance_events (id, type, actor_id) VALUES ($1, $2, $3)", id, t, nullable(actorID)); err != nil {
 		return fmt.Errorf("record %s: %w", t, err)
 	}
 	return nil

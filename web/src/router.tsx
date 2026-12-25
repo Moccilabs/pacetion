@@ -5,6 +5,7 @@ import { firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQue
 import { PageLoading } from "./components/feedback";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
+import { installationParts } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { DashboardScreen } from "./screens/dashboard";
@@ -339,6 +340,28 @@ const securityRoute = createRoute({
   },
 });
 
+/** The pages for admins of the installation, which only builds with paid features have. */
+const installationRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/$page",
+  beforeLoad: async ({ context: { queryClient, user }, params }) => {
+    const pages = installationParts(await queryClient.fetchQuery(instanceQuery), user)?.installationPages;
+    const page = pages && Object.hasOwn(pages, params.page) ? pages[params.page] : undefined;
+    if (!page) throw notFound();
+    try {
+      await page.load(queryClient);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) throw notFound();
+      throw error;
+    }
+    return { page };
+  },
+  component: function Installation() {
+    const { user, workspace, page } = installationRoute.useRouteContext();
+    return <page.Component key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
 const membersRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/members",
@@ -397,6 +420,7 @@ const routeTree = rootRoute.addChildren([
     labelsRoute,
     importsRoute.addChildren([importExportRoute, chooseFileRoute, importRoute]),
     projectSettingsRoute,
+    installationRoute,
     inviteTeamRoute,
     getStartedRoute,
   ]),

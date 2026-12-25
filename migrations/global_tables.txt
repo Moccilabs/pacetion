@@ -15,6 +15,8 @@ memberships
 
 # run the system
 instance_events
+instance_license
+instance_clock
 schema_info
 goose_db_version
 river_job

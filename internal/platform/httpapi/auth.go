@@ -110,3 +110,18 @@ func RequireUser(api huma.API, cookie SessionCookie, authenticate Authenticate) 
 	})
 	return group
 }
+
+// RequireInstanceAdmin returns a group for managing the installation. authed is a group from
+// RequireUser. Everyone else gets 404, because they may not know that there is something (INV-1).
+func RequireInstanceAdmin(authed huma.API) huma.API {
+	group := huma.NewGroup(authed)
+	group.UseSimpleModifier(func(op *huma.Operation) { DescribeError(group, op, http.StatusNotFound) })
+	group.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
+		if !CurrentUser(ctx.Context()).IsInstanceAdmin {
+			NotFound().Answer(ctx)
+			return
+		}
+		next(ctx)
+	})
+	return group
+}

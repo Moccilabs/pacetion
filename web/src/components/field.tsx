@@ -55,10 +55,10 @@ export function TextField(props: InputProps) {
 }
 
 /** With `growing`, it starts as high as an input and grows with the text where the browser can do that. `tall` is for long texts. */
-export function TextAreaField(props: FieldProps & { growing?: boolean; tall?: boolean } & Omit<ComponentProps<"textarea">, "id">) {
-  const { label, error, help, helpTone, growing = false, tall = false, ...area } = props;
+export function TextAreaField(props: FieldProps & { growing?: boolean; tall?: boolean; size?: "medium" } & Omit<ComponentProps<"textarea">, "id">) {
+  const { label, hideLabel = false, error, help, helpTone, growing = false, tall = false, size, ...area } = props;
   return (
-    <Field label={label} error={error} help={help} helpTone={helpTone}>
+    <Field label={label} hideLabel={hideLabel} error={error} help={help} helpTone={helpTone}>
       {(control) => (
         <div className="control flex w-full overflow-hidden" data-invalid={control["aria-invalid"]}>
           <textarea
@@ -66,7 +66,7 @@ export function TextAreaField(props: FieldProps & { growing?: boolean; tall?: bo
             {...control}
             {...(growing && { rows: 1 })}
             className={`min-w-0 flex-1 resize-none bg-transparent px-3 text-[14px] leading-[21px] outline-none placeholder:text-muted-foreground ${
-              growing ? "field-sizing-content max-h-48 min-h-[34px] py-[6.5px]" : `${tall ? "h-[139px]" : "h-21"} py-2.5`
+              growing ? "field-sizing-content max-h-48 min-h-[34px] py-[6.5px]" : `${tall ? "h-[139px]" : size ? "h-[94px]" : "h-21"} py-2.5`
             }`}
           />
         </div>

@@ -192,3 +192,18 @@ func TestClosedHubsEndNewStreams(t *testing.T) {
 		}
 	})
 }
+
+// Whoever keeps something from the database in memory hears of changes, and also when one may
+// have been missed.
+func TestListenersHearOfTheInstallation(t *testing.T) {
+	t.Parallel()
+	h := New(nil, nil, slog.New(slog.DiscardHandler))
+	calls := 0
+	h.On(event.LicenseChanged, func() { calls++ })
+	for _, signal := range []event.Signal{{Type: event.LicenseChanged}, {Type: missed}, {Type: event.WorkItemUpdated, WorkspaceID: workspace}} {
+		h.publish(signal)
+	}
+	if calls != 2 {
+		t.Errorf("called %d times, want 2", calls)
+	}
+}

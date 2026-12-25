@@ -18,7 +18,7 @@ const variants = {
   ghost: "text-foreground enabled:hover:bg-accent",
   destructiveGhost: "text-destructive enabled:hover:bg-destructive-muted",
 };
-const sizes = { small: "h-8 text-[13px]", default: "h-9 text-[14px]", large: "h-10 text-[14px]" };
+const sizes = { tiny: "h-7 text-[13px]", small: "h-8 text-[13px]", default: "h-9 text-[14px]", large: "h-10 text-[14px]" };
 
 /** Classes for elements that look like a button but are links. */
 export function buttonClass({ variant = "default", size = "default" }: Pick<Look, "variant" | "size">) {

@@ -45,6 +45,9 @@ SELECT id, email FROM users WHERE email = ANY (sqlc.arg(emails)::text[]);
 -- name: ListUserNames :many
 SELECT id, name FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
 
+-- name: ListInstanceAdmins :many
+SELECT id, email FROM users WHERE is_instance_admin ORDER BY id;
+
 -- name: GetUserByEmail :one
 SELECT id, password_hash FROM users WHERE email = @email;
 
