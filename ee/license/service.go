@@ -179,13 +179,13 @@ func (s *Service) install(ctx context.Context, userID uuid.UUID, in newKey) (*in
 			return &conflict
 		case license.ended(present.now()):
 			return httpapi.NewProblem(http.StatusUnprocessableEntity, "license_key_ended",
-				fmt.Sprintf("This license ended on %s. Paste the key of a newer one.", formatDate(license.Ends)))
+				fmt.Sprintf("This license ended on %s. Paste the key of a newer one.", FormatDate(license.Ends)))
 		case key == present.key:
 			saved = present
 			return nil
 		case present.valid && license.Ends.Before(present.Ends) && !in.AcceptOlder:
 			return httpapi.NewProblem(http.StatusConflict, "license_key_older",
-				fmt.Sprintf("This key ends on %s. The current license is valid until %s.", formatDate(license.Ends), formatDate(present.Ends)))
+				fmt.Sprintf("This key ends on %s. The current license is valid until %s.", FormatDate(license.Ends), FormatDate(present.Ends)))
 		}
 		if err := q.SaveLicense(ctx, store.SaveLicenseParams{Key: key, InstalledBy: userID}); err != nil {
 			return fmt.Errorf("save the license: %w", err)
@@ -208,6 +208,3 @@ func (s *Service) install(ctx context.Context, userID uuid.UUID, in newKey) (*in
 	s.Forget()
 	return saved, nil
 }
-
-// formatDate writes a date like the web app does.
-func formatDate(t time.Time) string { return t.UTC().Format("2 Jan 2006") }

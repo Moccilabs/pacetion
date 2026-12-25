@@ -5,6 +5,8 @@ Everything here and in `web/src/ee/` has a [commercial license](LICENSE). The re
 | Path | Content |
 |---|---|
 | `license` | License keys: their format, the check on the server, the reminder and the command that makes them |
+| `billing` | The boundary to the payment provider, with a fake one for tests |
+| `sales` | The sales mode, which turns a payment into a license key and an email |
 | `openapi.yaml` | The operations that only builds with this code have. `make generate` writes it |
 
 ## License keys
@@ -36,6 +38,69 @@ pacetion license extend -private-key pacetion-license.pem 019b5a3e-0000-7000-800
 
 To replace the pair, add the new public key and keep the old one until the last license that it signed has ended.
 
+## Selling licenses
+
+The sales mode turns a payment into one license key and one email to the buyer. It is meant for one installation, the one of the product owner. Everywhere else it is off: its address answers 404, and no private key is read.
+
+**It cannot be used for real sales yet**, because an official build knows no payment provider. These decisions are open:
+
+| Decision | What it changes |
+|---|---|
+| The payment provider | A type that implements `billing.Provider`, and its entry in `providers` in `billing/billing.go`. The provider has to report a payment with the name and email address of the buyer and, to extend a license, its ID |
+| Product, price and currency | `PACETION_SALES_PRODUCT`, `PACETION_SALES_PRICE` and `PACETION_SALES_CURRENCY` |
+| The pair of keys | See [License keys](#license-keys). The sales mode refuses a private key whose public key is not in `license/keys.go` |
+| The text of the email | `compose` in `sales/jobs.go` |
+
+### Turn it on
+
+1. Install Pacetion on a server of its own as in the [README](../README.md#install), with a mail server.
+2. Copy the private key to that server. Only the user of the container, which has the ID 10001, may read it:
+
+   ```sh
+   sudo install -o 10001 -m 600 pacetion-license.pem /etc/pacetion-license.pem
+   ```
+
+   Keep it out of the folder of Pacetion and its volumes, so that it never gets into a backup. Whoever controls this server can make licenses, so let nobody else use it.
+3. Add a file `compose.override.yaml` next to `compose.yaml`:
+
+   ```yaml
+   services:
+     app:
+       environment:
+         PACETION_SALES: "true"
+         PACETION_SALES_PROVIDER: "" # its name
+         PACETION_SALES_WEBHOOK_SECRET: ${PACETION_SALES_WEBHOOK_SECRET} # from the provider. Put it into .env
+         PACETION_SALES_PRIVATE_KEY_FILE: /run/pacetion-license.pem
+         PACETION_SALES_PRODUCT: "" # the ID that the product has at the provider
+         PACETION_SALES_PRICE: "" # in the smallest unit of the currency: 49900 is 499.00 EUR
+         PACETION_SALES_CURRENCY: EUR
+       volumes:
+         - /etc/pacetion-license.pem:/run/pacetion-license.pem:ro
+   ```
+
+4. Run `docker compose up -d --wait`. If something is missing, the app does not start, and `docker compose logs app` says what.
+5. At the provider, enter `https://<your address>/api/v1/sales/reports` as the address for reports about payments and refunds.
+
+If `serve -worker=false` and `worker` run as two processes, both need these variables, but only the worker reads the private key.
+
+### What happens with a payment
+
+- A report counts only with a valid signature that is at most 5 minutes old. One payment never leads to a second key, however often it is reported: the primary key of `sales_keys` is the payment.
+- The amount, the currency and the product have to be exactly the configured ones. Otherwise there is no key, and the payment is on the list for the owner. If a setting was wrong, correct it, run `docker compose up -d --wait`, and then `pacetion license retry <payment id>`. The same command helps when the server gave up making a key for another reason.
+- While the mail server is down, the key is kept, and the email is tried again for about three weeks.
+- A payment that names the ID of a license extends it. The new year begins at the old end, or now if that is over. This only works for licenses that were sold here, not for those from `pacetion license create`.
+- After a full refund, a license no longer counts as active. The key keeps working at the customer, because installations never ask a server. After a partial refund, the license stays active, and the payment is on the list for the owner.
+- If the first year is refunded completely after the buyer has paid for a second one, the license is not shortened: the buyer already has the key for both years. It stays active until the end of the second year, and the refunded payment is on the list for the owner with that date.
+
+```sh
+docker compose exec app pacetion license list
+docker compose exec -T app pacetion license list -csv > licenses.csv
+docker compose exec app pacetion license resend 019b5a3e-0000-7000-8000-000000000000
+docker compose exec app pacetion license retry <payment id>
+```
+
+`list` counts the active licenses and shows all of them, and below that the payments that you should look at. It does not count licenses that you made with `pacetion license create`, and says so: those are only in `licenses.jsonl`. Backups of this server have the names, the addresses and the license keys of all customers.
+
 ## Paid operations of the API
 
 An operation that needs a license is registered on a group from `entitlement.Service`:
@@ -47,7 +112,7 @@ Without a license, both answer 403 with `license_required`. Add the operation to
 
 ## Test keys
 
-`license/testdata/test-private-key.pem` is public. Only builds with the tag `devkeys` accept what it signs, and they say so in their log. `make e2e` and the tests of `make check-ee` use such a build. Never publish one.
+`license/testdata/test-private-key.pem` is public. Only builds with the tag `devkeys` accept what it signs, and only they have the fake payment provider. They say so in their log. `make e2e` and the tests of `make check-ee` use such a build. Never publish one.
 
 ```sh
 install -m 600 ee/license/testdata/test-private-key.pem /tmp/test-private-key.pem

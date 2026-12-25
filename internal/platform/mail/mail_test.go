@@ -107,13 +107,13 @@ func TestSendIsEncrypted(t *testing.T) {
 			address, roots, received := fakeServer(t, tc.implicitTLS, tc.startsTLS)
 			link := "https://pacetion.example.com/invite/" + strings.Repeat("x", 80)
 			err := sender(tc.scheme, address, roots).Send(t.Context(), Message{
-				To: "maya@example.com", Subject: "Café\r\nBcc: eve@example.com", Text: "Open this:\n\n" + link + "\n",
+				To: "maya@example.com", Subject: "Café\r\nBcc: eve@example.com", Text: "Open this:\n\n" + link + "\n", ID: "invite-1",
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			got := strings.Join(<-received, "\r\n")
-			for _, want := range []string{"MAIL FROM:<pacetion@example.com>", "RCPT TO:<maya@example.com>", "To: <maya@example.com>"} {
+			for _, want := range []string{"MAIL FROM:<pacetion@example.com>", "RCPT TO:<maya@example.com>", "To: <maya@example.com>", "Message-ID: <invite-1@example.com>"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("missing %q in\n%s", want, got)
 				}

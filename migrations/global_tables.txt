@@ -1,6 +1,7 @@
 # Tables without a Row-Level Security policy (AD-2). Everything else must have one:
 # the schema test fails for any table that is missing here and has no policy.
-# Only add tables that identify users, locate a workspace, or run the system.
+# Only add tables that identify users, locate a workspace, or run the system. The tables of
+# ee/sales are the one exception: what the product owner sells belongs to no workspace.
 
 # identify users
 users
@@ -17,6 +18,7 @@ memberships
 instance_events
 instance_license
 instance_clock
+webhook_deliveries
 schema_info
 goose_db_version
 river_job
@@ -24,3 +26,8 @@ river_leader
 river_migration
 river_queue
 river_notification
+
+# sell licenses: only ee/sales uses them, on the installation of the product owner
+sales_orders
+sales_licenses
+sales_keys

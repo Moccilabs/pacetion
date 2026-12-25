@@ -92,7 +92,9 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		return nil, fmt.Errorf("derive the key for links: %w", err)
 	}
 	if newPaidParts != nil {
-		a.paid = newPaidParts(a.db, log)
+		if a.paid, err = newPaidParts(paidDeps{cfg, a.db, log, func() *river.Client[pgx.Tx] { return a.jobs }, withWorker}); err != nil {
+			return nil, err
+		}
 	}
 	links, resetLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL)
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
@@ -204,7 +206,7 @@ func (a *app) register(api huma.API) {
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)
 	if a.paid != nil {
-		a.paid.Register(authed, members)
+		a.paid.Register(api, authed, members)
 	}
 }
 

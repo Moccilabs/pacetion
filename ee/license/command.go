@@ -39,6 +39,14 @@ Commands for the product owner, who sells licenses:
                             print a key that lets a license from the register go on
   license show <license key>
                             print what a key says, or one from the input with -
+
+These work on the server that sells licenses, which stores every one that was paid for:
+  license list [-csv]       count the active licenses, and list all of them
+  license resend <license id>
+                            send the newest key of a license to its buyer again
+  license retry <payment id>
+                            try again to make the key for a payment that got none, after you
+                            have corrected the settings and started the server again
 `
 
 // ErrUsage means that the arguments make no sense. The command has already said why.
@@ -50,8 +58,8 @@ const (
 	registerName = "licenses.jsonl"
 )
 
-// Command makes and shows license keys. It needs no database. The private key never has to be
-// on a server that runs Pacetion.
+// Command makes and shows license keys. It needs no database: `list`, `resend` and `retry`, which
+// do, are in ee/sales. Only a server that sells licenses needs the private key.
 type Command struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
@@ -66,7 +74,7 @@ type commandOptions struct {
 // Run runs `pacetion license <args>`.
 func (c Command) Run(args []string) error {
 	if len(args) == 0 {
-		return c.usage("license needs one of: keygen, create, extend, show")
+		return c.usage("license needs one of: keygen, create, extend, show, list, resend, retry")
 	}
 	flags := flag.NewFlagSet("license "+args[0], flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
@@ -226,23 +234,19 @@ func (c Command) extend(o commandOptions, argument string) error {
 // license before, or after today if that is over or there is none.
 func (c Command) end(until string, before time.Time) (time.Time, error) {
 	now := c.Now().UTC()
-	day := before.UTC()
-	if day.Before(now) {
-		day = now
-	}
-	day = day.AddDate(1, 0, 0)
+	end := NextEnd(now, before)
 	if until != "" {
-		var err error
-		if day, err = time.Parse(dateFormat, until); err != nil {
+		day, err := time.Parse(dateFormat, until)
+		if err != nil {
 			return time.Time{}, fmt.Errorf("-until must be a date such as 2027-12-24, not %q", until)
 		}
+		end = lastMoment(day)
 	}
-	end := time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 0, time.UTC)
 	switch {
 	case end.Before(now):
 		return time.Time{}, errors.New("-until is in the past")
 	case !end.After(before):
-		return time.Time{}, fmt.Errorf("the license is already valid until %s: choose a later day", formatDate(before))
+		return time.Time{}, fmt.Errorf("the license is already valid until %s: choose a later day", FormatDate(before))
 	}
 	return end, nil
 }
@@ -281,7 +285,7 @@ func (c Command) issue(o commandOptions, action string, l License) error {
 	if err := appendEntry(o.register, entry{Action: action, License: l}); err != nil {
 		return fmt.Errorf("note the license in the register: %w", err)
 	}
-	fmt.Fprintf(c.Stderr, "License %s of %s, valid until %s. Noted in %s.\n", l.ID, l.Holder, formatDate(l.Ends), o.register)
+	fmt.Fprintf(c.Stderr, "License %s of %s, valid until %s. Noted in %s.\n", l.ID, l.Holder, FormatDate(l.Ends), o.register)
 	if _, known := c.Keys[l.KeyID]; !known {
 		fmt.Fprintf(c.Stderr, "Warning: this build does not know the public key %s, so it would refuse the license key.\n", l.KeyID)
 	}
@@ -310,7 +314,7 @@ func (c Command) show(_ commandOptions, text string) error {
 		names[i] = string(f)
 	}
 	fmt.Fprintf(c.Stdout, "License:     %s\nHolder:      %s\nIssued:      %s\n%-12s %s\nFeatures:    %s\nSigned with: %s\n",
-		l.ID, l.Holder, formatDate(l.Issued), strings.ToUpper(validity[:1])+validity[1:]+":", formatDate(l.Ends), strings.Join(names, ", "), l.KeyID)
+		l.ID, l.Holder, FormatDate(l.Issued), strings.ToUpper(validity[:1])+validity[1:]+":", FormatDate(l.Ends), strings.Join(names, ", "), l.KeyID)
 	return nil
 }
 

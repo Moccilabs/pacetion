@@ -93,7 +93,7 @@ func TestCreateAndExtend(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			t.Fatal(err)
 		}
-		actions = append(actions, e.Action+" "+e.Holder+" "+formatDate(e.Ends))
+		actions = append(actions, e.Action+" "+e.Holder+" "+FormatDate(e.Ends))
 	}
 	if got := strings.Join(actions, "|"); got != "created Acme Inc. 25 Dec 2027|created Other 31 Jan 2027|extended Acme Inc. 25 Dec 2028|extended Acme Inc. 1 Mar 2030" {
 		t.Errorf("the register has %s", got)

@@ -19,6 +19,7 @@ func TestCoreHasNoLicense(t *testing.T) {
 	for _, r := range []response{rafi.get("/api/v1/instance/license"), rafi.put("/api/v1/instance/license", object{"key": "x", "version": 0})} {
 		r.want(t, http.StatusNotFound, "not_found")
 	}
+	rafi.post("/api/v1/sales/reports", object{}).want(t, http.StatusNotFound, "not_found")
 	if r := rafi.get("/api/v1/instance"); r.body["edition"] != "core" {
 		t.Errorf("edition = %v", r.body["edition"])
 	}

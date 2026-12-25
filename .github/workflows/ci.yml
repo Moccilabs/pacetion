@@ -92,8 +92,8 @@ jobs:
         working-directory: web
       - run: make check-web check-web-core check-licenses
 
-  # An image like the official one that also accepts test license keys, from empty volumes, in a
-  # browser. The two suites below use the official build.
+  # An image like the official one that also accepts test license keys and has a fake payment
+  # provider, from empty volumes, in a browser. The two suites below use the official build.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20

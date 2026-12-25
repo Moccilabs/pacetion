@@ -103,6 +103,12 @@ const (
 
 	// LicenseInstalled is recorded for every license key that an admin saves.
 	LicenseInstalled InstanceType = "instance.license_installed"
+
+	// PaymentReceived, PaymentRefunded and LicenseKeyMade are recorded where licenses are sold.
+	// They have no actor: the payment provider or a job caused them.
+	PaymentReceived InstanceType = "instance.payment_received"
+	PaymentRefunded InstanceType = "instance.payment_refunded" // completely or partly
+	LicenseKeyMade  InstanceType = "instance.license_key_made"
 )
 
 // MaxDepth limits how long a chain of events triggering events may get.

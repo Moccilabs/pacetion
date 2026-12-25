@@ -33,6 +33,9 @@ const sendTimeout = 30 * time.Second
 // Message is one plain text email.
 type Message struct {
 	To, Subject, Text string
+	// ID is empty or, for an email that must not arrive twice, the same on every attempt to send
+	// it. Mail programs then show it once.
+	ID string
 }
 
 // Sender talks to one SMTP server. Every message uses a new connection.
@@ -137,6 +140,10 @@ func (s *Sender) greet(client *smtp.Client, tlsConfig *tls.Config) error {
 func (s *Sender) domain() string { return s.from.Address[strings.LastIndex(s.from.Address, "@")+1:] }
 
 func (s *Sender) compose(m Message) ([]byte, error) {
+	id := m.ID
+	if id == "" {
+		id = strings.ToLower(rand.Text())
+	}
 	var b bytes.Buffer
 	for _, header := range [][2]string{
 		{"From", s.from.String()},
@@ -144,7 +151,7 @@ func (s *Sender) compose(m Message) ([]byte, error) {
 		// Also encodes line breaks, so a name cannot add headers.
 		{"Subject", mime.QEncoding.Encode("utf-8", m.Subject)},
 		{"Date", time.Now().UTC().Format(time.RFC1123Z)},
-		{"Message-ID", "<" + strings.ToLower(rand.Text()) + "@" + s.domain() + ">"},
+		{"Message-ID", "<" + id + "@" + s.domain() + ">"},
 		{"MIME-Version", "1.0"},
 		{"Content-Type", "text/plain; charset=utf-8"},
 		{"Content-Transfer-Encoding", "quoted-printable"},

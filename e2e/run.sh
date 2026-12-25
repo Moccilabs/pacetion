@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds the image, starts it with empty volumes under its own project name and
 # without internet, and runs the browser test. This image also accepts the test license
-# keys. Extra arguments go to Playwright. It deletes the volumes of its project, so it
-# ignores COMPOSE_PROJECT_NAME: use E2E_PROJECT, E2E_IMAGE and E2E_PORT.
+# keys. A second installation, whose project name ends in -seller, sells licenses. Extra
+# arguments go to Playwright. It deletes the volumes of both projects, so it ignores
+# COMPOSE_PROJECT_NAME: use E2E_PROJECT, E2E_IMAGE and E2E_PORT.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -17,16 +18,36 @@ export PACETION_INTERNAL_SECRET=e2e-internal-secret-e2e-internal
 export PACETION_DB_OWNER_PASSWORD=e2eowner
 export PACETION_DB_APP_PASSWORD=e2eapp
 
+# e2e/helpers.ts has the same.
+seller() {
+  COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-seller" COMPOSE_FILE="$COMPOSE_FILE:e2e/sales.yaml" PACETION_PORT=127.0.0.1:0 docker compose "$@"
+}
+remove_all() {
+  docker compose down --volumes --timeout 5 >/dev/null 2>&1
+  seller down --volumes --timeout 5 >/dev/null 2>&1
+}
+
+E2E_CERTIFICATES=$(mktemp -d)
+export E2E_CERTIFICATES
 cleanup() {
   status=$?
-  [ "$status" -eq 0 ] || docker compose logs --no-color --tail 100
-  docker compose down --volumes --timeout 5 >/dev/null 2>&1
+  trap - EXIT INT TERM
+  [ "$status" -eq 0 ] || { docker compose logs --no-color --tail 100; seller logs --no-color --tail 100; } || true
+  remove_all || true
+  rm -rf "$E2E_CERTIFICATES"
   exit "$status"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
-docker compose down --volumes --timeout 5 >/dev/null 2>&1
+# Pacetion only talks to a mail server whose certificate it trusts.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=mailbox -addext subjectAltName=DNS:mailbox \
+  -keyout "$E2E_CERTIFICATES/mailbox.key" -out "$E2E_CERTIFICATES/mailbox.pem" 2>/dev/null
+
+remove_all || true
 docker compose build --build-arg GO_TAGS="ee devkeys"
 docker compose up --detach --wait --wait-timeout 120
+seller run --rm --no-deps -T --user root --entrypoint sh app -c 'umask 077 && cat >/keys/private.pem && chown pacetion /keys/private.pem' <ee/license/testdata/test-private-key.pem
+seller up --detach --wait --wait-timeout 120
 cd e2e
 npx playwright test "$@"

@@ -67,7 +67,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return errUsage
 	}
 	if command, ok := paidCommands[args[0]]; ok {
-		return command(args[1:], stdout, stderr)
+		return command(ctx, args[1:], stdout, stderr)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -175,12 +175,14 @@ func printPaidOpenAPI(w io.Writer) error {
 	if newPaidParts == nil {
 		return errors.New("this build has no paid features: use `go run -tags ee`")
 	}
-	return printAPI(w, registerPaid)
-}
-
-func registerPaid(api huma.API) {
-	authed := httpapi.RequireUser(api, httpapi.SessionCookie{}, nil)
-	newPaidParts(nil, slog.New(slog.DiscardHandler)).Register(authed, (*workspace.Service)(nil).MemberGroup(authed))
+	parts, err := newPaidParts(paidDeps{log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		return err
+	}
+	return printAPI(w, func(api huma.API) {
+		authed := httpapi.RequireUser(api, httpapi.SessionCookie{}, nil)
+		parts.Register(api, authed, (*workspace.Service)(nil).MemberGroup(authed))
+	})
 }
 
 // printAPI needs no database for registering operations: handlers only run when called.

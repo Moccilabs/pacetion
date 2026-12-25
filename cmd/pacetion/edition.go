@@ -7,9 +7,11 @@ import (
 	"net/url"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
 	"github.com/Moccilabs/pacetion/internal/entitlement"
+	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
@@ -19,12 +21,22 @@ var (
 	// edition tells which code this binary contains.
 	edition = "core"
 	// newPaidParts is nil in the core.
-	newPaidParts func(db *tenancy.DB, log *slog.Logger) paidParts
+	newPaidParts func(d paidDeps) (paidParts, error)
 	// paidCommands get their arguments without their own name, and return errUsage after they
 	// have explained what is wrong with them.
-	paidCommands = map[string]func(args []string, stdout, stderr io.Writer) error{}
+	paidCommands = map[string]func(ctx context.Context, args []string, stdout, stderr io.Writer) error{}
 	paidUsage    string
 )
+
+// paidDeps is what the code in ee/ gets from the app.
+type paidDeps struct {
+	cfg config.App
+	db  *tenancy.DB
+	log *slog.Logger
+	// jobs is nil until the app is complete.
+	jobs     func() *river.Client[pgx.Tx]
+	runsJobs bool // in this process
+}
 
 // paidParts is what the code in ee/ adds to the app.
 type paidParts interface {
@@ -32,8 +44,8 @@ type paidParts interface {
 	entitlement.Source
 	// Forget is called when the license may have changed.
 	Forget()
-	// Register adds operations for signed-in users, and for members of a workspace.
-	Register(authed, members huma.API)
+	// Register adds operations for everyone, for signed-in users, and for members of a workspace.
+	Register(public, authed, members huma.API)
 	// AddJobs adds background jobs. mailer is nil when the installation sends no email.
 	AddJobs(cfg *river.Config, baseURL *url.URL, mailer emailSender) error
 }

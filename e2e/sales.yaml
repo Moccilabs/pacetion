@@ -1,0 +1,29 @@
+# The installation of the product owner, which sells licenses, and a mail server that keeps what
+# it gets. ee/README.md shows the same for a real one.
+services:
+  app:
+    environment:
+      PACETION_SALES: "true"
+      PACETION_SALES_PROVIDER: fake
+      PACETION_SALES_WEBHOOK_SECRET: e2e-webhook-secret
+      PACETION_SALES_PRIVATE_KEY_FILE: /keys/private.pem
+      PACETION_SALES_PRODUCT: pacetion-year
+      PACETION_SALES_PRICE: "49900"
+      PACETION_SALES_CURRENCY: EUR
+      PACETION_SMTP_URL: smtp://mailbox:1025
+      PACETION_MAIL_FROM: Pacetion <licenses@pacetion.example>
+      SSL_CERT_FILE: /certificates/mailbox.pem
+    volumes:
+      - ${E2E_CERTIFICATES}/mailbox.pem:/certificates/mailbox.pem:ro
+      - keys:/keys
+  mailbox:
+    image: axllent/mailpit:v1.35.1
+    dns: 127.0.0.1
+    environment:
+      MP_SMTP_TLS_CERT: /certificates/mailbox.pem
+      MP_SMTP_TLS_KEY: /certificates/mailbox.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+    volumes:
+      - ${E2E_CERTIFICATES}:/certificates:ro
+volumes:
+  keys:

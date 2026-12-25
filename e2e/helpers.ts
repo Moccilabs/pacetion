@@ -8,6 +8,20 @@ export const heading = (page: Page, name: string) => page.getByRole("heading", {
 export const compose = (...args: string[]) => composeWith("", ...args);
 export const composeWith = (input: string, ...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8", input });
 
+/** The same for the installation that sells licenses. e2e/run.sh starts it like this. */
+export const seller = (...args: string[]) =>
+  execFileSync("docker", ["compose", ...args], {
+    cwd: "..",
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      COMPOSE_PROJECT_NAME: `${process.env.COMPOSE_PROJECT_NAME}-seller`,
+      COMPOSE_FILE: `${process.env.COMPOSE_FILE}:e2e/sales.yaml`,
+      PACETION_PORT: "127.0.0.1:0",
+    },
+  }).trim();
+
 /** Changes what no user can, such as the time. */
 export const sql = (statements: string) => composeWith(statements, "exec", "-T", "postgres", "psql", "-U", "pacetion_owner", "-d", "pacetion", "-v", "ON_ERROR_STOP=1", "-At");
 

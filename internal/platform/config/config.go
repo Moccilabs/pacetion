@@ -27,6 +27,8 @@ type App struct {
 	LogLevel   slog.Level
 	// SMTP is nil when the installation sends no email.
 	SMTP *SMTP
+	// Getenv reads the variables that only the code in ee/ knows. It is nil in most tests.
+	Getenv func(string) string
 }
 
 // SMTP names the mail server and the sender of all emails.
@@ -162,6 +164,7 @@ func loadApp(getenv func(string) string) (App, error) {
 		ListenAddr:     getenv("PACETION_LISTEN_ADDR"),
 		LogLevel:       r.logLevel(),
 		SMTP:           r.smtp(),
+		Getenv:         getenv,
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8080"

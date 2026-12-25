@@ -122,7 +122,7 @@ func (w *reminderWorker) Work(ctx context.Context, job *river.Job[reminderArgs])
 	}
 	return w.mailer.Send(ctx, mail.Message{
 		To:      to,
-		Subject: "Your Pacetion license ends on " + formatDate(i.Ends),
+		Subject: "Your Pacetion license ends on " + FormatDate(i.Ends),
 		Text: fmt.Sprintf(`The Pacetion license of %s is valid until %s.
 
 After that, paid features that are set up keep running, but their settings are locked. Your data stays and can be exported.
@@ -132,6 +132,6 @@ To go on, paste a new license key under Settings > License:
 %s
 
 You get this email because you manage this installation. It is only sent once.
-`, i.Holder, formatDate(i.Ends), w.baseURL),
+`, i.Holder, FormatDate(i.Ends), w.baseURL),
 	})
 }

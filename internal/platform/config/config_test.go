@@ -57,6 +57,9 @@ func TestLoadAppAcceptsValidConfiguration(t *testing.T) {
 	if got := cfg.BaseURL.String(); got != "https://pacetion.example.com" {
 		t.Errorf("base URL = %q", got)
 	}
+	if cfg.Getenv("PACETION_BASE_URL") != m["PACETION_BASE_URL"] {
+		t.Error("the code in ee/ cannot read its variables")
+	}
 	if cfg.ListenAddr != ":8080" {
 		t.Errorf("listen address = %q", cfg.ListenAddr)
 	}
