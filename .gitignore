@@ -1,0 +1,9 @@
+# Dokumen internal, jangan dipublikasikan
+/_bmad/
+/_bmad-output/
+/design/
+
+# Rahasia lokal
+.env
+.env.*
+!.env.example
