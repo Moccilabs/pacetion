@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const addMember = `-- name: AddMember :execrows
@@ -457,6 +458,18 @@ func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (string, error
 	var role string
 	err := row.Scan(&role)
 	return role, err
+}
+
+const getToday = `-- name: GetToday :one
+SELECT (now() AT TIME ZONE timezone)::date AS today FROM workspaces WHERE id = $1
+`
+
+// The day that it is in the timezone of the workspace.
+func (q *Queries) GetToday(ctx context.Context, id uuid.UUID) (pgtype.Date, error) {
+	row := q.db.QueryRow(ctx, getToday, id)
+	var today pgtype.Date
+	err := row.Scan(&today)
+	return today, err
 }
 
 const getWorkspace = `-- name: GetWorkspace :one

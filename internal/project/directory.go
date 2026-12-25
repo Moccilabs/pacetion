@@ -82,6 +82,16 @@ func (Directory) Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID
 	return ids, first, err
 }
 
+// StatusCategories returns the category of each status of a project: open, in_progress or done.
+func (Directory) StatusCategories(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListStatuses(ctx, store.ListStatusesParams{WorkspaceID: workspaceID, ProjectID: projectID})
+	categories := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		categories[row.ID] = row.Category
+	}
+	return categories, err
+}
+
 // StatusNames returns the names of the statuses of a project.
 func (Directory) StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error) {
 	rows, err := store.New(tx).ListStatuses(ctx, store.ListStatusesParams{WorkspaceID: workspaceID, ProjectID: projectID})

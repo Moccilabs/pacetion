@@ -42,6 +42,10 @@ func TestCan(t *testing.T) {
 		"lead archives items":           {member, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: led, CreatorID: someone}, true},
 		"admin archives items":          {Actor{WorkspaceID: home, Role: Admin}, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: hidden}, true},
 		"nobody is the unknown creator": {Actor{WorkspaceID: home, Role: Guest, Projects: []uuid.UUID{shared}}, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: shared}, false},
+		"member plans cycles":           {member, CycleManage, Resource{WorkspaceID: home, ProjectID: shared}, true},
+		"member plans no hidden cycles": {member, CycleManage, Resource{WorkspaceID: home, ProjectID: hidden}, false},
+		"guest plans no cycles":         {guest, CycleManage, Resource{WorkspaceID: home, ProjectID: shared}, false},
+		"admin plans any cycles":        {Actor{WorkspaceID: home, Role: Admin}, CycleManage, Resource{WorkspaceID: home, ProjectID: hidden}, true},
 		"guest comments":                {guest, CommentCreate, Resource{WorkspaceID: home, ProjectID: shared}, true},
 		"guest misses hidden comments":  {guest, CommentCreate, Resource{WorkspaceID: home, ProjectID: hidden}, false},
 		"guest edits own comments":      {guest, CommentEdit, Resource{WorkspaceID: home, ProjectID: shared, CreatorID: ben}, true},
@@ -91,10 +95,10 @@ func TestScope(t *testing.T) {
 	if s := Scope(member, ProjectManage); s.All || !s.Includes(led) || s.Includes(shared) {
 		t.Errorf("scope of a lead = %+v", s)
 	}
-	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: led}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, ProjectManage, WorkItemArchive}) {
+	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: led}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, CycleManage, ProjectManage, WorkItemArchive}) {
 		t.Errorf("a lead has %v", got)
 	}
-	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: shared}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate}) {
+	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: shared}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, CycleManage}) {
 		t.Errorf("a member has %v", got)
 	}
 	for _, actor := range []Actor{{}, {Role: Owner}, {WorkspaceID: home, Role: "root", Projects: []uuid.UUID{shared}}} {

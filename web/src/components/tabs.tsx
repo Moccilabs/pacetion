@@ -8,11 +8,13 @@ type TabsProps<Id extends string> = {
   onChange: (id: Id) => void;
   /** Without space around the content, for rows that go from one side to the other. */
   flush?: boolean;
+  /** Lined up with the header of a page about a project, instead of one with a large title. */
+  inPage?: boolean;
   /** The content of the active tab. */
   children: ReactNode;
 };
 
-export function Tabs<Id extends string>({ label, tabs, active, onChange, flush = false, children }: TabsProps<Id>) {
+export function Tabs<Id extends string>({ label, tabs, active, onChange, flush = false, inPage = false, children }: TabsProps<Id>) {
   const prefix = useId();
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -28,7 +30,7 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, flush =
         tabIndex={-1}
         aria-label={label}
         onKeyDown={move}
-        className={`flex shrink-0 overflow-x-auto border-b border-border px-4 ${flush ? "gap-5 md:px-6" : "gap-6 pt-3 lg:px-10"}`}
+        className={`flex shrink-0 overflow-x-auto border-b border-border px-4 ${flush ? "gap-5 md:px-6" : inPage ? "gap-6 pt-1 md:px-6" : "gap-6 pt-3 lg:px-10"}`}
       >
         {tabs.map((tab) => {
           const selected = tab.id === active;
@@ -62,7 +64,7 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, flush =
           );
         })}
       </div>
-      <div id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-${active}`} className={flush ? "flex flex-1 flex-col" : "flex flex-col gap-6 px-4 pt-6 pb-10 lg:px-10"}>
+      <div id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-${active}`} className={flush ? "flex flex-1 flex-col" : inPage ? "flex flex-1 flex-col gap-7 px-4 py-6 md:px-6" : "flex flex-col gap-6 px-4 pt-6 pb-10 lg:px-10"}>
         {children}
       </div>
     </>

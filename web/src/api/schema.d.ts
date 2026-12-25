@@ -892,6 +892,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/projects/{project}/cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the cycles of a project
+         * @description The active one first, then the next ones, then the completed ones, the last one first.
+         */
+        get: operations["list-cycles"];
+        put?: never;
+        /**
+         * Plan a cycle
+         * @description For everyone who sees the project but guests. Days that another cycle of the project has already get 409 with the code `cycle_overlap`.
+         */
+        post: operations["create-cycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a cycle */
+        get: operations["get-cycle"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a cycle
+         * @description For everyone who sees the project but guests. Its work items stay, without a cycle. A completed cycle gets 409 with the code `cycle_completed`.
+         */
+        delete: operations["delete-cycle"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a cycle
+         * @description For everyone who sees the project but guests. Fields that are missing stay as they are. Days that another cycle of the project has already get 409 with the code `cycle_overlap`. An outdated version gets 409 with the code `version_conflict`, and a completed cycle 409 with the code `cycle_completed`.
+         */
+        patch: operations["update-cycle"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the progress of a cycle
+         * @description How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment.
+         */
+        get: operations["get-cycle-progress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/projects/{project}/export": {
         parameters: {
             query?: never;
@@ -1533,6 +1602,43 @@ export interface components {
             /** @enum {string} */
             type: "project" | "work_item";
         };
+        BurndownBody: {
+            /** @description Every day of the cycle. */
+            days: components["schemas"]["BurndownDayBody"][];
+            /**
+             * Format: int64
+             * @description Everything that is in the cycle now, in this unit.
+             */
+            scope: number;
+            /**
+             * @description points when every work item of the cycle has an estimate, otherwise items. It holds for all days.
+             * @enum {string}
+             */
+            unit: "items" | "points";
+        };
+        BurndownDayBody: {
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            day: string;
+            /**
+             * Format: double
+             * @description What would remain at the end of the day if every day did the same amount of work: everything on the first day, nothing on the last one.
+             */
+            ideal: number;
+            /**
+             * Format: int64
+             * @description What remained at the end of the day, and for today what remains now. Missing for days that are still to come.
+             */
+            remaining?: number;
+        };
+        CarriedOverBody: {
+            /** Format: int64 */
+            count: number;
+            /** @description The earlier cycle. */
+            from: components["schemas"]["CycleRefBody"];
+        };
         CommentBody: {
             /** @description Missing when the account is gone. */
             author?: components["schemas"]["ItemPersonBody"];
@@ -1563,6 +1669,112 @@ export interface components {
         CreatedInvitesBody: {
             /** @description In the order of the request. */
             items: components["schemas"]["InviteBody"][];
+        };
+        CycleBody: {
+            /** Format: date-time */
+            completed_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Can be empty. */
+            description: string;
+            /**
+             * Format: date
+             * @description The last day, which belongs to the cycle.
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            id: string;
+            /** @description Missing when nobody leads the cycle. */
+            lead?: components["schemas"]["CycleLeadBody"];
+            name: string;
+            /**
+             * Format: date
+             * @description The first day, in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            starts_on: string;
+            /**
+             * @description Upcoming until the first day. From then on active, also after the last day, until someone completes the cycle.
+             * @enum {string}
+             */
+            state: "upcoming" | "active" | "completed";
+            /**
+             * Format: int32
+             * @description Send it along when you change the cycle.
+             */
+            version: number;
+        };
+        CycleChangeBody: {
+            /** @description Empty removes it. */
+            description?: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            ends_on?: string;
+            /** @description Someone who can see the project. null removes the lead. */
+            lead_id?: string | null;
+            name?: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            starts_on?: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the cycle has changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        CycleLeadBody: {
+            name: string;
+            user_id: string;
+        };
+        CycleListBody: {
+            /** @description How many cycles the project has, whatever the search. */
+            counts: components["schemas"]["CycleListBodyCountsStruct"];
+            items: components["schemas"]["ListedCycleBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /**
+             * Format: date
+             * @description The day that it is in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            today: string;
+        };
+        CycleListBodyCountsStruct: {
+            /** Format: int32 */
+            active: number;
+            /** Format: int32 */
+            completed: number;
+            /** Format: int32 */
+            upcoming: number;
+        };
+        CycleProgressBody: {
+            /** @description Those with the most work items first, and what is nobody's last. At most 100 people. */
+            assignees: components["schemas"]["CycleShareBody"][];
+            burndown: components["schemas"]["BurndownBody"];
+            cycle: components["schemas"]["ListedCycleBody"];
+            scope_changes: components["schemas"]["ScopeChangesBody"];
+            /**
+             * Format: date
+             * @description The day that it is in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            today: string;
+        };
+        CycleRefBody: {
+            id: string;
+            name: string;
+        };
+        CycleShareBody: {
+            /** Format: int64 */
+            completed: number;
+            /** @description Missing for the work items of nobody. */
+            person?: components["schemas"]["PersonBody"];
+            /** Format: int64 */
+            total: number;
         };
         DocumentBody: {
             /** @description BlockNote blocks, as packages/editor-schema/schema.json describes them. */
@@ -1638,7 +1850,7 @@ export interface components {
         };
         FieldChangeBody: {
             /** @enum {string} */
-            field: "title" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate" | "parent";
+            field: "title" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate" | "parent" | "cycle";
             /** @description The value before, with the names from then. Empty for none, several for labels. */
             from: string[];
             /** @description The value after. */
@@ -1994,6 +2206,56 @@ export interface components {
              */
             item: string;
         };
+        ListedCycleBody: {
+            /**
+             * Format: int64
+             * @description How many people have work items in the cycle.
+             */
+            assignee_count: number;
+            /** @description The people with the most work items in the cycle, at most 3. */
+            assignees: components["schemas"]["PersonBody"][];
+            /** @description Those with a status of the category done. */
+            completed: components["schemas"]["ShareBody"];
+            /** Format: date-time */
+            completed_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Can be empty. */
+            description: string;
+            /**
+             * Format: date
+             * @description The last day, which belongs to the cycle.
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            id: string;
+            in_progress: components["schemas"]["ShareBody"];
+            /** @description Missing when nobody leads the cycle. */
+            lead?: components["schemas"]["PersonBody"];
+            name: string;
+            not_started: components["schemas"]["ShareBody"];
+            /**
+             * Format: date
+             * @description The first day, in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            starts_on: string;
+            /**
+             * @description Upcoming until the first day. From then on active, also after the last day, until someone completes the cycle.
+             * @enum {string}
+             */
+            state: "upcoming" | "active" | "completed";
+            /**
+             * Format: int64
+             * @description How many work items the cycle has, without archived ones. Each of them counts in exactly one of the three parts, and unless there are none, the percentages add up to 100.
+             */
+            total: number;
+            /**
+             * Format: int32
+             * @description Send it along when you change the cycle.
+             */
+            version: number;
+        };
         ListedImportBody: {
             /**
              * Format: int32
@@ -2043,6 +2305,8 @@ export interface components {
             created_at: string;
             /** @description Missing when the account is gone. */
             created_by?: components["schemas"]["PersonBody"];
+            /** @description The cycle that it belongs to. Missing when it is in none. */
+            cycle_id?: string;
             /**
              * Format: int32
              * @description How many of the sub-tasks have a status that means done.
@@ -2165,6 +2429,24 @@ export interface components {
              */
             total: number;
         };
+        NewCycleBody: {
+            description?: string;
+            /**
+             * Format: date
+             * @description The last day. A cycle has up to 366 days.
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            /** @description Someone who can see the project. Without it, nobody leads the cycle. */
+            lead_id?: string;
+            name: string;
+            /**
+             * Format: date
+             * @description The first day. It can be in the past.
+             * @example 2026-11-12
+             */
+            starts_on: string;
+        };
         NewInviteBody: {
             email: string;
             /** @enum {string} */
@@ -2210,6 +2492,8 @@ export interface components {
         NewWorkItemBody: {
             /** @description Someone who can see the project. */
             assignee_id?: string;
+            /** @description A cycle of the project that is not completed. */
+            cycle_id?: string;
             /** @description Plain text. Every line becomes a paragraph. */
             description?: string;
             /**
@@ -2488,6 +2772,15 @@ export interface components {
              */
             version: number;
         };
+        ScopeChangesBody: {
+            /**
+             * Format: int64
+             * @description How many of the work items came into the cycle after its first day. Those that were carried over are not among them.
+             */
+            added: number;
+            /** @description How many came directly from earlier cycles of the project that had started already. */
+            carried_over: components["schemas"]["CarriedOverBody"][];
+        };
         SessionBody: {
             /** Format: date-time */
             created_at: string;
@@ -2683,6 +2976,8 @@ export interface components {
             created_at: string;
             /** @description Missing when the account is gone. */
             created_by?: components["schemas"]["ItemPersonBody"];
+            /** @description The cycle that it belongs to. Missing when it is in none. */
+            cycle_id?: string;
             /**
              * Format: date
              * @example 2026-11-12
@@ -2712,6 +3007,8 @@ export interface components {
         WorkItemChangeBody: {
             /** @description Someone who can see the project. null leaves it to nobody. Both replace assignee_text. */
             assignee_id?: string | null;
+            /** @description A cycle of the project that is not completed. It replaces the one that the work item is in. null takes it out. */
+            cycle_id?: string | null;
             /**
              * Format: date
              * @description null removes it.
@@ -2752,9 +3049,9 @@ export interface components {
         WorkItemGroupBody: {
             /** Format: int64 */
             count: number;
-            /** @description The ID of the status, person or label, the priority, or none for work items of nobody. */
+            /** @description The ID of the status, person, cycle or label, the priority, or none for work items of nobody and those without a cycle. */
             key: string;
-            /** @description Empty for nobody. */
+            /** @description Empty for nobody and for no cycle. */
             name: string;
         };
         WorkItemGroupsBody: {
@@ -2802,6 +3099,8 @@ export interface components {
         WorkItemsChangeBody: {
             /** @description Someone who can see the project. null leaves it to nobody. Both replace assignee_text. */
             assignee_id?: string | null;
+            /** @description A cycle of the project that is not completed. It replaces the one that the work item is in. null takes it out. */
+            cycle_id?: string | null;
             /**
              * Format: date
              * @description null removes it.
@@ -5904,6 +6203,344 @@ export interface operations {
             };
         };
     };
+    "list-cycles": {
+        parameters: {
+            query?: {
+                state?: "active" | "upcoming" | "completed";
+                /** @description Part of a name. */
+                search?: string;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCycleBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "delete-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-cycle-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleProgressBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "export-project": {
         parameters: {
             query?: never;
@@ -6669,12 +7306,16 @@ export interface operations {
                 assignee?: string[];
                 /** @description Only work items with at least one of these labels. */
                 label?: string[];
+                /** @description IDs of cycles, active for the cycle that is active now, or none for work items without a cycle. */
+                cycle?: string[];
+                /** @description Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from. */
+                scope?: string;
                 /** @description Part of the title. */
                 title?: string;
                 /** @description Whether work items in a status that means done are listed too. */
                 completed?: boolean;
                 /** @description A work item with several labels counts for each of them. */
-                group_by?: "status" | "priority" | "assignee" | "label";
+                group_by?: "status" | "priority" | "assignee" | "cycle" | "label";
             };
             header?: never;
             path: {
@@ -6726,12 +7367,16 @@ export interface operations {
                 assignee?: string[];
                 /** @description Only work items with at least one of these labels. */
                 label?: string[];
+                /** @description IDs of cycles, active for the cycle that is active now, or none for work items without a cycle. */
+                cycle?: string[];
+                /** @description Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from. */
+                scope?: string;
                 /** @description Part of the title. */
                 title?: string;
                 /** @description Whether work items in a status that means done are listed too. */
                 completed?: boolean;
                 /** @description Together with group: only one group of the list. */
-                group_by?: "status" | "priority" | "assignee";
+                group_by?: "status" | "priority" | "assignee" | "cycle";
                 /** @description The key of a group from list-work-item-groups. */
                 group?: string;
                 /** @description Only the sub-tasks of the work item with this ID. */
@@ -7664,11 +8309,15 @@ export interface operations {
                 assignee?: string[];
                 /** @description Only work items with at least one of these labels. */
                 label?: string[];
+                /** @description IDs of cycles, active for the cycle that is active now, or none for work items without a cycle. */
+                cycle?: string[];
+                /** @description Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from. */
+                scope?: string;
                 /** @description Part of the title. */
                 title?: string;
                 /** @description Whether work items in a status that means done are listed too. */
                 completed?: boolean;
-                group_by?: "status" | "priority" | "assignee" | "none";
+                group_by?: "status" | "priority" | "assignee" | "cycle" | "none";
                 sort?: "due_date" | "priority" | "created" | "updated" | "manual";
             };
             header?: never;

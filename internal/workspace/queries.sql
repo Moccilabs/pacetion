@@ -138,6 +138,10 @@ RETURNING expires_at;
 -- name: DeleteJoinLink :one
 DELETE FROM join_links WHERE workspace_id = @workspace_id RETURNING id;
 
+-- name: GetToday :one
+-- The day that it is in the timezone of the workspace.
+SELECT (now() AT TIME ZONE timezone)::date AS today FROM workspaces WHERE id = @id;
+
 -- name: ShareWorkspace :one
 -- Roles cannot change until the transaction ends, because that needs LockWorkspace.
 -- Several transactions can hold this at once. An archived workspace returns no row.

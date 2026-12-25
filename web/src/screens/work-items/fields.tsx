@@ -1,5 +1,5 @@
-import { Calendar03Icon, Comment01Icon, GitBranchIcon, UserIcon } from "@hugeicons/core-free-icons";
-import type { Label, Person, Priority, Status, WorkItem, WorkItemRef } from "../../api/client";
+import { Calendar03Icon, Comment01Icon, GitBranchIcon, RefreshIcon, UserIcon } from "@hugeicons/core-free-icons";
+import type { Cycle, Label, Person, Priority, Status, WorkItem, WorkItemRef } from "../../api/client";
 import { Avatar, initials } from "../../components/avatar";
 import { ColorDot, colorText } from "../../components/color";
 import { Icon } from "../../components/icon";
@@ -88,6 +88,11 @@ export function NoAccount({ name }: { name: string | undefined }) {
     )
   );
 }
+
+const cycleColors: Record<Cycle["state"], string> = { active: "text-success", upcoming: "text-info", completed: "text-foreground" };
+
+/** In the color of the state. Without one it stands for no cycle. */
+export const CycleIcon = ({ state }: { state?: Cycle["state"] | undefined }) => <Icon icon={RefreshIcon} size={14} className={state ? cycleColors[state] : "text-muted-foreground"} />;
 
 /** The status of a work item that a page only mentions, for its icon. */
 export const refStatus = ({ status_color: color, status_category: category }: WorkItemRef) => ({ color, category });

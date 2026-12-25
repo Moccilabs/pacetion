@@ -57,15 +57,21 @@ func subTaskMoved(actor authz.Actor, stored store.WorkItem, parent *uuid.UUID) (
 	return events
 }
 
-// name adds the names that statuses, labels, people and parents have now to changes, because they
-// can have others later, or be gone.
+// name adds the names that statuses, labels, people, parents and cycles have now to changes, and the
+// categories of statuses, because they can have others later, or be gone.
 func (s *Service) name(ctx context.Context, c command, projectID uuid.UUID, changes map[string]event.Change) error {
 	if change, ok := changes["status_id"]; ok {
 		names, err := s.projects.StatusNames(ctx, c.tx, c.actor.WorkspaceID, projectID)
 		if err != nil {
 			return err
 		}
-		change.OldName, change.NewName = names[change.Old.(uuid.UUID)], names[change.New.(uuid.UUID)]
+		categories, err := s.projects.StatusCategories(ctx, c.tx, c.actor.WorkspaceID, projectID)
+		if err != nil {
+			return err
+		}
+		before, after := change.Old.(uuid.UUID), change.New.(uuid.UUID)
+		change.OldName, change.NewName = names[before], names[after]
+		change.OldCategory, change.NewCategory = categories[before], categories[after]
 		changes["status_id"] = change
 	}
 	if change, ok := changes["label_ids"]; ok {
@@ -77,15 +83,18 @@ func (s *Service) name(ctx context.Context, c command, projectID uuid.UUID, chan
 		change.OldName, change.NewName = namesOf(names, before), namesOf(names, after)
 		changes["label_ids"] = change
 	}
-	if change, ok := changes["assignee_id"]; ok {
-		before, after := change.Old.(*uuid.UUID), change.New.(*uuid.UUID)
-		var people []uuid.UUID
-		for _, id := range []*uuid.UUID{before, after} {
-			if id != nil {
-				people = append(people, *id)
-			}
+	for field, called := range map[string]func(ids []uuid.UUID) (map[uuid.UUID]string, error){
+		"assignee_id": func(ids []uuid.UUID) (map[uuid.UUID]string, error) { return s.users.Names(ctx, c.tx, ids) },
+		"cycle_id": func(ids []uuid.UUID) (map[uuid.UUID]string, error) {
+			return s.cycles.CycleNames(ctx, c.tx, c.actor.WorkspaceID, ids)
+		},
+	} {
+		change, ok := changes[field]
+		if !ok {
+			continue
 		}
-		names, err := s.users.Names(ctx, c.tx, people)
+		before, after := change.Old.(*uuid.UUID), change.New.(*uuid.UUID)
+		names, err := called(present(before, after))
 		if err != nil {
 			return err
 		}
@@ -95,17 +104,11 @@ func (s *Service) name(ctx context.Context, c command, projectID uuid.UUID, chan
 		if after != nil {
 			change.NewName = names[*after]
 		}
-		changes["assignee_id"] = change
+		changes[field] = change
 	}
 	if change, ok := changes["parent_id"]; ok {
 		before, after := change.Old.(*uuid.UUID), change.New.(*uuid.UUID)
-		var parents []uuid.UUID
-		for _, id := range []*uuid.UUID{before, after} {
-			if id != nil {
-				parents = append(parents, *id)
-			}
-		}
-		rows, err := c.q.ListItems(ctx, store.ListItemsParams{WorkspaceID: c.actor.WorkspaceID, Ids: parents})
+		rows, err := c.q.ListItems(ctx, store.ListItemsParams{WorkspaceID: c.actor.WorkspaceID, Ids: present(before, after)})
 		if err != nil {
 			return err
 		}
@@ -122,6 +125,17 @@ func (s *Service) name(ctx context.Context, c command, projectID uuid.UUID, chan
 		changes["parent_id"] = change
 	}
 	return nil
+}
+
+// present returns the IDs that there are.
+func present(ids ...*uuid.UUID) []uuid.UUID {
+	list := []uuid.UUID{}
+	for _, id := range ids {
+		if id != nil {
+			list = append(list, *id)
+		}
+	}
+	return list
 }
 
 func namesOf(names map[uuid.UUID]string, ids []uuid.UUID) []string {

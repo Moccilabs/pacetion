@@ -76,17 +76,25 @@ func (s *Service) publishPerson(ctx context.Context, tx pgx.Tx, actor authz.Acto
 	return s.publish(ctx, tx, actor, projectID, t, "project_member", userID, nil)
 }
 
-// unassignHidden takes the work items away from someone that they can no longer see.
+// unassignHidden takes the work items and cycles away from someone that they can no longer see.
 func (s *Service) unassignHidden(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, role authz.Role) error {
 	person, err := withAccess(ctx, store.New(tx), authz.Actor{UserID: userID, WorkspaceID: actor.WorkspaceID, Role: role}, true)
 	if err != nil {
 		return err
 	}
-	return s.items.Unassign(ctx, tx, actor, userID, authz.Scope(person, authz.ProjectView))
+	return s.takeAway(ctx, tx, actor, userID, authz.Scope(person, authz.ProjectView))
+}
+
+// takeAway leaves the work items and cycles that someone has to nobody, except in some projects.
+func (s *Service) takeAway(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, except authz.ProjectScope) error {
+	if err := s.items.Unassign(ctx, tx, actor, userID, except); err != nil {
+		return err
+	}
+	return s.cycles.ClearCycleLead(ctx, tx, actor, userID, except)
 }
 
 // RoleChanged takes the projects away from a lead whose new role cannot lead any, and the
-// work items that someone with the new role does not see. They stay in the projects that they
+// work items and cycles that someone with the new role does not see. They stay in the projects that they
 // were added to. tx is the one that changes the role.
 func (s *Service) RoleChanged(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, role authz.Role) error {
 	if require(authz.Actor{WorkspaceID: actor.WorkspaceID, Role: role}, authz.ProjectLead) != nil {
@@ -97,14 +105,13 @@ func (s *Service) RoleChanged(ctx context.Context, tx pgx.Tx, actor authz.Actor,
 	return s.unassignHidden(ctx, tx, actor, userID, role)
 }
 
-// MemberLeaves takes someone out of all projects, also archived ones, and their work items
-// away from them. tx is the one that
-// ends the membership, and calls this first.
+// MemberLeaves takes someone out of all projects, also archived ones, and their work items and
+// cycles away from them. tx is the one that ends the membership, and calls this first.
 func (s *Service) MemberLeaves(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID) error {
 	if err := s.clearLead(ctx, tx, actor, userID); err != nil {
 		return err
 	}
-	if err := s.items.Unassign(ctx, tx, actor, userID, authz.ProjectScope{}); err != nil {
+	if err := s.takeAway(ctx, tx, actor, userID, authz.ProjectScope{}); err != nil {
 		return err
 	}
 	projects, err := store.New(tx).RemoveFromAllProjects(ctx, store.RemoveFromAllProjectsParams{WorkspaceID: actor.WorkspaceID, UserID: userID})

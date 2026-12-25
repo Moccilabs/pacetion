@@ -11,6 +11,7 @@ import {
   Logout01Icon,
   Menu01Icon,
   PreferenceHorizontalIcon,
+  RefreshIcon,
   SecurityCheckIcon,
   Settings01Icon,
   Tag01Icon,
@@ -272,7 +273,8 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
   const query = useInfiniteQuery(projectsQuery(workspace.slug, { manage: settings }));
   const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
   // Every other page about a project belongs to its work items.
-  const inList = !useMatchRoute()({ to: "/$slug/projects/$project" });
+  const matches = useMatchRoute();
+  const inList = !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles" });
   if (projects.length === 0) return null;
   return (
     <div className="mt-3 flex flex-col gap-0.5">
@@ -298,6 +300,10 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
                 <Icon icon={CheckmarkCircle02Icon} className="text-success" />
                 <span className="flex-1">Work items</span>
                 <span className="text-[12px] font-normal text-muted-foreground">{project.item_count}</span>
+              </Link>
+              <Link to="/$slug/projects/$project/cycles" params={{ slug: workspace.slug, project: project.identifier }} className={projectPage}>
+                <Icon icon={RefreshIcon} className="text-destructive" />
+                Cycles
               </Link>
             </div>
           )}

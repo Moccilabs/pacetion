@@ -116,7 +116,7 @@ type foundWorkItemsOutput struct {
 type neighborsInput struct {
 	WorkItemPath
 	WorkItemFilters
-	GroupBy string `query:"group_by" enum:"status,priority,assignee,none" default:"status"`
+	GroupBy string `query:"group_by" enum:"status,priority,assignee,cycle,none" default:"status"`
 	Sort    string `query:"sort" enum:"due_date,priority,created,updated,manual" default:"due_date"`
 }
 
@@ -195,7 +195,7 @@ func (s *Service) workItemDetails(ctx context.Context, actor authz.Actor, ref st
 		body.Project = itemProjectBody{ID: row.ProjectID, Identifier: row.Identifier, Name: row.ProjectName}
 		body.WorkItem = toWorkItem(actor, store.FindProjectRow{ID: row.ProjectID, Identifier: row.Identifier}, store.ListWorkItemsRow{
 			ID: row.ID, Number: row.Number, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority, AssigneeID: row.AssigneeID,
-			AssigneeText: row.AssigneeText, AssigneeName: row.AssigneeName, DueDate: row.DueDate, Estimate: row.Estimate, ParentID: row.ParentID,
+			AssigneeText: row.AssigneeText, AssigneeName: row.AssigneeName, DueDate: row.DueDate, Estimate: row.Estimate, ParentID: row.ParentID, CycleID: row.CycleID,
 			CreatedBy: row.CreatedBy, CreatorName: row.CreatorName, Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			LabelIds: row.LabelIds, CommentCount: row.CommentCount, SubTaskCount: row.SubTaskCount, DoneSubTaskCount: row.DoneSubTaskCount,
 		})
@@ -304,6 +304,16 @@ func (s *Service) neighbors(ctx context.Context, actor authz.Actor, in *neighbor
 			return httpapi.NotFound() // no list has it
 		}
 		params.ProjectID, params.WorkItemID = item.ProjectID, item.ID
+		cycles, err := in.cycles(ctx, q, actor.WorkspaceID, item.ProjectID)
+		if err != nil {
+			return err
+		}
+		params.Cycles, params.NoCycle, params.OnlyIds = cycles.ids, cycles.none, cycles.only
+		calendar, err := q.GetCalendar(ctx, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		params.Today = calendar.Today
 		row, err := q.PlaceWorkItem(ctx, params)
 		if err != nil {
 			return err
@@ -343,7 +353,7 @@ type activityCommentBody struct {
 }
 
 type fieldChangeBody struct {
-	Field string   `json:"field" enum:"title,status,priority,assignee,labels,due_date,estimate,parent"`
+	Field string   `json:"field" enum:"title,status,priority,assignee,labels,due_date,estimate,parent,cycle"`
 	From  []string `json:"from" nullable:"false" doc:"The value before, with the names from then. Empty for none, several for labels."`
 	To    []string `json:"to" nullable:"false" doc:"The value after."`
 }
@@ -439,7 +449,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 		}
 		for field, change := range changes[n] {
 			switch field {
-			case "status_id", "label_ids", "assignee_id":
+			case "status_id", "label_ids", "assignee_id", "cycle_id":
 				named = append(append(named, ids(change.Old)...), ids(change.New)...)
 			case "parent_id", "work_item_id":
 				items = append(append(items, ids(change.Old)...), ids(change.New)...)
@@ -569,7 +579,7 @@ func fieldChanges(changes map[string]storedChange, names map[uuid.UUID]string, r
 		return list
 	}
 	list := []fieldChangeBody{}
-	for _, field := range []string{"title", "status_id", "priority", "assignee_id", "label_ids", "due_date", "estimate", "parent_id"} {
+	for _, field := range []string{"title", "status_id", "priority", "assignee_id", "label_ids", "due_date", "estimate", "parent_id", "cycle_id"} {
 		change, ok := changes[field]
 		if !ok {
 			// Leaving a name from an import to somebody, or to nobody, changes only this.
@@ -587,6 +597,8 @@ func fieldChanges(changes map[string]storedChange, names map[uuid.UUID]string, r
 			list = append(list, fieldChangeBody{Field: "status", From: called(change.Old, change.OldName), To: called(change.New, change.NewName)})
 		case "label_ids":
 			list = append(list, fieldChangeBody{Field: "labels", From: called(change.Old, change.OldName), To: called(change.New, change.NewName)})
+		case "cycle_id":
+			list = append(list, fieldChangeBody{Field: "cycle", From: called(change.Old, change.OldName), To: called(change.New, change.NewName)})
 		case "parent_id":
 			list = append(list, fieldChangeBody{Field: "parent", From: parent(change.Old, change.OldName), To: parent(change.New, change.NewName)})
 		case "assignee_id":

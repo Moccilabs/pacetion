@@ -130,6 +130,7 @@ func TestExportWorkspace(t *testing.T) {
 	tm.rafi.archive(archived["id"].(string))
 	tm.maya.link(first, tm.maya.createItem("SEC", "Hidden")["id"]).want(t, http.StatusNoContent, "")
 	tm.rafi.createItem("OLD", "From before")
+	tm.rafi.createCycle("Sprint 1", 0, 13)
 	tm.exec(t, "UPDATE projects SET archived_at = now() WHERE id::text = $1", old["id"])
 	tm.rafi.remove(tm.rafi.member("priya@company.com")).want(t, http.StatusNoContent, "")
 	secrets := []string{
@@ -165,7 +166,7 @@ func TestExportWorkspace(t *testing.T) {
 	want := []string{
 		"README.txt", "csv/OLD/comments.csv", "csv/OLD/work-items.csv", "csv/SEC/comments.csv", "csv/SEC/work-items.csv", "csv/WEB/comments.csv",
 		"csv/WEB/work-items.csv", "csv/labels.csv", "csv/members.csv",
-		"json/documents.json", "json/events.json", "json/imports.json", "json/invites.json", "json/labels.json", "json/memberships.json", "json/people.json",
+		"json/cycles.json", "json/documents.json", "json/events.json", "json/imports.json", "json/invites.json", "json/labels.json", "json/memberships.json", "json/people.json",
 		"json/project_identifiers.json", "json/project_members.json", "json/project_statuses.json", "json/projects.json",
 		"json/work_item_comment_mentions.json", "json/work_item_comments.json", "json/work_item_labels.json", "json/work_item_links.json", "json/work_items.json", "json/workspaces.json",
 	}
@@ -174,7 +175,7 @@ func TestExportWorkspace(t *testing.T) {
 	}
 	// Nothing was written to these tables since.
 	for _, table := range []string{
-		"documents", "invites", "labels", "memberships", "project_identifiers", "project_members", "project_statuses", "projects",
+		"cycles", "documents", "invites", "labels", "memberships", "project_identifiers", "project_members", "project_statuses", "projects",
 		"work_item_comment_mentions", "work_item_comments", "work_item_labels", "work_item_links", "work_items", "workspaces",
 	} {
 		if got, want := len(rowsOf(t, files, table)), tm.count(t, "SELECT count(*) FROM "+table); got != want || want == 0 {

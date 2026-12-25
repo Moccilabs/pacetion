@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { Instance, Invite, Label, Member, Session, User, Workspace } from "../api/client";
+import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
 import type { Page } from "./work-item-page";
 import type { FakeWorkItem } from "./work-items";
@@ -19,8 +20,8 @@ export const rafi: User = {
   has_password: true,
 };
 export const permissions = {
-  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
-  admin: ["workspace.view", "workspace.manage", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
+  admin: ["workspace.view", "workspace.manage", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage"],
   member: ["workspace.view", "project.create", "member.view"],
   guest: ["workspace.view"],
 };
@@ -76,7 +77,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; pages?: Record<string, Page> } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; pages?: Record<string, Page> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -88,6 +89,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     projects: initial.projects ?? [],
     labels: initial.labels ?? [],
     workItems: initial.workItems ?? [],
+    cycles: initial.cycles ?? [],
     pages: initial.pages ?? {},
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];

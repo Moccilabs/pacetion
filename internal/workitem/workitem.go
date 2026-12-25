@@ -51,8 +51,15 @@ type Projects interface {
 	WithArchivedAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 	Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error)
 	LabelGroups(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	StatusCategories(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)
 	StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)
 	LabelNames(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
+}
+
+// Cycles is what this module needs to know about cycles. planning.Directory explains the methods.
+type Cycles interface {
+	TakesItems(ctx context.Context, tx pgx.Tx, workspaceID, projectID, cycleID uuid.UUID) (bool, error)
+	CycleNames(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
 // Texts stores the descriptions.
@@ -67,12 +74,13 @@ type Service struct {
 	members  Members
 	users    Users
 	projects Projects
+	cycles   Cycles
 	texts    Texts
 }
 
 // New returns the service.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, projects Projects, texts Texts) *Service {
-	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, projects: projects, texts: texts}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, projects Projects, cycles Cycles, texts Texts) *Service {
+	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, projects: projects, cycles: cycles, texts: texts}
 }
 
 const (
@@ -94,6 +102,7 @@ var (
 	errLabel    = &huma.ErrorDetail{Location: "body.label_ids", Message: "choose labels of this workspace"}
 	errLabels   = &huma.ErrorDetail{Location: "body.label_ids", Message: "choose only one label of the group type"}
 	errParent   = &huma.ErrorDetail{Location: "body.parent_id", Message: "choose a work item of the same project"}
+	errCycle    = &huma.ErrorDetail{Location: "body.cycle_id", Message: "choose a cycle of this project that is not completed"}
 	errCircle   = &huma.ErrorDetail{Location: "body.parent_id", Message: "a work item cannot be below itself or one of its sub-tasks"}
 	// Whoever gets this saw the project before it was archived.
 	errProjectArchived = httpapi.NewProblem(http.StatusConflict, "project_archived",
@@ -397,8 +406,12 @@ func byID(rows []store.WorkItem, err error) (map[uuid.UUID]store.WorkItem, error
 
 // changed returns the event for a change of one work item.
 func changed(actor authz.Actor, projectID, id uuid.UUID, t event.Type, version int32, changes map[string]event.Change) event.Event {
-	return event.Event{
+	e := event.Event{
 		WorkspaceID: actor.WorkspaceID, ProjectID: projectID, Type: t, ActorID: actor.UserID,
 		SubjectType: subject, SubjectID: id, SubjectVersion: version, Changes: changes,
 	}
+	if cycle, ok := changes["cycle_id"].New.(*uuid.UUID); ok && cycle != nil {
+		e.CycleID = *cycle
+	}
+	return e
 }

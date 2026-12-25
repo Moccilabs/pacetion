@@ -18,8 +18,16 @@ import (
 	"github.com/Moccilabs/pacetion/internal/readmodel/store"
 )
 
-// nobody stands for work items without an assignee, in filters and as the key of a group.
-const nobody = "none"
+const (
+	// nobody stands for work items without an assignee, in filters and as the key of a group.
+	nobody = "none"
+	// noCycle does the same for work items without a cycle.
+	noCycle = "none"
+	// activeCycle stands for the cycle that is active now, or several if one has not been completed.
+	activeCycle = "active"
+	// addedLate stands for work items that came into a cycle after its first day.
+	addedLate = "added"
+)
 
 // WorkItemFilters are the same for the list and its groups.
 type WorkItemFilters struct {
@@ -27,6 +35,8 @@ type WorkItemFilters struct {
 	Priority  []string    `query:"priority" nullable:"false" enum:"none,low,medium,high,urgent" maxItems:"5"`
 	Assignee  []string    `query:"assignee" nullable:"false" maxItems:"100" doc:"IDs of people, or none for work items of nobody."`
 	Label     []uuid.UUID `query:"label" nullable:"false" maxItems:"100" doc:"Only work items with at least one of these labels."`
+	Cycle     []string    `query:"cycle" nullable:"false" maxItems:"100" doc:"IDs of cycles, active for the cycle that is active now, or none for work items without a cycle."`
+	Scope     string      `query:"scope" maxLength:"100" doc:"Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."`
 	Title     string      `query:"title" maxLength:"255" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line" doc:"Part of the title."`
 	Completed bool        `query:"completed" default:"true" doc:"Whether work items in a status that means done are listed too."`
 }
@@ -48,6 +58,62 @@ func (in *WorkItemFilters) assignees() (ids []uuid.UUID, unassigned bool, err er
 	return ids, unassigned, nil
 }
 
+// cycleFilter is the filters about cycles in the form that the queries need.
+type cycleFilter struct {
+	ids []uuid.UUID
+	// none also lets work items without a cycle through.
+	none bool
+	// only are the work items that the filter scope leaves. nil means all.
+	only []uuid.UUID
+}
+
+// cycles looks up what the filters about cycles stand for right now.
+func (in *WorkItemFilters) cycles(ctx context.Context, q *store.Queries, workspaceID, projectID uuid.UUID) (f cycleFilter, err error) {
+	f.ids = []uuid.UUID{}
+	for _, value := range in.Cycle {
+		switch value {
+		case noCycle:
+			f.none = true
+		case activeCycle:
+			calendar, err := q.GetCalendar(ctx, workspaceID)
+			if err != nil {
+				return f, err
+			}
+			active, err := q.ListActiveCycleIDs(ctx, store.ListActiveCycleIDsParams{WorkspaceID: workspaceID, ProjectID: projectID, Today: calendar.Today})
+			if err != nil {
+				return f, err
+			}
+			// The empty ID finds nothing when there is no active cycle. No ID at all would find everything.
+			f.ids = append(append(f.ids, uuid.Nil), active...)
+		default:
+			id, err := uuid.Parse(value)
+			if err != nil {
+				return f, invalidQuery("cycle", "expected the ID of a cycle, active or none")
+			}
+			f.ids = append(f.ids, id)
+		}
+	}
+	if in.Scope == "" {
+		return f, nil
+	}
+	if len(in.Cycle) != 1 || len(f.ids) != 1 {
+		return f, invalidQuery("scope", "send the ID of one cycle with it")
+	}
+	from, err := uuid.Parse(in.Scope)
+	if err != nil && in.Scope != addedLate {
+		return f, invalidQuery("scope", "expected added or the ID of a cycle")
+	}
+	calendar, err := q.GetCalendar(ctx, workspaceID)
+	if err != nil {
+		return f, err
+	}
+	changes, err := readScopeChanges(ctx, q, workspaceID, f.ids[0], calendar.Timezone)
+	if f.only = changes.added; in.Scope != addedLate {
+		f.only = filled(changes.carried[from])
+	}
+	return f, err
+}
+
 func invalidQuery(name, message string) error {
 	return huma.Error422UnprocessableEntity("Check the filters.", &huma.ErrorDetail{Location: "query." + name, Message: message})
 }
@@ -64,7 +130,7 @@ type listWorkItemsInput struct {
 	Slug    string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	Project string `path:"project" maxLength:"200" doc:"The ID of the project, or any identifier that it has or had."`
 	WorkItemFilters
-	GroupBy string `query:"group_by" enum:"status,priority,assignee" doc:"Together with group: only one group of the list."`
+	GroupBy string `query:"group_by" enum:"status,priority,assignee,cycle" doc:"Together with group: only one group of the list."`
 	Group   string `query:"group" maxLength:"100" doc:"The key of a group from list-work-item-groups."`
 	Parent  string `query:"parent" format:"uuid" doc:"Only the sub-tasks of the work item with this ID."`
 	Sort    string `query:"sort" enum:"due_date,priority,created,updated,manual" default:"due_date" doc:"Work items without a due date come last, urgent ones and those created or updated last come first."`
@@ -86,6 +152,7 @@ type listedWorkItemBody struct {
 	DueDate      *httpapi.Date `json:"due_date,omitempty"`
 	Estimate     *int32        `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
 	ParentID     *uuid.UUID    `json:"parent_id,omitempty" doc:"The work item that this one is a sub-task of. That one may be archived."`
+	CycleID      *uuid.UUID    `json:"cycle_id,omitempty" doc:"The cycle that it belongs to. Missing when it is in none."`
 	CreatedBy    *personBody   `json:"created_by,omitempty" doc:"Missing when the account is gone."`
 	Version      int32         `json:"version" doc:"Send it along when you change the work item."`
 	CreatedAt    time.Time     `json:"created_at"`
@@ -114,12 +181,12 @@ type groupWorkItemsInput struct {
 	Slug    string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	Project string `path:"project" maxLength:"200" doc:"The ID of the project, or any identifier that it has or had."`
 	WorkItemFilters
-	GroupBy string `query:"group_by" enum:"status,priority,assignee,label" default:"status" doc:"A work item with several labels counts for each of them."`
+	GroupBy string `query:"group_by" enum:"status,priority,assignee,cycle,label" default:"status" doc:"A work item with several labels counts for each of them."`
 }
 
 type workItemGroupBody struct {
-	Key   string `json:"key" doc:"The ID of the status, person or label, the priority, or none for work items of nobody."`
-	Name  string `json:"name" doc:"Empty for nobody."`
+	Key   string `json:"key" doc:"The ID of the status, person, cycle or label, the priority, or none for work items of nobody and those without a cycle."`
+	Name  string `json:"name" doc:"Empty for nobody and for no cycle."`
 	Count int    `json:"count"`
 }
 
@@ -227,13 +294,20 @@ func (in *listWorkItemsInput) only(q *store.ListWorkItemsParams) error {
 		q.OnlyUnassigned = true
 		return nil
 	}
+	if in.GroupBy == "cycle" && in.Group == noCycle {
+		q.OnlyNoCycle = true
+		return nil
+	}
 	id, err := uuid.Parse(in.Group)
 	if err != nil {
 		return invalidQuery("group", "expected the key of a group")
 	}
-	if in.GroupBy == "status" {
+	switch in.GroupBy {
+	case "status":
 		q.OnlyStatus = &id
-	} else {
+	case "cycle":
+		q.OnlyCycle = &id
+	default:
 		q.OnlyAssignee = &id
 	}
 	return nil
@@ -269,6 +343,11 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 			return err
 		}
 		params.ProjectID = p.ID
+		cycles, err := in.cycles(ctx, q, actor.WorkspaceID, p.ID)
+		if err != nil {
+			return err
+		}
+		params.Cycles, params.NoCycle, params.OnlyIds = cycles.ids, cycles.none, cycles.only
 		rows, err := q.ListWorkItems(ctx, params)
 		if err != nil {
 			return err
@@ -293,7 +372,7 @@ func toWorkItem(actor authz.Actor, p store.FindProjectRow, row store.ListWorkIte
 	resource := authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID}
 	body := listedWorkItemBody{
 		ID: row.ID, Code: fmt.Sprintf("%s-%d", p.Identifier, row.Number), Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		AssigneeText: row.AssigneeText, LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, ParentID: row.ParentID, Version: row.Version,
+		AssigneeText: row.AssigneeText, LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, ParentID: row.ParentID, CycleID: row.CycleID, Version: row.Version,
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),
 		WorkItemCounts: WorkItemCounts{CommentCount: row.CommentCount, SubTaskCount: row.SubTaskCount, DoneSubTaskCount: row.DoneSubTaskCount},
 	}
@@ -323,6 +402,16 @@ func (s *Service) groupWorkItems(ctx context.Context, actor authz.Actor, in *gro
 			return err
 		}
 		params.ProjectID = p.ID
+		cycles, err := in.cycles(ctx, q, actor.WorkspaceID, p.ID)
+		if err != nil {
+			return err
+		}
+		params.Cycles, params.NoCycle, params.OnlyIds = cycles.ids, cycles.none, cycles.only
+		calendar, err := q.GetCalendar(ctx, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		params.Today = calendar.Today
 		rows, err := q.GroupWorkItems(ctx, params)
 		if err != nil {
 			return err
