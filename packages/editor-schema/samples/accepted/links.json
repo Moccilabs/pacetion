@@ -1,0 +1,48 @@
+[
+  {
+    "id": "block-16",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "See ",
+        "styles": {}
+      },
+      {
+        "type": "link",
+        "href": "https://example.com/a?b=c#d",
+        "content": [
+          {
+            "type": "text",
+            "text": "this",
+            "styles": {
+              "bold": true
+            }
+          }
+        ]
+      },
+      {
+        "type": "link",
+        "href": "mailto:someone@example.com",
+        "content": [
+          {
+            "type": "text",
+            "text": "write",
+            "styles": {}
+          }
+        ]
+      },
+      {
+        "type": "link",
+        "href": "HTTP://example.com",
+        "content": []
+      }
+    ],
+    "children": []
+  }
+]

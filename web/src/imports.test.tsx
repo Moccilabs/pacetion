@@ -204,7 +204,7 @@ describe("the export", () => {
     try {
       const { server, state } = showHistory([]);
       expect(await screen.findByText("Nothing was imported or exported yet.")).toBeTruthy();
-      expect(screen.getByText(/private projects, archived work items and the email addresses of members/)).toBeTruthy();
+      expect(screen.getByText(/private projects, archived work items, comments and the email addresses of members/)).toBeTruthy();
       server.on(`POST ${base}/exports`, () => {
         state.exports = [beingMade()];
         return { status: 202, body: beingMade() };

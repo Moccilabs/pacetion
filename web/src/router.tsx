@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
-import { ApiError, type Project } from "./api/client";
-import { firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workspaceQuery } from "./api/queries";
+import { ApiError, type Project, type WorkItemDetails } from "./api/client";
+import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
@@ -28,6 +28,7 @@ import { ProjectSettingsScreen } from "./screens/settings/project";
 import { SecurityScreen } from "./screens/settings/security";
 import { SetupScreen } from "./screens/setup";
 import { SignInScreen } from "./screens/sign-in";
+import { WorkItemScreen } from "./screens/work-item/item";
 import { WorkItemsScreen } from "./screens/work-items/list";
 import { type ListSearch, parseSearch } from "./screens/work-items/view";
 import { safeNext } from "./session";
@@ -225,6 +226,30 @@ const projectRoute = createRoute({
   },
 });
 
+const workItemRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/work-items/$item",
+  beforeLoad: async ({ context: { queryClient }, params: { slug, item } }) => {
+    let details: WorkItemDetails;
+    try {
+      details = await queryClient.fetchQuery(workItemDetailsQuery(slug, item));
+    } catch (error) {
+      // 422: no code.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+    const { code, id } = details.work_item;
+    // Codes with a former identifier also lead to it.
+    if (code !== item) throw redirect({ to: "/$slug/work-items/$item", params: { slug, item: code }, state: (state) => state, replace: true });
+    void queryClient.prefetchQuery(descriptionQuery(slug, id));
+    return { project: await queryClient.fetchQuery(projectQuery(slug, details.project.id)) };
+  },
+  component: function WorkItemPage() {
+    const { user, workspace, project } = workItemRoute.useRouteContext();
+    return <WorkItemScreen user={user} workspace={workspace} project={project} code={workItemRoute.useParams().item} />;
+  },
+});
+
 const projectSettingsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/projects/$project",
@@ -412,6 +437,7 @@ const routeTree = rootRoute.addChildren([
     dashboardRoute,
     projectsRoute,
     projectRoute,
+    workItemRoute,
     generalRoute,
     profileRoute,
     preferencesRoute,

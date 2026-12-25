@@ -37,6 +37,10 @@ const (
 	WorkItemEdit Permission = "work_item.edit"
 	// WorkItemArchive allows archiving work items and bringing them back.
 	WorkItemArchive Permission = "work_item.archive"
+	// CommentCreate allows adding comments to work items.
+	CommentCreate Permission = "comment.create"
+	// CommentEdit allows changing and deleting comments. No role has it: it is for whoever wrote them.
+	CommentEdit Permission = "comment.edit"
 	// LabelManage allows changing the labels that all projects share.
 	LabelManage Permission = "label.manage"
 	// MemberView allows seeing who belongs to the workspace.
@@ -64,20 +68,20 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, LabelManage, MemberView, MemberManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
 
 var (
 	// projectGrants hold for everyone in the projects that they may see.
-	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit}
+	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate}
 	// leadGrants also hold for the lead of a project.
 	leadGrants = []Permission{ProjectManage, WorkItemArchive}
 	// creatorGrants also hold for whoever created something, as long as they see its project.
-	creatorGrants = []Permission{WorkItemArchive}
+	creatorGrants = []Permission{WorkItemArchive, CommentEdit}
 )
 
 // Grants returns the permissions that a role has in the whole workspace. Clients use

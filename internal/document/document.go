@@ -1,6 +1,6 @@
 // Package document owns the formatted texts of other things, such as the descriptions of
-// work items. They are BlockNote blocks (AD-6). Until people can edit them together, the
-// server writes them itself.
+// work items. They are BlockNote blocks (AD-6), of the kinds in packages/editor-schema. Until
+// people can edit them together, the server writes them itself.
 package document
 
 import (
@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Moccilabs/pacetion/internal/document/store"
+	editorschema "github.com/Moccilabs/pacetion/packages/editor-schema"
 )
 
 // Texts creates documents for other modules, inside their transactions.
@@ -66,7 +67,8 @@ func (Texts) CreatePlain(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, 
 	if err != nil {
 		return uuid.Nil, err
 	}
-	return id, store.New(tx).CreateDocument(ctx, store.CreateDocumentParams{
-		ID: id, WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID, Blocks: encoded, PlainText: text,
+	_, err = store.New(tx).CreateDocument(ctx, store.CreateDocumentParams{
+		ID: id, WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID, Blocks: encoded, PlainText: text, SchemaVersion: int32(editorschema.Version()),
 	})
+	return id, err
 }

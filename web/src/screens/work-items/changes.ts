@@ -1,23 +1,35 @@
 import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { api, ApiError, type WorkItem } from "../../api/client";
+import { api, ApiError, type SavedWorkItem, type WorkItem, type WorkItemDetails } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
-import { workItemsKey } from "../../api/queries";
+import { workItemDetailsKey, workItemKey, workItemsKey } from "../../api/queries";
 import { useToast } from "../../components/toast";
 import { count } from "../../time";
 import { isDenied } from "../members/table-parts";
 
-/** The new values of some fields. An assignee or due date that is there but undefined is removed. */
-export type Change = Partial<Pick<WorkItem, "status_id" | "priority" | "assignee" | "label_ids" | "due_date">>;
+type Removable = "assignee" | "due_date" | "estimate" | "parent_id";
+
+/** The new values of some fields. One that is there but undefined is removed, if the work item can be without it. */
+export type Change = Partial<Pick<WorkItem, "title" | "status_id" | "priority" | "label_ids">> & { [Field in Removable]?: WorkItem[Field] | undefined };
 
 function bodyOf(change: Change) {
-  const { assignee, due_date: dueDate, ...rest } = change;
+  const { assignee, due_date: dueDate, estimate, parent_id: parentId, ...rest } = change;
   return {
     ...rest,
     ...("assignee" in change && { assignee_id: assignee?.user_id ?? null }),
     ...("due_date" in change && { due_date: dueDate ?? null }),
+    ...("estimate" in change && { estimate: estimate ?? null }),
+    ...("parent_id" in change && { parent_id: parentId ?? null }),
   };
 }
+
+/** The item as it was saved. The answer to a change does not count its comments and sub-tasks. */
+const withCounts = (saved: SavedWorkItem, { comment_count, sub_task_count, done_sub_task_count }: WorkItem): WorkItem => ({
+  ...saved,
+  comment_count,
+  sub_task_count,
+  done_sub_task_count,
+});
 
 /** The item with the new values. Any decision about the assignee replaces the name of someone without an account. */
 function changed(item: WorkItem, change: Change): WorkItem {
@@ -29,8 +41,9 @@ type Place = { slug: string; project: string };
 type Pages = InfiniteData<{ items: WorkItem[] }>;
 
 /**
- * Changes work items where the list shows them. They keep their place until it is loaded again,
- * and the list stays as old as it was: a move that it does not have yet is still missing.
+ * Changes work items where lists and their own pages show them. They keep their place until the
+ * list is loaded again, and it stays as old as it was: a move that it does not have yet is still
+ * missing.
  */
 function edit(queryClient: QueryClient, { slug, project }: Place, change: (item: WorkItem) => WorkItem) {
   for (const { queryKey, state } of queryClient.getQueryCache().findAll({ queryKey: workItemsKey(slug, project, "list") })) {
@@ -40,18 +53,26 @@ function edit(queryClient: QueryClient, { slug, project }: Place, change: (item:
       { updatedAt: state.dataUpdatedAt },
     );
   }
+  for (const { queryKey, state } of queryClient.getQueryCache().findAll({ queryKey: workItemDetailsKey(slug) })) {
+    queryClient.setQueryData<WorkItemDetails>(queryKey, (data) => data && { ...data, work_item: change(data.work_item) }, { updatedAt: state.dataUpdatedAt });
+  }
 }
 
 /** Loads what other pages say about work items too: their number, and how much of a project is done. */
 export const reload = (queryClient: QueryClient, slug: string) =>
-  Promise.all([workItemsKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
+  Promise.all([workItemsKey(slug), workItemKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
 
 /** Shows what the server has saved. A list that was being loaded meanwhile may have missed it. */
-function show(queryClient: QueryClient, place: Place, saved: WorkItem[]) {
+function show(queryClient: QueryClient, place: Place, saved: SavedWorkItem[]) {
   const byId = new Map(saved.map((item) => [item.id, item]));
-  edit(queryClient, place, (item) => byId.get(item.id) ?? item);
+  edit(queryClient, place, (item) => {
+    const found = byId.get(item.id);
+    return found ? withCounts(found, item) : item;
+  });
   const queryKey = workItemsKey(place.slug, place.project, "list");
   if (queryClient.isFetching({ queryKey }) > 0) void loadAgain(queryClient, queryKey);
+  // Their pages also have a history of changes, and what a parent says about its sub-tasks.
+  void loadAgain(queryClient, workItemKey(place.slug));
 }
 
 /** What is stored now, if someone else changed it first. */
@@ -63,8 +84,8 @@ export const isOutdated = (error: Error) => isDenied(error) || (error instanceof
 /** Whether two states of a work item are the same apart from the fields in `change`. */
 function sameExcept(change: Change, a: WorkItem, b: WorkItem): boolean {
   const [one, other] = [a, b].map((item) => {
-    const { status_id, priority, assignee, assignee_text, label_ids, due_date } = changed(item, change);
-    return JSON.stringify({ ...bodyOf({ status_id, priority, assignee, label_ids, due_date }), assignee_text });
+    const { title, status_id, priority, assignee, assignee_text, label_ids, due_date, estimate, parent_id } = changed(item, change);
+    return JSON.stringify({ ...bodyOf({ title, status_id, priority, assignee, label_ids, due_date, estimate, parent_id }), assignee_text });
   });
   return one === other;
 }
@@ -96,15 +117,16 @@ export function useItemChange(place: Place, id: string) {
     onSuccess: (answer, { item, change }) => {
       // Otherwise someone else came in between, and the changes that wait must not hide that from the server.
       const sent = versionFor(item);
-      if (answer.version <= sent + 1 && known.current && sameExcept(change, known.current, answer)) saved.current = answer.version;
-      known.current = answer;
+      const now = withCounts(answer, item);
+      if (answer.version <= sent + 1 && known.current && sameExcept(change, known.current, now)) saved.current = answer.version;
+      known.current = now;
       // The answer does not know the changes that are still waiting for their turn.
       if (isLast()) show(queryClient, place, [answer]);
     },
     onError: (error, { item }) => {
-      const current = conflicting(error) as WorkItem | undefined;
+      const current = conflicting(error) as SavedWorkItem | undefined;
       if (current) {
-        known.current = current;
+        known.current = withCounts(current, item);
         show(queryClient, place, [current]);
         toast({ failed: true, title: `${item.code} was changed by someone else`, description: "This is their version now. Change it again if you still want to." });
         return;
@@ -118,10 +140,12 @@ export function useItemChange(place: Place, id: string) {
   });
 }
 
+type Named = Pick<WorkItem, "id" | "code">;
+
 /** Says which of several work items stopped the others from changing. */
-function explain(error: Error, items: WorkItem[]): string {
+function explain(error: Error, items: Named[]): string {
   if (!(error instanceof ApiError)) return error.message;
-  const current = conflicting(error) as WorkItem[] | undefined;
+  const current = conflicting(error) as SavedWorkItem[] | undefined;
   if (current) {
     const codes = current.map((item) => item.code).join(", ");
     return `Someone else changed ${codes} in the meantime. The list shows their version now.`;
@@ -144,10 +168,21 @@ export function useBulkChange(place: Place) {
     },
     onSuccess: (items) => show(queryClient, place, items),
     onError: (error, { items }) => {
-      show(queryClient, place, (conflicting(error) as WorkItem[] | undefined) ?? []);
+      show(queryClient, place, (conflicting(error) as SavedWorkItem[] | undefined) ?? []);
       toast({ failed: true, title: `Couldn't change ${count(items.length, "work item")}`, description: explain(error, items) });
       if (isOutdated(error)) void reload(queryClient, place.slug);
     },
+  });
+}
+
+/** Brings archived work items back. */
+export function useRestore(slug: string) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (items: Named[]) => api.POST("/api/v1/workspaces/{slug}/work-items/restore", { params: { path: { slug } }, body: { ids: items.map(({ id }) => id) } }),
+    onError: (error, items) => toast({ failed: true, title: `Couldn't restore ${items.length === 1 ? items[0]!.code : count(items.length, "work item")}`, description: error.message }),
+    onSettled: () => reload(queryClient, slug),
   });
 }
 
@@ -156,13 +191,9 @@ export function useArchive(slug: string) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const params = { path: { slug } };
-  const restore = useMutation({
-    mutationFn: (items: Pick<WorkItem, "id">[]) => api.POST("/api/v1/workspaces/{slug}/work-items/restore", { params, body: { ids: items.map(({ id }) => id) } }),
-    onError: (error) => toast({ failed: true, title: "Couldn't bring them back", description: error.message }),
-    onSettled: () => reload(queryClient, slug),
-  });
+  const restore = useRestore(slug);
   return useMutation({
-    mutationFn: (items: WorkItem[]) => api.POST("/api/v1/workspaces/{slug}/work-items/archive", { params, body: { ids: items.map(({ id }) => id) } }),
+    mutationFn: (items: Named[]) => api.POST("/api/v1/workspaces/{slug}/work-items/archive", { params, body: { ids: items.map(({ id }) => id) } }),
     onSuccess: async (_, items) => {
       toast({
         title: items.length === 1 ? "Work item archived" : `${items.length} work items archived`,

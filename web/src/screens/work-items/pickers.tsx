@@ -19,16 +19,18 @@ type ListProps = {
   choices: Choice[];
   /** Stands instead of the choices while there are none. */
   empty: string;
+  /** Offers no field to find one, for choices that are always the same few. */
+  searchable?: boolean;
   children: (choice: Choice) => ReactNode;
 };
 
 /** The choices of a picker. Every kind of choice looks the same. */
-function ChoiceList({ choices, empty, children }: ListProps) {
+function ChoiceList({ choices, empty, searchable = true, children }: ListProps) {
   const [typed, setTyped] = useState("");
   const found = choices.filter(({ name }) => name.toLowerCase().includes(typed.trim().toLowerCase()));
   return (
     <>
-      {choices.length > manyChoices && (
+      {searchable && choices.length > manyChoices && (
         <input
           type="search"
           aria-label="Find"
@@ -51,9 +53,11 @@ function ChoiceList({ choices, empty, children }: ListProps) {
 /** For everything in a popover that can be chosen. */
 export const choiceClass = "flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[14px] hover:bg-accent";
 
-export function OneOf({ choices, value, empty = "Loading…", onPick }: { choices: Choice[]; value: string | undefined; empty?: string; onPick: (value: string) => void }) {
+type OneOfProps = Pick<ListProps, "choices" | "searchable"> & { value: string | undefined; empty?: string; onPick: (value: string) => void };
+
+export function OneOf({ choices, value, empty = "Loading…", searchable, onPick }: OneOfProps) {
   return (
-    <ChoiceList choices={choices} empty={empty}>
+    <ChoiceList choices={choices} empty={empty} {...(searchable !== undefined && { searchable })}>
       {(choice) => (
         <button type="button" aria-pressed={choice.value === value} onClick={() => onPick(choice.value)} className={`${choiceClass} focus-visible:outline-offset-[-2px]`}>
           {choice.icon}

@@ -402,6 +402,40 @@ func (q *Queries) ListEveryProject(ctx context.Context, workspaceID uuid.UUID) (
 	return items, nil
 }
 
+const listLabelNames = `-- name: ListLabelNames :many
+SELECT id, name FROM labels WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+`
+
+type ListLabelNamesParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+type ListLabelNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) ListLabelNames(ctx context.Context, arg ListLabelNamesParams) ([]ListLabelNamesRow, error) {
+	rows, err := q.db.Query(ctx, listLabelNames, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLabelNamesRow
+	for rows.Next() {
+		var i ListLabelNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLabelsByName = `-- name: ListLabelsByName :many
 SELECT n.name::text AS wanted, l.id, l.label_group
 FROM unnest($1::text[]) AS n (name) JOIN labels l ON lower(l.name) = lower(n.name)

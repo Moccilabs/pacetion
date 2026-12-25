@@ -21,7 +21,7 @@ export function ExportCard({ slug }: { slug: string }) {
         {start.error && <Alert title="Couldn't start the export">{start.error.message}</Alert>}
         <div className="flex flex-wrap items-center justify-center gap-4 sm:flex-nowrap sm:justify-between">
           <p className="max-w-[520px] text-[13px] leading-5 text-muted-foreground">
-            One ZIP file with CSV for spreadsheets and JSON for everything else. It also holds private projects, archived work items and the email addresses of members. It can be downloaded for 7 days.
+            One ZIP file with CSV for spreadsheets and JSON for everything else. It also holds private projects, archived work items, comments and the email addresses of members. It can be downloaded for 7 days.
           </p>
           <Button loading={start.isPending} disabled={running} onClick={() => start.mutate()}>
             {running ? "Exporting…" : "Export workspace"}

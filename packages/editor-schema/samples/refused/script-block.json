@@ -1,0 +1,19 @@
+[
+  {
+    "id": "block-18",
+    "type": "script",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "alert(1)",
+        "styles": {}
+      }
+    ],
+    "children": []
+  }
+]

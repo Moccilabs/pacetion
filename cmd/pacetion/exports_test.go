@@ -43,14 +43,14 @@ func TestExportHasEveryTable(t *testing.T) {
 		t.Fatalf("the export is not complete:\n%s", got)
 	}
 	for _, sql := range []string{
-		"CREATE TABLE comments (id uuid, workspace_id uuid)", "ALTER TABLE work_items ADD parent_id uuid", "CREATE TABLE settings (id uuid)",
+		"CREATE TABLE comments (id uuid, workspace_id uuid)", "ALTER TABLE work_items ADD reviewer_id uuid", "CREATE TABLE settings (id uuid)",
 	} {
 		if _, err := db.Exec(t.Context(), sql); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got := strings.Split(problems(), "\n")
-	if len(got) != 2 || !strings.HasPrefix(got[0], "table comments is not in the export") || !strings.HasPrefix(got[1], "column parent_id of table work_items has to be exported") {
+	if len(got) != 2 || !strings.HasPrefix(got[0], "table comments is not in the export") || !strings.HasPrefix(got[1], "column reviewer_id of table work_items has to be exported") {
 		t.Errorf("problems with a forgotten table and column: %q", got)
 	}
 }
@@ -122,12 +122,13 @@ func TestExportWorkspace(t *testing.T) {
 	old := tm.rafi.createProject("OLD")
 	bug, design := tm.rafi.createLabel("type", "Bug"), tm.rafi.createLabel("area", "Design, web")
 	const formula = `=HYPERLINK("http://evil","x")`
-	tm.rafi.createItem("WEB", formula, object{
+	first := tm.rafi.createItem("WEB", formula, object{
 		"label_ids": []string{bug, design}, "assignee_id": jon, "priority": "high", "due_date": "2027-03-04", "estimate": 5, "description": "@one\n\ntwo",
 	})
 	archived := tm.rafi.createItem("WEB", "Put away")
+	tm.rafi.comment(archived, "Ask <@"+tm.id(t, "priya@company.com")+">, =she knows").want(t, http.StatusCreated, "")
 	tm.rafi.archive(archived["id"].(string))
-	tm.maya.createItem("SEC", "Hidden")
+	tm.maya.link(first, tm.maya.createItem("SEC", "Hidden")["id"]).want(t, http.StatusNoContent, "")
 	tm.rafi.createItem("OLD", "From before")
 	tm.exec(t, "UPDATE projects SET archived_at = now() WHERE id::text = $1", old["id"])
 	tm.rafi.remove(tm.rafi.member("priya@company.com")).want(t, http.StatusNoContent, "")
@@ -162,10 +163,11 @@ func TestExportWorkspace(t *testing.T) {
 	files := unzip(t, r.raw)
 	names := slices.Sorted(maps.Keys(files))
 	want := []string{
-		"README.txt", "csv/OLD/work-items.csv", "csv/SEC/work-items.csv", "csv/WEB/work-items.csv", "csv/labels.csv", "csv/members.csv",
+		"README.txt", "csv/OLD/comments.csv", "csv/OLD/work-items.csv", "csv/SEC/comments.csv", "csv/SEC/work-items.csv", "csv/WEB/comments.csv",
+		"csv/WEB/work-items.csv", "csv/labels.csv", "csv/members.csv",
 		"json/documents.json", "json/events.json", "json/imports.json", "json/invites.json", "json/labels.json", "json/memberships.json", "json/people.json",
-		"json/project_identifiers.json", "json/project_members.json", "json/project_statuses.json", "json/projects.json", "json/work_item_labels.json",
-		"json/work_items.json", "json/workspaces.json",
+		"json/project_identifiers.json", "json/project_members.json", "json/project_statuses.json", "json/projects.json",
+		"json/work_item_comment_mentions.json", "json/work_item_comments.json", "json/work_item_labels.json", "json/work_item_links.json", "json/work_items.json", "json/workspaces.json",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("files %q", names)
@@ -173,7 +175,7 @@ func TestExportWorkspace(t *testing.T) {
 	// Nothing was written to these tables since.
 	for _, table := range []string{
 		"documents", "invites", "labels", "memberships", "project_identifiers", "project_members", "project_statuses", "projects",
-		"work_item_labels", "work_items", "workspaces",
+		"work_item_comment_mentions", "work_item_comments", "work_item_labels", "work_item_links", "work_items", "workspaces",
 	} {
 		if got, want := len(rowsOf(t, files, table)), tm.count(t, "SELECT count(*) FROM "+table); got != want || want == 0 {
 			t.Errorf("%d rows of %s, want %d", got, table, want)
@@ -201,6 +203,9 @@ func TestExportWorkspace(t *testing.T) {
 	if rows := readCSV(t, files["csv/SEC/work-items.csv"], ','); len(rows) != 2 || rows[1][1] != "Hidden" {
 		t.Errorf("the private project has %q", rows)
 	}
+	if rows := readCSV(t, files["csv/WEB/comments.csv"], ','); len(rows) != 2 || rows[1][0] != "WEB-2" || rows[1][1] != "Rafi Pratama" || rows[1][4] != "Ask @Priya, =she knows" {
+		t.Errorf("comments %q", rows)
+	}
 	if rows := readCSV(t, files["csv/members.csv"], ','); len(rows) != 5 || rows[1][0] != "Rafi Pratama" || rows[1][1] != "rafi@company.com" || rows[1][2] != "owner" {
 		t.Errorf("members %q", rows)
 	}
@@ -211,7 +216,8 @@ func TestExportWorkspace(t *testing.T) {
 	for _, p := range rowsOf(t, files, "people") {
 		people[p["id"]] = p
 	}
-	for table, columns := range map[string][]string{"events": {"actor_id"}, "work_items": {"created_by", "assignee_id"}, "projects": {"lead_id"}, "invites": {"invited_by"}} {
+	for table, columns := range map[string][]string{"events": {"actor_id"}, "work_items": {"created_by", "assignee_id"}, "projects": {"lead_id"}, "invites": {"invited_by"},
+		"work_item_comments": {"created_by"}, "work_item_comment_mentions": {"user_id"}, "work_item_links": {"created_by"}} {
 		for _, row := range rowsOf(t, files, table) {
 			for _, column := range columns {
 				if row[column] != nil && people[row[column]] == nil {

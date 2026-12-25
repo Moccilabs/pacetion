@@ -202,6 +202,21 @@ func TestAudience(t *testing.T) {
 	}
 }
 
+// INV-1: whoever sees only one side of a link does not learn that there is one.
+func TestAudienceOfTwoProjects(t *testing.T) {
+	t.Parallel()
+	other := uuid.New()
+	link := event.Signal{WorkspaceID: workspace, ProjectID: project, OtherProjectID: other, Type: event.WorkItemLinked}
+	for name, tc := range map[string]struct {
+		projects []uuid.UUID
+		want     bool
+	}{"both": {[]uuid.UUID{project, other}, true}, "one": {[]uuid.UUID{project}, false}, "the other": {[]uuid.UUID{other}, false}} {
+		if got := maySee(authz.Actor{WorkspaceID: workspace, Role: authz.Guest, Projects: tc.projects}, link); got != tc.want {
+			t.Errorf("who sees %s learns of a link: %v", name, got)
+		}
+	}
+}
+
 func TestClosedHubsEndNewStreams(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

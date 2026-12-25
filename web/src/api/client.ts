@@ -15,6 +15,15 @@ export type ProjectMember = components["schemas"]["ProjectMemberBody"];
 export type Status = components["schemas"]["StatusBody"];
 export type Label = components["schemas"]["LabelItemBody"];
 export type WorkItem = components["schemas"]["ListedWorkItemBody"];
+/** One without the numbers about its comments and sub-tasks, as changes answer it. */
+export type SavedWorkItem = components["schemas"]["WorkItemBody"];
+export type WorkItemDetails = components["schemas"]["WorkItemDetailsBody"];
+/** Another work item, where a page mentions it. */
+export type WorkItemRef = components["schemas"]["WorkItemRefBody"];
+export type Activity = components["schemas"]["ActivityBody"];
+export type FieldChange = components["schemas"]["FieldChangeBody"];
+export type Comment = components["schemas"]["ActivityCommentBody"];
+export type StoredDocument = components["schemas"]["DocumentBody"];
 export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
 export type Priority = WorkItem["priority"];

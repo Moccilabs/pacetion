@@ -29,6 +29,7 @@ type workItemBody struct {
 	LabelIDs     []uuid.UUID     `json:"label_ids" nullable:"false"`
 	DueDate      *httpapi.Date   `json:"due_date,omitempty"`
 	Estimate     *int32          `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
+	ParentID     *uuid.UUID      `json:"parent_id,omitempty" doc:"The work item that this one is a sub-task of. That one may be archived."`
 	CreatedBy    *itemPersonBody `json:"created_by,omitempty" doc:"Missing when the account is gone."`
 	Version      int32           `json:"version" doc:"Send it along when you change the work item."`
 	CreatedAt    time.Time       `json:"created_at"`
@@ -39,7 +40,7 @@ type workItemBody struct {
 func toBody(i Item) workItemBody {
 	body := workItemBody{
 		ID: i.ID, Code: i.Code, Title: i.Title, StatusID: i.StatusID, Priority: i.Priority, AssigneeText: i.AssigneeText, LabelIDs: i.LabelIDs,
-		DueDate: httpapi.NewDate(i.DueDate), Estimate: i.Estimate, Version: i.Version,
+		DueDate: httpapi.NewDate(i.DueDate), Estimate: i.Estimate, ParentID: i.ParentID, Version: i.Version,
 		CreatedAt: i.CreatedAt.UTC(), UpdatedAt: i.UpdatedAt.UTC(), CanArchive: i.CanArchive,
 	}
 	if body.LabelIDs == nil {
@@ -75,6 +76,7 @@ type newWorkItemBody struct {
 	LabelIDs    []uuid.UUID   `json:"label_ids,omitempty" nullable:"false" maxItems:"30" doc:"Only one of the group type."`
 	DueDate     *httpapi.Date `json:"due_date,omitempty"`
 	Estimate    *int32        `json:"estimate,omitempty" minimum:"0" maximum:"100"`
+	ParentID    *uuid.UUID    `json:"parent_id,omitempty" doc:"The ID of a work item of the same project. The new one becomes its sub-task."`
 }
 
 type createItemInput struct {
@@ -105,8 +107,9 @@ func (b Change) fields() fields {
 }
 
 type workItemChangeBody struct {
-	Version int32   `json:"version" doc:"The version that the change is based on."`
-	Title   *string `json:"title,omitempty" minLength:"1" maxLength:"255" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line"`
+	Version  int32                       `json:"version" doc:"The version that the change is based on."`
+	Title    *string                     `json:"title,omitempty" minLength:"1" maxLength:"255" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line"`
+	ParentID httpapi.Optional[uuid.UUID] `json:"parent_id,omitempty" required:"false" doc:"The ID of a work item of the same project that is not below this one. null makes it no sub-task any more."`
 	Change
 }
 
@@ -182,6 +185,7 @@ func (s *Service) Register(members huma.API) {
 			Assignee: httpapi.Optional[uuid.UUID]{Sent: true, Value: b.AssigneeID},
 			DueDate:  httpapi.Optional[httpapi.Date]{Sent: true, Value: b.DueDate},
 			Estimate: httpapi.Optional[int32]{Sent: true, Value: b.Estimate},
+			ParentID: httpapi.Optional[uuid.UUID]{Sent: true, Value: b.ParentID},
 		}})
 		return &itemOutput{Body: toBody(item)}, err
 	})
@@ -203,7 +207,7 @@ func (s *Service) Register(members huma.API) {
 		Errors: []int{http.StatusForbidden, http.StatusConflict, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *changeItemInput) (*itemOutput, error) {
 		change := in.Body.fields()
-		change.Title = in.Body.Title
+		change.Title, change.ParentID = in.Body.Title, in.Body.ParentID
 		items, err := s.edit(ctx, httpapi.CurrentActor(ctx), []target{{Ref: in.Item, Version: in.Body.Version}}, change)
 		if err != nil {
 			return nil, err
@@ -228,6 +232,9 @@ func (s *Service) Register(members huma.API) {
 		}
 		return &itemOutput{Body: toBody(item)}, nil
 	})
+
+	s.registerLinks(members)
+	s.registerComments(members)
 
 	huma.Register(members, huma.Operation{
 		OperationID: "update-work-items", Method: http.MethodPatch, Path: "/work-items", Tags: tags,

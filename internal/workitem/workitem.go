@@ -49,6 +49,8 @@ type Projects interface {
 	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 	Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error)
 	LabelGroups(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)
+	LabelNames(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
 // Texts stores the descriptions.
@@ -89,6 +91,8 @@ var (
 	errAssignee = &huma.ErrorDetail{Location: "body.assignee_id", Message: "choose someone who can see this project"}
 	errLabel    = &huma.ErrorDetail{Location: "body.label_ids", Message: "choose labels of this workspace"}
 	errLabels   = &huma.ErrorDetail{Location: "body.label_ids", Message: "choose only one label of the group type"}
+	errParent   = &huma.ErrorDetail{Location: "body.parent_id", Message: "choose a work item of the same project"}
+	errCircle   = &huma.ErrorDetail{Location: "body.parent_id", Message: "a work item cannot be below itself or one of its sub-tasks"}
 	errConflict = httpapi.NewProblem(http.StatusConflict, "version_conflict",
 		"Someone else changed the same field in the meantime. Look at the latest version and try again.")
 )
@@ -207,18 +211,14 @@ func (s *Service) get(ctx context.Context, actor authz.Actor, ref string) (item 
 		if err != nil {
 			return err
 		}
-		rows, err := store.New(tx).ListItems(ctx, store.ListItemsParams{WorkspaceID: actor.WorkspaceID, Ids: []uuid.UUID{id}})
+		row, identifier, err := s.see(ctx, tx, actor, id)
 		if err != nil {
 			return err
 		}
-		if len(rows) == 0 || rows[0].ArchivedAt != nil || !authz.Can(actor, authz.ProjectView, resource(rows[0])) {
+		if row.ArchivedAt != nil {
 			return httpapi.NotFound()
 		}
-		identifier, err := s.projects.Identifier(ctx, tx, actor.WorkspaceID, rows[0].ProjectID)
-		if err != nil {
-			return err
-		}
-		items, err := s.view(ctx, tx, actor, map[uuid.UUID]string{rows[0].ProjectID: identifier}, rows)
+		items, err := s.view(ctx, tx, actor, map[uuid.UUID]string{row.ProjectID: identifier}, []store.WorkItem{row})
 		if err != nil {
 			return err
 		}
@@ -226,6 +226,20 @@ func (s *Service) get(ctx context.Context, actor authz.Actor, ref string) (item 
 		return nil
 	})
 	return item, err
+}
+
+// see returns a work item, also an archived one, with the identifier of its project. The error
+// is a 404 if the actor may not see it.
+func (s *Service) see(ctx context.Context, tx pgx.Tx, actor authz.Actor, id uuid.UUID) (row store.WorkItem, identifier string, err error) {
+	rows, err := store.New(tx).ListItems(ctx, store.ListItemsParams{WorkspaceID: actor.WorkspaceID, Ids: []uuid.UUID{id}})
+	if err != nil {
+		return row, "", err
+	}
+	if len(rows) == 0 || !authz.Can(actor, authz.ProjectView, resource(rows[0])) {
+		return row, "", httpapi.NotFound()
+	}
+	identifier, err = s.projects.Identifier(ctx, tx, actor.WorkspaceID, rows[0].ProjectID)
+	return rows[0], identifier, err
 }
 
 // target is a work item that a command is about.
@@ -268,52 +282,67 @@ type holder func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUI
 // work items.
 func (s *Service) change(ctx context.Context, actor authz.Actor, targets []target, permission authz.Permission, people []uuid.UUID, hold holder, fn func(c command) error) error {
 	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		c := command{tx: tx, q: store.New(tx), identifiers: map[uuid.UUID]string{}, rows: make([]store.WorkItem, len(targets))}
-		var err error
-		if c.actor, c.roles, err = s.hold(ctx, tx, actor, people); err != nil {
-			return err
+		return s.changeIn(ctx, tx, actor, targets, permission, people, hold, fn)
+	})
+}
+
+// changeIn does the same in a transaction that is open already and holds no locks yet.
+func (s *Service) changeIn(ctx context.Context, tx pgx.Tx, actor authz.Actor, targets []target, permission authz.Permission, people []uuid.UUID, hold holder, fn func(c command) error) error {
+	c := command{tx: tx, q: store.New(tx), identifiers: map[uuid.UUID]string{}, rows: make([]store.WorkItem, len(targets))}
+	var err error
+	if c.actor, c.roles, err = s.hold(ctx, tx, actor, people); err != nil {
+		return err
+	}
+	ids := make([]uuid.UUID, len(targets))
+	for n, t := range targets {
+		ids[n], err = s.find(ctx, tx, actor.WorkspaceID, t.Ref)
+		if isNotFound(err) {
+			return t.explain(httpapi.NotFound(), "there is no such work item")
 		}
-		ids := make([]uuid.UUID, len(targets))
-		for n, t := range targets {
-			ids[n], err = s.find(ctx, tx, actor.WorkspaceID, t.Ref)
-			if isNotFound(err) {
-				return t.explain(httpapi.NotFound(), "there is no such work item")
-			}
-			if err != nil {
-				return err
-			}
-			if slices.Contains(ids[:n], ids[n]) {
-				return invalid(&huma.ErrorDetail{Location: t.Location, Message: "list each work item only once"})
-			}
-		}
-		rows, err := byID(c.q.ListItems(ctx, store.ListItemsParams{WorkspaceID: actor.WorkspaceID, Ids: ids}))
 		if err != nil {
 			return err
 		}
-		if err := s.holdProjects(ctx, &c, rows, hold); err != nil {
-			return err
+		if slices.Contains(ids[:n], ids[n]) {
+			return invalid(&huma.ErrorDetail{Location: t.Location, Message: "list each work item only once"})
 		}
-		for n, t := range targets {
-			row, ok := rows[ids[n]]
-			if ok {
-				_, ok = c.identifiers[row.ProjectID]
-			}
-			if !ok || !authz.Can(c.actor, authz.ProjectView, resource(row)) {
-				return t.explain(httpapi.NotFound(), "there is no such work item")
-			}
-			if !authz.Can(c.actor, permission, resource(row)) {
-				return t.explain(httpapi.Forbidden(), "you may not do this with "+code(c.identifiers[row.ProjectID], row.Number))
-			}
+	}
+	rows, err := byID(c.q.ListItems(ctx, store.ListItemsParams{WorkspaceID: actor.WorkspaceID, Ids: ids}))
+	if err != nil {
+		return err
+	}
+	if err := s.holdProjects(ctx, &c, rows, hold); err != nil {
+		return err
+	}
+	for n, t := range targets {
+		row, ok := rows[ids[n]]
+		if ok {
+			_, ok = c.identifiers[row.ProjectID]
 		}
-		// Neither the project nor the creator changes, so only the rest has to be read again.
-		if rows, err = byID(c.q.LockItems(ctx, store.LockItemsParams{WorkspaceID: actor.WorkspaceID, Ids: ids})); err != nil {
-			return err
+		if !ok || !authz.Can(c.actor, authz.ProjectView, resource(row)) {
+			return t.explain(httpapi.NotFound(), "there is no such work item")
 		}
-		for n, id := range ids {
-			c.rows[n] = rows[id]
+		if !authz.Can(c.actor, permission, resource(row)) {
+			return t.explain(httpapi.Forbidden(), "you may not do this with "+code(c.identifiers[row.ProjectID], row.Number))
 		}
-		return fn(c)
-	})
+	}
+	// Neither the project nor the creator changes, so only the rest has to be read again.
+	if rows, err = byID(c.q.LockItems(ctx, store.LockItemsParams{WorkspaceID: actor.WorkspaceID, Ids: ids})); err != nil {
+		return err
+	}
+	for n, id := range ids {
+		c.rows[n] = rows[id]
+	}
+	return fn(c)
+}
+
+// open returns a 404 for the first target that is archived: nobody changes what is hidden.
+func (c command) open(targets ...target) error {
+	for n, row := range c.rows {
+		if row.ArchivedAt != nil {
+			return targets[n].explain(httpapi.NotFound(), "there is no such work item")
+		}
+	}
+	return nil
 }
 
 // hold reads the role of the actor again, because it may have changed since the request

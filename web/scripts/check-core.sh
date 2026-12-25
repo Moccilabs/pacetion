@@ -7,9 +7,11 @@ copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 trap 'exit 130' INT TERM
 
-tar -cf - --exclude=./node_modules --exclude=./dist --exclude=./src/ee . | tar -xf - -C "$copy"
-ln -s "$web/node_modules" "$copy/node_modules"
-cd "$copy"
+mkdir "$copy/web"
+tar -cf - --exclude=./node_modules --exclude=./dist --exclude=./src/ee . | tar -xf - -C "$copy/web"
+ln -s "$web/node_modules" "$copy/web/node_modules"
+ln -s "$(dirname "$web")/packages" "$copy/packages"
+cd "$copy/web"
 [ ! -e src/ee ]
 npm run typecheck
 npm run test

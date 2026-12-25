@@ -212,7 +212,9 @@ func maySee(actor authz.Actor, signal event.Signal) bool {
 		if subjectOf(signal.Type) == "import" {
 			return authz.Can(actor, authz.ProjectManage, authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: signal.ProjectID})
 		}
-		return authz.Scope(actor, authz.ProjectView).Includes(signal.ProjectID)
+		visible := authz.Scope(actor, authz.ProjectView)
+		// A link to a project that they do not see stays unknown to them (INV-1).
+		return visible.Includes(signal.ProjectID) && (signal.OtherProjectID == uuid.Nil || visible.Includes(signal.OtherProjectID))
 	}
 	permission, known := audience[subjectOf(signal.Type)]
 	return known && authz.Can(actor, permission, authz.Resource{WorkspaceID: actor.WorkspaceID})

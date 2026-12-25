@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
-import { workItemsKey } from "../api/queries";
+import { workItemKey, workItemsKey } from "../api/queries";
 import type { components } from "../api/schema";
 
 /** Says that something changed, with names and IDs but without content (AD-5). */
@@ -19,16 +19,22 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
   switch (subject) {
     case "work_item":
       // The projects show how much of them is done, and the settings how often a label is used.
-      return { queries: [workItemsKey(slug, project), about("projects"), about("labels", "type"), about("labels", "area")] };
+      // Pages of other work items may mention it: their parent, sub-tasks, links and history.
+      return { queries: [workItemsKey(slug, project), workItemKey(slug), about("projects"), about("labels", "type"), about("labels", "area")] };
+    case "comment":
+      // Lists show how many there are.
+      return { queries: [workItemsKey(slug, project), workItemKey(slug)] };
+    case "document":
+      return { queries: [about("documents"), workItemKey(slug)] };
     case "project_status":
-      return { queries: [about("project", project), workItemsKey(slug, project), about("projects")] };
+      return { queries: [about("project", project), workItemsKey(slug, project), workItemKey(slug), about("projects")] };
     case "project":
       // Codes of work items start with the identifier of the project.
-      return { queries: [about("projects"), about("project"), workItemsKey(slug, project)], route: true };
+      return { queries: [about("projects"), about("project"), workItemsKey(slug, project), workItemKey(slug)], route: true };
     case "project_member":
       return { queries: [about("projects"), about("project", project)] };
     case "label":
-      return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug)] : [])] };
+      return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug), workItemKey(slug)] : [])] };
     case "import":
       return { queries: [about("imports")] };
     case "export":

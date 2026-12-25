@@ -1,0 +1,33 @@
+/**
+ * The blocks that a formatted text can have (AD-14). schema.json says the same in detail, and
+ * the server refuses everything else. An editor is made of the BlockNote blocks and styles with
+ * the names listed here, and offers nothing more.
+ *
+ * Blocks may be added, with a higher schemaVersion here and in schema.json. They are never
+ * renamed or removed, because stored texts have them.
+ */
+export const schemaVersion = 1;
+
+export const headingLevels = [1, 2, 3] as const;
+export const blockTypes = ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock"] as const;
+export const styleNames = ["bold", "italic", "underline", "strike", "code"] as const;
+
+export type StyleName = (typeof styleNames)[number];
+export type StyledText = { type: "text"; text: string; styles: Partial<Record<StyleName, true>> };
+export type Link = { type: "link"; href: string; content: StyledText[] };
+export type Inline = StyledText | Link;
+
+type Of<Type extends string, Props, Content = Inline> = { id: string; type: Type; props: Props; content: Content[]; children: Block[] };
+type Look = { textColor: "default"; backgroundColor: "default" };
+type Aligned = Look & { textAlignment: "left" };
+
+export type Block =
+  | Of<"paragraph" | "bulletListItem", Aligned>
+  | Of<"heading", Aligned & { level: (typeof headingLevels)[number] }>
+  | Of<"numberedListItem", Aligned & { start?: number }>
+  | Of<"checkListItem", Aligned & { checked: boolean }>
+  | Of<"quote", Look>
+  | Of<"codeBlock", { language: string }, StyledText>;
+
+/** Whether a link may be in a text. Others, such as javascript:, could run something. */
+export const isLink = (href: string) => href.length <= 2000 && /^(https?:\/\/|mailto:)[^\x00-\x20]+$/i.test(href); // oxlint-disable-line no-control-regex

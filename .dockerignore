@@ -4,6 +4,7 @@
 !ee
 !internal
 !migrations
+!packages
 !web
 !go.mod
 !go.sum

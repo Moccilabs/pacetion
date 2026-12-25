@@ -8,7 +8,8 @@ let failed = false;
 
 for (const file of lockfiles) {
   for (const [path, info] of Object.entries(JSON.parse(readFileSync(file, "utf8")).packages)) {
-    if (path === "" || info.link) continue;
+    // Our own packages, which are in this repository.
+    if (path === "" || path.startsWith("../") || info.link) continue;
     checked++;
     // "(MIT OR GPL-3.0)" leaves the choice to us, "MIT AND GPL-3.0" does not.
     const choices = String(info.license ?? "UNKNOWN").replace(/[()]/g, "").split(/\s+OR\s+/i);

@@ -72,7 +72,7 @@ func violation(from, to string) string {
 			return "only files with the ee build tag may import ee (AD-7)"
 		}
 		return ""
-	case dst == "platform" || dst == "migrations":
+	case dst == "platform" || dst == "migrations" || dst == "packages": // what the web app shares with the server
 		return ""
 	case src == "ee" && dst != "cmd" && dst != "web":
 		return ""
@@ -114,6 +114,8 @@ func TestViolation(t *testing.T) {
 		{"internal/workspace", "internal/workspace/store", true},
 		{"internal/workspace", "internal/platform/db", true},
 		{"cmd/pacetion", "internal/identity", true},
+		{"internal/document", "packages/editor-schema", true},
+		{"packages/editor-schema", "internal/document", false},
 		{"ee/saml", "internal/identity", true},
 	} {
 		if got := violation(root+tc.from, root+tc.to) == ""; got != tc.allowed {

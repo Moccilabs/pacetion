@@ -2,7 +2,10 @@ package readmodel
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,7 +25,9 @@ func RegisterExport(r *export.Registry) {
 			WHERE u.id IN (SELECT user_id FROM memberships WHERE workspace_id = $1
 				UNION SELECT actor_id FROM events WHERE workspace_id = $1 UNION SELECT subject_id FROM events WHERE workspace_id = $1
 				UNION SELECT created_by FROM work_items WHERE workspace_id = $1 UNION SELECT invited_by FROM invites WHERE workspace_id = $1
-				UNION SELECT created_by FROM imports WHERE workspace_id = $1 UNION SELECT started_by FROM imports WHERE workspace_id = $1)
+				UNION SELECT created_by FROM imports WHERE workspace_id = $1 UNION SELECT started_by FROM imports WHERE workspace_id = $1
+				UNION SELECT created_by FROM work_item_links WHERE workspace_id = $1 UNION SELECT created_by FROM work_item_comments WHERE workspace_id = $1
+				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1)
 			ORDER BY u.id`,
 	})
 	r.AddSheet(export.Sheet{
@@ -42,6 +47,10 @@ func RegisterExport(r *export.Registry) {
 					return write(append(itemCells(row), day(row.ArchivedAt))...)
 				})
 		},
+	})
+	r.AddSheet(export.Sheet{
+		Name: "comments", About: "What people wrote about the work items of one project, also about archived ones.", PerProject: true,
+		Columns: []string{"Work item", "Author", "Written", "Edited", "Comment"}, Rows: commentRows,
 	})
 }
 
@@ -87,6 +96,45 @@ func itemCells(row store.ListWorkItemsToExportRow) []export.Cell {
 		export.Text(fmt.Sprintf("%s-%d", row.Identifier, row.Number)), export.Text(row.Title), export.Text(row.Status), export.Text(priorityNames[row.Priority]),
 		export.Text(row.Assignee), export.Text(export.JoinNames(row.Labels)), day(row.DueDate), export.Number(row.Estimate), export.Text(row.Description),
 	}
+}
+
+// mention is how a comment names a person.
+var mention = regexp.MustCompile(`<@([0-9a-fA-F-]{36})>`)
+
+func commentRows(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, write func(cells ...export.Cell) error) error {
+	page := store.ListCommentsToExportParams{WorkspaceID: workspaceID, ProjectID: projectID, MaxRows: exportedAtOnce}
+	for {
+		rows, err := store.New(tx).ListCommentsToExport(ctx, page)
+		if err != nil {
+			return err
+		}
+		for _, c := range rows {
+			var names map[string]string
+			if err := json.Unmarshal(c.Mentions, &names); err != nil {
+				return err
+			}
+			text := mention.ReplaceAllStringFunc(c.Body, func(found string) string {
+				if name, ok := names[strings.ToLower(found[2:len(found)-1])]; ok {
+					return "@" + name
+				}
+				return found
+			})
+			if err := write(export.Text(fmt.Sprintf("%s-%d", c.Identifier, c.Number)), export.Text(c.Author), moment(&c.CreatedAt), moment(c.EditedAt), export.Text(text)); err != nil {
+				return err
+			}
+			page.After = c.ID
+		}
+		if len(rows) < exportedAtOnce {
+			return nil
+		}
+	}
+}
+
+func moment(t *time.Time) export.Cell {
+	if t == nil {
+		return export.Text("")
+	}
+	return export.Text(t.UTC().Format(time.RFC3339))
 }
 
 func day(t *time.Time) export.Cell {

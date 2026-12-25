@@ -7,7 +7,7 @@ import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
 import { ItemRow } from "./item-row";
-import { filtersOf, type View } from "./view";
+import { filtersOf, type ListSearch, type View } from "./view";
 
 const pageSize = 50;
 const rowHeight = 44;
@@ -15,6 +15,8 @@ const rowHeight = 44;
 type GroupProps = {
   place: { slug: string; project: string };
   view: View;
+  /** The same for the pages of its work items. */
+  list: ListSearch;
   /** The key of the group on the server. */
   id: string;
   icon: ReactNode;
@@ -40,7 +42,7 @@ const none: WorkItem[] = [];
 
 /** One group of the list. It loads its rows when it is open and comes into view, page by page. */
 export function Group(props: GroupProps) {
-  const { place, view, id, icon, name, count, columns, open, onToggle, onShow, onAdd, statuses, labels, today, selected, onSelect, full } = props;
+  const { place, view, list, id, icon, name, count, columns, open, onToggle, onShow, onAdd, statuses, labels, today, selected, onSelect, full } = props;
   const top = useRef<HTMLTableRowElement>(null);
   const end = useRef<HTMLTableRowElement>(null);
   const near = useNear(top, open);
@@ -102,6 +104,7 @@ export function Group(props: GroupProps) {
         <ItemRow
           key={item.id}
           place={place}
+          list={list}
           item={item}
           statuses={statuses}
           labels={labelsById}
