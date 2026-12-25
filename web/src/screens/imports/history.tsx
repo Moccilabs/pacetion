@@ -6,10 +6,9 @@ import { exportsQuery, importsQuery } from "../../api/queries";
 import { Badge } from "../../components/badge";
 import { Alert } from "../../components/feedback";
 import { can } from "../../roles";
-import { count } from "../../time";
+import { count, monthAndDay } from "../../time";
 import { LoadMore, useAccessCheck } from "../members/table-parts";
 import { Card } from "../settings/settings-page";
-import { today } from "../work-items/view";
 
 type Entry = { at: string; row: ReactNode };
 
@@ -134,13 +133,6 @@ function HistoryRow({ title, details, at, timezone, children }: RowProps) {
       <span className="flex shrink-0 justify-end sm:w-[92px]">{children}</span>
     </li>
   );
-}
-
-/** "Dec 12", or "Dec 12, 2025" in another year, where the user is. */
-function monthAndDay(at: string, timezone: string): string {
-  const day = today(timezone, new Date(at));
-  const sameYear = day.slice(0, 4) === today(timezone).slice(0, 4);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(!sameYear && { year: "numeric" }), timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
 }
 
 /** "350 KB", "1.2 MB". */

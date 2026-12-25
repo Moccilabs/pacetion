@@ -232,6 +232,20 @@ func (q *Queries) CreateImport(ctx context.Context, arg CreateImportParams) (Imp
 	return i, err
 }
 
+const deleteImportsOf = `-- name: DeleteImportsOf :exec
+DELETE FROM imports WHERE workspace_id = $1 AND project_id = $2
+`
+
+type DeleteImportsOfParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+}
+
+func (q *Queries) DeleteImportsOf(ctx context.Context, arg DeleteImportsOfParams) error {
+	_, err := q.db.Exec(ctx, deleteImportsOf, arg.WorkspaceID, arg.ProjectID)
+	return err
+}
+
 const deleteOldDrafts = `-- name: DeleteOldDrafts :exec
 DELETE FROM imports WHERE workspace_id = $1 AND state = 'draft' AND updated_at < now() - $2::interval
 `

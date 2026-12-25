@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,12 @@ func (Directory) HoldRoles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID
 		roles[row.UserID] = authz.Role(row.Role)
 	}
 	return roles, err
+}
+
+// Owners returns everyone who owns a workspace that was created before that time and is not
+// archived. It works outside of them.
+func (Directory) Owners(ctx context.Context, tx pgx.Tx, createdBefore time.Time) ([]uuid.UUID, error) {
+	return store.New(tx).ListOwnerIDs(ctx, createdBefore)
 }
 
 // IDs returns all workspaces, also archived ones, which can come back. It works outside of them.

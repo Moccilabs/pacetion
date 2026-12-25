@@ -1,4 +1,4 @@
-import type { Label, Project, ProjectItem, ProjectMember, Status, User } from "../api/client";
+import type { ArchivedItem, Label, Project, ProjectItem, ProjectMember, ProjectOverview, Status, User } from "../api/client";
 import { type Answer, problem } from "./server";
 import { answerWorkItemPage, type Page } from "./work-item-page";
 import { answerWorkItems, type FakeWorkItem } from "./work-items";
@@ -64,6 +64,7 @@ export function answerProjects(state: State, operation: string, url: URL, body: 
     if (answer) return answer;
   }
   if (area === "work-items") return answerWorkItems(state, method!, ref, undefined, url, body, part);
+  if (area === "archive") return archive(state, url);
   if (area !== "projects") return undefined;
   if (!ref) return method === "GET" ? list(state, url) : create(state, body as Partial<Project> & { lead_id?: string });
   const found = state.projects.find((p) => p.id === ref || p.identifier === ref || p.former.includes(ref));
@@ -97,6 +98,8 @@ export function answerProjects(state: State, operation: string, url: URL, body: 
     case "POST restore":
       found.archived = false;
       return { body: found };
+    case "GET overview":
+      return { body: overview(state, found) };
     case "GET statuses":
       return { body: { items: found.statuses, order_version: found.order_version } };
     case "POST statuses": {
@@ -146,6 +149,55 @@ function list(state: State, url: URL): Answer {
     .map((p) => ({ ...p, item_count: state.workItems.filter((item) => item.project === p.id && !item.archived).length, percent_done: 0, updated_at: p.created_at }));
   const leads = new Map(visible.flatMap((p) => (p.lead ? [[p.lead.user_id, p.lead]] : [])));
   return { body: { items, total: visible.length, leads: [...leads.values()] } };
+}
+
+/** The percentages are only rounded, not corrected to sum to 100. */
+function overview(state: State, found: FakeProject): ProjectOverview {
+  const items = state.workItems.filter((item) => item.project === found.id && !item.archived);
+  const today = new Date().toISOString().slice(0, 10);
+  const parts = { completed: 0, in_progress: 0, not_started: 0, overdue: 0 };
+  for (const item of items) {
+    const category = found.statuses.find((s) => s.id === item.status_id)?.category;
+    if (category === "done") parts.completed += 1;
+    else if (item.due_date && item.due_date < today) parts.overdue += 1;
+    else parts[category === "in_progress" ? "in_progress" : "not_started"] += 1;
+  }
+  const part = (count: number) => ({ count, percent: items.length === 0 ? 0 : Math.round((100 * count) / items.length) });
+  const people = found.visibility === "private" ? found.people : state.members;
+  const members = people
+    .map(({ user_id, name }) => ({ user_id, name, title: "", is_lead: user_id === found.lead?.user_id }))
+    .toSorted((a, b) => Number(b.is_lead) - Number(a.is_lead));
+  return {
+    total: items.length,
+    completed: part(parts.completed),
+    in_progress: part(parts.in_progress),
+    not_started: part(parts.not_started),
+    overdue: part(parts.overdue),
+    members,
+    member_total: members.length,
+  };
+}
+
+const entry = (type: ArchivedItem["type"], { id }: { id: string }, code: string, title: string, at: string, mayRestore: boolean): ArchivedItem => ({
+  type,
+  id,
+  code,
+  title,
+  archived_at: at,
+  archived_by: { user_id: "u1", name: "Rafi Pratama" },
+  deleted_at: new Date(Date.parse(at) + 90 * 86_400_000).toISOString(),
+  can_restore: mayRestore,
+});
+
+/** What is archived, for 90 days from when it was changed last. The items of an archived project come with it. */
+function archive(state: State, url: URL): Answer {
+  const projects = state.projects.filter((p) => p.archived).map((p) => entry("project", p, p.identifier, p.name, p.created_at, p.permissions.includes("project.manage")));
+  const items = state.workItems
+    .filter((item) => item.archived && !state.projects.some((p) => p.id === item.project && p.archived))
+    .map((item) => entry("work_item", item, item.code, item.title, item.updated_at, item.can_archive));
+  const type = url.searchParams.get("type");
+  const shown = [...projects, ...items].filter((item) => !type || item.type === type).toSorted((a, b) => b.archived_at.localeCompare(a.archived_at));
+  return { body: { items: shown, project_total: projects.length, work_item_total: items.length } };
 }
 
 function create(state: State, { lead_id: leadId, ...fields }: Partial<Project> & { lead_id?: string }): Answer {

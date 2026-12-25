@@ -57,6 +57,21 @@ func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) 
 	return i, err
 }
 
+const deleteDocuments = `-- name: DeleteDocuments :exec
+DELETE FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = ANY ($3::uuid[])
+`
+
+type DeleteDocumentsParams struct {
+	WorkspaceID uuid.UUID
+	OwnerType   string
+	OwnerIds    []uuid.UUID
+}
+
+func (q *Queries) DeleteDocuments(ctx context.Context, arg DeleteDocumentsParams) error {
+	_, err := q.db.Exec(ctx, deleteDocuments, arg.WorkspaceID, arg.OwnerType, arg.OwnerIds)
+	return err
+}
+
 const getDocument = `-- name: GetDocument :one
 SELECT id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3
 `

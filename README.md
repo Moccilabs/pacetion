@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, import them from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, see how far a project is, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -204,6 +204,28 @@ Everything that this file describes is free, for any number of users. Paid featu
 
 Admins of the installation see a reminder 30 days before a license ends, and get one email if the installation sends email. After the end, paid features that are set up keep running, but their settings are locked. Your data stays and can be exported.
 
+### Sign in with SSO
+
+With a license, people can sign in with the company account that they already have, through an identity provider that supports SAML 2.0. This needs [HTTPS](#https).
+
+When you turn off somebody's account there, they can no longer sign in here with SSO. They can still use a password, or set one by email, until you turn on **Require SSO**. Admins of the installation and some owners can do so even then, as described below.
+
+1. Open **Settings > SAML** as an admin of the installation, and give the two addresses there to the identity provider.
+2. Let it send a persistent NameID, which never changes for a person, and an attribute `email`. It has to sign the assertion with RSA and SHA-256 or better, and must not encrypt it.
+3. Paste the address of its metadata, or the XML. Choose how long people stay signed in, and select **Save and test**.
+4. After the test has passed, turn it on.
+
+**Require SSO** ends the use of passwords. Only admins of the installation, and owners of workspaces that exist when you turn this on, can still sign in with their password, for example when the identity provider is down. So before you turn it on:
+
+- Check who owns each workspace. Everyone can create one.
+- Owners and admins who joined with SSO have no password yet. They should set one under **Settings > Security**.
+
+Somebody new needs an invite to a workspace the first time. Somebody with an account enters its password once to connect the two. Sessions that are open when an account is turned off end after the time that you have chosen, at most 12 hours. To end all sessions of a person at once, make a link with `pacetion reset-password` and use it.
+
+If the identity provider is in your own network, set `PACETION_ALLOWED_PRIVATE_ADDRESSES` or paste the XML. Pacetion loads the metadata again every day, so it learns of new certificates by itself. With pasted XML, you have to do that.
+
+After a change to another identity provider or another attribute for the ID of a person, everyone connects their account again with their password. Whoever has none sets one with **Forgot password?** first.
+
 ### Configuration
 
 | Variable | Used by | Meaning |
@@ -221,6 +243,7 @@ Admins of the installation see a reminder 30 days before a license ends, and get
 | `PACETION_S3_ENDPOINT` | app, worker | Optional: where [files](#files) go instead of `PACETION_DATA_DIR`, for example `https://s3.eu-central-1.amazonaws.com` |
 | `PACETION_S3_BUCKET`, `PACETION_S3_ACCESS_KEY`, `PACETION_S3_SECRET_KEY` | app, worker | Required with `PACETION_S3_ENDPOINT` |
 | `PACETION_S3_REGION` | app, worker | Optional, default `us-east-1` |
+| `PACETION_ALLOWED_PRIVATE_ADDRESSES` | app, worker | Optional: addresses in your own network that Pacetion may load the metadata of an identity provider from, for example `10.0.0.5,192.168.1.0/24` |
 | `PACETION_LISTEN_ADDR` | app | Optional, default `:8080` |
 | `PACETION_LOG_LEVEL` | all | Optional: `debug`, `info`, `warn` or `error` |
 
@@ -238,6 +261,7 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion reset-password <email>` | Prints a link with which this user can choose a new password. It works once, for 1 hour. Use it when someone forgot their password and the installation sends no email |
 | `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
+| `pacetion active-members` | Prints how many members were active last week, for each workspace and in total. `-week 2026-12-14` takes the week with this day. Someone is active who created, changed or commented on a work item. Guests are left out |
 
 With Compose, run them in the container of the app:
 
@@ -246,6 +270,8 @@ docker compose exec app pacetion reset-password someone@example.com
 ```
 
 A deleted workspace keeps its URL and its data for 90 days. After that, a daily job deletes it for good.
+
+The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
 
 ## Take your data out
 
@@ -260,21 +286,29 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 | Command | What it does |
 |---|---|
 | `make setup` | Installs the npm packages |
-| `make check` | Runs all checks and tests except the four below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one. Needs `openssl` |
+| `make check` | Runs all checks and tests except those of the five commands below. It starts a PostgreSQL container for tests on port 55632 |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, and a third one signs people in with a fake identity provider. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
+| `make load` | Measures how fast 50 people can read 100,000 work items. See [Load test](#load-test) |
 | `make generate` | Updates the SQL code, `openapi.yaml`, `ee/openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
 
 For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173` and run `npm run dev` in `web/`.
+
+### Load test
+
+`make load` builds the image and starts it with empty volumes on port 18492. The app and PostgreSQL share the first two cores and have 1 GB and 3 GB of memory. It fills the database with 100,000 work items in 20 projects, with comments and history, which takes about two minutes. Then 50 people read for one minute: each opens a page with the requests that the web app sends for it, waits about a second, and opens the next one.
+
+It prints the p95 of each kind of read and of all together, and deletes the volumes. The exit code is 1 if a p95 is above 500 ms or a request failed. The result only means something on a machine with at least 4 cores that does nothing else, so note the load average that it prints. It does not run in CI. `LOAD_PROJECT`, `LOAD_IMAGE` and `LOAD_PORT` change the names and the port, and `e2e/load.sh -people 20 -duration 5m` changes the load.
 
 ### Where things are
 
 | Path | Content |
 |---|---|
 | `cmd/pacetion` | Commands, and the wiring between modules |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email |
+| `cmd/loadtest` | The people of the [load test](#load-test) |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to addresses that a user has entered (`outbound`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |

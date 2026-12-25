@@ -1,5 +1,53 @@
 components:
   schemas:
+    ChangeBody:
+      additionalProperties: false
+      properties:
+        id_attribute:
+          description: An attribute with an ID that never moves to another person. Without it, the identity provider has to send a NameID in the format persistent.
+          maxLength: 300
+          type: string
+        metadata_url:
+          description: An https address. Send this or metadata_xml.
+          maxLength: 2000
+          type: string
+        metadata_xml:
+          description: Up to 1 MB.
+          type: string
+        session_hours:
+          enum:
+            - 1
+            - 4
+            - 8
+            - 12
+          format: int32
+          type: integer
+        version:
+          description: The version of the settings that the user saw. If they have changed since then, the answer is 409.
+          format: int32
+          type: integer
+      required:
+        - version
+        - session_hours
+      type: object
+    ConnectBody:
+      additionalProperties: false
+      properties:
+        password:
+          maxLength: 200
+          type: string
+      required:
+        - password
+      type: object
+    ConnectedBody:
+      additionalProperties: false
+      properties:
+        target:
+          description: The page to open now.
+          type: string
+      required:
+        - target
+      type: object
     FieldProblem:
       additionalProperties: false
       properties:
@@ -135,6 +183,155 @@ components:
         - status
         - code
       type: object
+    SettingsBody:
+      additionalProperties: false
+      properties:
+        acs_url:
+          description: The address that the identity provider sends its answers to.
+          type: string
+        enabled:
+          description: Whether the sign-in page offers SSO.
+          type: boolean
+        entity_id:
+          description: The name of this installation, for the identity provider.
+          type: string
+        https:
+          description: Whether people open Pacetion with https. SAML does not work without it.
+          type: boolean
+        id_attribute:
+          description: The attribute that identifies a person, or empty for the NameID.
+          type: string
+        license:
+          description: "ended: people can still sign in and SSO can be turned off, but nothing else can be changed."
+          enum:
+            - active
+            - ended
+          type: string
+        metadata_url:
+          description: Empty if the metadata was pasted.
+          type: string
+        metadata_xml:
+          description: Empty if the metadata comes from an address.
+          type: string
+        people:
+          description: How many accounts are connected to an identity.
+          format: int64
+          type: integer
+        required:
+          description: Whether everyone has to use SSO, except admins of the installation and owners of workspaces that existed when this was turned on.
+          type: boolean
+        session_hours:
+          description: How long a session lasts, used or not.
+          format: int32
+          type: integer
+        test:
+          $ref: "#/components/schemas/TestBody"
+        tested:
+          description: "Whether the settings can be turned on: the last test of exactly these passed."
+          type: boolean
+        version:
+          description: Send it along with a change. 0 before the first one.
+          format: int32
+          type: integer
+      required:
+        - license
+        - version
+        - entity_id
+        - acs_url
+        - https
+        - metadata_url
+        - metadata_xml
+        - id_attribute
+        - session_hours
+        - test
+        - tested
+        - enabled
+        - required
+        - people
+      type: object
+    StartBody:
+      additionalProperties: false
+      properties:
+        target:
+          description: The page of Pacetion to open after the sign-in.
+          examples:
+            - /acme/work
+          maxLength: 1000
+          type: string
+      type: object
+    StartedBody:
+      additionalProperties: false
+      properties:
+        url:
+          description: The address at the identity provider to open now.
+          type: string
+      required:
+        - url
+      type: object
+    SwitchesBody:
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        required:
+          description: Only together with enabled.
+          type: boolean
+        version:
+          description: The version of the settings that the user saw.
+          format: int32
+          type: integer
+      required:
+        - version
+        - enabled
+        - required
+      type: object
+    TestBody:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+        email:
+          type: string
+        id:
+          description: What the identity provider sent, as far as it was signed.
+          type: string
+        name:
+          type: string
+        problem:
+          description: Why it failed, for programs. Clients show text for codes that they do not know.
+          examples:
+            - wrong_audience
+          type: string
+        state:
+          enum:
+            - none
+            - passed
+            - failed
+          type: string
+        text:
+          description: Why it failed, for people.
+          type: string
+      required:
+        - state
+      type: object
+    TestStartBody:
+      additionalProperties: false
+      properties:
+        target:
+          description: The page of Pacetion to open after the test.
+          examples:
+            - /acme/settings/saml
+          maxLength: 1000
+          type: string
+        version:
+          description: The version of the settings that the user saw.
+          format: int32
+          type: integer
+      required:
+        - version
+        - target
+      type: object
   securitySchemes:
     session:
       description: Set by POST /api/v1/auth/login. The name has no __Host- prefix on http:// installations.
@@ -147,6 +344,102 @@ info:
   version: 0.1.0
 openapi: 3.1.0
 paths:
+  /api/v1/auth/saml/connect:
+    post:
+      description: "Finishes the first sign-in of somebody who already has an account, with the password of that account. A wrong one gets 403 with the code `wrong_password` and counts as a failed sign-in: after 10 of those within 15 minutes, the answer is 429 with a Retry-After header. After 10 minutes, or without such a sign-in, the answer is 410 with the code `connect_expired`."
+      operationId: connect-saml
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectedBody"
+          description: OK
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      summary: Connect an existing account
+      tags:
+        - Account
+  /api/v1/auth/saml/start:
+    post:
+      description: Works while the installation lists the feature `saml`. Open the address in the same browser. The identity provider sends the browser back, signed in or to a page that says what is missing.
+      operationId: start-saml
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartedBody"
+          description: OK
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      summary: Start signing in with SAML
+      tags:
+        - Account
   /api/v1/instance/license:
     get:
       description: For admins of the installation. The key itself is never returned.
@@ -220,3 +513,200 @@ paths:
       summary: Save a license key
       tags:
         - Installation
+  /api/v1/instance/saml:
+    get:
+      description: For admins of the installation.
+      operationId: get-saml
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      security:
+        - session: []
+      summary: Get the settings for signing in with SAML
+      tags:
+        - Installation
+      x-paid-feature: saml
+    put:
+      description: For admins of the installation. Metadata without a valid certificate gets 422, and so does an address in a private network unless the installation allows it. Another identity provider has to pass a test before people sign in with it; until then they use the present one. An outdated version gets 409 with the code `version_conflict`.
+      operationId: save-saml
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Save the details of the identity provider
+      tags:
+        - Installation
+      x-paid-feature: saml
+  /api/v1/instance/saml/switches:
+    put:
+      description: For admins of the installation. Turning on needs an active license, https and a test that passed; otherwise the answer is 403, or 409 with the code `saml_needs_https` or `saml_test_required`. Turning off always works. `required` ends the sessions that were started with a password, except those of admins of the installation and of owners of workspaces that exist at that moment.
+      operationId: switch-saml
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SwitchesBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Turn signing in with SAML on or off
+      tags:
+        - Installation
+      x-paid-feature: saml
+  /api/v1/instance/saml/test:
+    post:
+      description: Uses the settings that were saved last. Open the address in a new window; get-saml has the result afterwards. Without https, the answer is 409 with the code `saml_needs_https`.
+      operationId: test-saml
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TestStartBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartedBody"
+          description: OK
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Start a test sign-in
+      tags:
+        - Installation
+      x-paid-feature: saml

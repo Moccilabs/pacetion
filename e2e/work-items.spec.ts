@@ -6,7 +6,7 @@ runInOrder();
 const rafi = "rafi@company.com";
 const priya = "priya@company.com";
 const api = "/api/v1/workspaces/acme-corp";
-const list = "/acme-corp/projects/PAC";
+const list = "/acme-corp/projects/PAC/work-items";
 const codes = (page: Page) => page.getByRole("table", { name: "Work items" }).locator("td.font-mono").allTextContents();
 const groups = (page: Page) => page.getByRole("rowheader").allTextContents();
 const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Selected work items" });
@@ -150,7 +150,7 @@ test("the list looks like its design, and a copied address shows the same", asyn
       ...(assignee && { assignee_id: person[assignee] }),
     });
   }
-  await page.goto("/acme-corp/projects/NEW");
+  await page.goto("/acme-corp/projects/NEW/work-items");
   await expect.poll(async () => (await codes(page)).length).toBe(10);
   await capture(page, "work-items");
   await page.getByRole("checkbox", { name: "Select NEW-1", exact: true }).check();
@@ -208,7 +208,7 @@ test("waiting and errors have their own looks", async ({ page }) => {
     await gate;
     await route.continue();
   });
-  await page.goto("/acme-corp/projects/NEW");
+  await page.goto("/acme-corp/projects/NEW/work-items");
   await expect(page.getByRole("rowheader")).toHaveCount(4);
   await capture(page, "work-items-loading");
   answer();
@@ -240,7 +240,7 @@ test("a thousand work items load while someone scrolls", async ({ page }) => {
   page.on("requestfinished", (request) => {
     if (/\/work-items\?/.test(request.url())) pages.push(request.timing().responseEnd);
   });
-  await page.goto("/acme-corp/projects/BIG");
+  await page.goto("/acme-corp/projects/BIG/work-items");
   await expect.poll(async () => (await codes(page)).length).toBe(50);
   // The items are so new that the server may ask to load them again.
   expect(pages.length).toBeLessThanOrEqual(2);
@@ -279,7 +279,7 @@ const inTime = { timeout: 2000 };
 
 test("two people share a board, which looks like its design", async ({ page, baseURL }) => {
   await signIn(page, rafi);
-  await page.goto("/acme-corp/projects/NEW");
+  await page.goto("/acme-corp/projects/NEW/work-items");
   await page.getByRole("button", { name: "Board" }).click();
   const before = ["Backlog: NEW-7 NEW-8", "Not started: NEW-4 NEW-5 NEW-6", "Working on: NEW-1 NEW-2 NEW-3", "Completed: NEW-9 NEW-10"];
   await expect.poll(() => board(page)).toEqual(before);
@@ -363,7 +363,7 @@ test("a finger drags a card on a phone", async ({ page, baseURL }) => {
   const phone = await context.newPage();
   watch(phone, baseURL!);
   await signIn(phone, rafi);
-  await phone.goto("/acme-corp/projects/NEW?layout=board");
+  await phone.goto("/acme-corp/projects/NEW/work-items?layout=board");
   await expect(card(phone, "NEW-7")).toBeVisible();
   const client = await context.newCDPSession(phone);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
@@ -403,13 +403,13 @@ test("the tabs of one browser share one stream", async ({ page, baseURL }) => {
   });
   const tabs = [page];
   while (tabs.length < 10) tabs.push(await page.context().newPage());
-  for (const tab of tabs) await tab.goto("/acme-corp/projects/NEW");
+  for (const tab of tabs) await tab.goto("/acme-corp/projects/NEW/work-items");
   await expect(tabs[9]!.getByText("NEW-1", { exact: true })).toBeVisible();
   expect(streams).toBe(1);
 
   const other = await secondBrowser(page, baseURL!);
   await signIn(other, priya);
-  await other.goto("/acme-corp/projects/NEW");
+  await other.goto("/acme-corp/projects/NEW/work-items");
   const change = async (from: string, to: string, seenBy: Page[]) => {
     await choose(other, `Priority of NEW-1: ${from}`, to);
     for (const tab of seenBy) await expect(tab.getByRole("button", { name: `Priority of NEW-1: ${to}` })).toBeVisible(inTime);
@@ -426,7 +426,7 @@ test("the tabs of one browser share one stream", async ({ page, baseURL }) => {
 test("the page catches up after the connection was gone", async ({ page, baseURL }) => {
   test.setTimeout(120_000);
   await signIn(page, rafi);
-  await page.goto("/acme-corp/projects/NEW");
+  await page.goto("/acme-corp/projects/NEW/work-items");
   const other = await secondBrowser(page, baseURL!);
   await signIn(other, priya);
   const setPriority = async (priority: string) => {

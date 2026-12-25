@@ -146,3 +146,26 @@ SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND
 
 -- name: ListNeededFiles :many
 SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_id = ANY (sqlc.arg(ids)::uuid[]);
+
+-- name: FindExpired :one
+-- A project with a work item that was archived long enough ago.
+SELECT project_id FROM work_items WHERE workspace_id = @workspace_id AND archived_at <= now() - sqlc.arg(retention)::interval ORDER BY archived_at LIMIT 1;
+
+-- name: LockExpired :many
+SELECT id, number FROM work_items
+WHERE workspace_id = @workspace_id AND project_id = @project_id AND archived_at <= now() - sqlc.arg(retention)::interval
+ORDER BY id LIMIT sqlc.arg(max_rows)::int FOR UPDATE;
+
+-- name: LockSome :many
+SELECT id FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id LIMIT sqlc.arg(max_rows)::int FOR UPDATE;
+
+-- name: ClearParents :many
+-- Takes the sub-tasks that stay away from work items that are deleted for good.
+UPDATE work_items w SET parent_id = NULL, version = w.version + 1, updated_at = now()
+FROM work_items p
+WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND w.parent_id = ANY (sqlc.arg(ids)::uuid[]) AND w.id <> ALL (sqlc.arg(ids)::uuid[])
+  AND p.workspace_id = w.workspace_id AND p.id = w.parent_id
+RETURNING w.id, w.version, p.id AS parent_id, p.number AS parent_number;
+
+-- name: DeleteItems :exec
+DELETE FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]);

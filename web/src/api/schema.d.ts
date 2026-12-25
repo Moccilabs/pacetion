@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Email a link for a new password
-         * @description The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`.
+         * @description The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`. Somebody who has to sign in with SSO and has a password already gets an email that says so, without a link.
          */
         post: operations["forgot-password"];
         delete?: never;
@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in
-         * @description Sets the session cookie. After 10 failed attempts for one email within 15 minutes, further attempts get 429 with a Retry-After header, even with the right password.
+         * @description Sets the session cookie. After 10 failed attempts for one email within 15 minutes, further attempts get 429 with a Retry-After header, even with the right password. If the installation lists the feature `saml_required`, only owners of a workspace and admins of the installation may use a password. Others get 403 with the code `sso_required`.
          */
         post: operations["login"];
         delete?: never;
@@ -75,7 +75,7 @@ export interface paths {
         put?: never;
         /**
          * Create an account with an invite
-         * @description The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead.
+         * @description The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead. If everyone has to sign in with SSO, the answer is 403 with the code `sso_required`.
          */
         post: operations["register"];
         delete?: never;
@@ -95,7 +95,7 @@ export interface paths {
         put?: never;
         /**
          * Choose a new password with a reset link
-         * @description Ends all sessions of the account and clears its failed sign-ins. It does not sign in.
+         * @description Ends all sessions of the account and clears its failed sign-ins. It does not sign in. The errors are those of check-reset-link.
          */
         post: operations["reset-password"];
         delete?: never;
@@ -115,7 +115,7 @@ export interface paths {
         put?: never;
         /**
          * Check whether a reset link still works
-         * @description An expired, used, replaced or unknown link gets 410, always with the same code.
+         * @description An expired, used, replaced or unknown link gets 410, always with the same code. If the person has to sign in with SSO by now and has a password already, the answer to a link from an email is 403 with the code `sso_required`.
          */
         post: operations["check-reset-link"];
         delete?: never;
@@ -383,7 +383,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List what is archived
+         * @description The latest first, for 90 days. These are the work items of projects that the signed-in user may see, and the projects that they may restore. Work items of an archived project are missing: they come back together with it.
+         */
+        get: operations["list-archive"];
         put?: never;
         /**
          * Delete a workspace
@@ -1117,6 +1121,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/projects/{project}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the progress of a project
+         * @description How far its work items are, and who is in it.
+         */
+        get: operations["get-project-overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/projects/{project}/people": {
         parameters: {
             query?: never;
@@ -1642,6 +1666,44 @@ export interface components {
         ArchiveBody: {
             /** @description The name of the workspace, as confirmation. */
             name: string;
+        };
+        ArchiveListBody: {
+            items: components["schemas"]["ArchivedItemBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /**
+             * Format: int64
+             * @description How many archived projects the signed-in user sees, whatever the type.
+             */
+            project_total: number;
+            /**
+             * Format: int64
+             * @description The same for work items.
+             */
+            work_item_total: number;
+        };
+        ArchivedItemBody: {
+            /** Format: date-time */
+            archived_at: string;
+            /** @description Missing when the account is gone. */
+            archived_by?: components["schemas"]["PersonBody"];
+            /** @description Whether the signed-in user may restore it. */
+            can_restore: boolean;
+            /**
+             * @description The code of a work item, or the identifier of a project.
+             * @example WEB-12
+             */
+            code: string;
+            /**
+             * Format: date-time
+             * @description When it can no longer be restored. It is deleted for good within a day after that.
+             */
+            deleted_at: string;
+            id: string;
+            /** @description The title of a work item, or the name of a project. */
+            title: string;
+            /** @enum {string} */
+            type: "project" | "work_item";
         };
         AttachmentBody: {
             /** @description Whether the signed-in user may delete it. */
@@ -2588,6 +2650,23 @@ export interface components {
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
+        ProjectOverviewBody: {
+            /** @description Those with a status of the category done, also late ones. */
+            completed: components["schemas"]["ShareBody"];
+            in_progress: components["schemas"]["ShareBody"];
+            /** Format: int64 */
+            member_total: number;
+            /** @description Everyone who sees the project, the lead first. At most 100. */
+            members: components["schemas"]["TeamMemberBody"][];
+            not_started: components["schemas"]["ShareBody"];
+            /** @description Those that were due before today, where the reader is, and are not completed. They are not counted as in progress or not started. */
+            overdue: components["schemas"]["ShareBody"];
+            /**
+             * Format: int64
+             * @description How many work items the project has, without archived ones. Each of them counts in exactly one of the four parts, and unless there are none, the percentages add up to 100.
+             */
+            total: number;
+        };
         RegisterBody: {
             /** @description Needed with a join link. An invite already has an address, and no other one is accepted. */
             email?: string;
@@ -2601,6 +2680,10 @@ export interface components {
             password: string;
             /** @description The last part of a reset link. */
             token: string;
+        };
+        ResetPasswordResult: {
+            /** @description The person still has to sign in with SSO, and needs the password once to connect the account. */
+            sso_required: boolean;
         };
         ResetTokenBody: {
             /** @description The last part of a reset link. */
@@ -2647,6 +2730,11 @@ export interface components {
              * @description Accurate to 5 minutes.
              */
             last_used_at: string;
+            /**
+             * @description What proved who the user is. Empty for a password.
+             * @example saml
+             */
+            provider: string;
             /** @description What the browser said about itself when the user signed in. Can be empty. */
             user_agent: string;
         };
@@ -2680,6 +2768,12 @@ export interface components {
             password: string;
             /** @description Printed in the server log when Pacetion starts. */
             token: string;
+        };
+        ShareBody: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            percent: number;
         };
         SignalBody: {
             /** @description The ID of the event. */
@@ -2761,6 +2855,13 @@ export interface components {
             /** @description All statuses of the project in their new order. */
             status_ids: string[];
         };
+        TeamMemberBody: {
+            is_lead: boolean;
+            name: string;
+            /** @description A job title, or empty. Guests do not get it. */
+            title: string;
+            user_id: string;
+        };
         TransferBody: {
             /** @description The member who becomes the owner. */
             user_id: string;
@@ -2776,6 +2877,8 @@ export interface components {
         };
         UserBody: {
             email: string;
+            /** @description False for a user who has only signed in with an identity provider. */
+            has_password: boolean;
             id: string;
             /** @description Whether the user manages this installation. */
             is_instance_admin: boolean;
@@ -3077,6 +3180,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {
@@ -3217,12 +3329,23 @@ export interface operations {
             };
         };
         responses: {
-            /** @description No Content */
-            204: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ResetPasswordResult"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Gone */
             410: {
@@ -3272,6 +3395,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Gone */
             410: {
@@ -4066,6 +4198,62 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-archive": {
+        parameters: {
+            query?: {
+                /** @description Only one kind. */
+                type?: "project" | "work_item";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6783,6 +6971,52 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-project-overview": {
+        parameters: {
+            query?: {
+                /** @description Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies. */
+                timezone?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOverviewBody"];
                 };
             };
             /** @description Unprocessable Entity */

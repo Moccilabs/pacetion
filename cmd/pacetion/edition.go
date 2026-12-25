@@ -11,7 +11,9 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/Moccilabs/pacetion/internal/entitlement"
+	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
+	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
@@ -26,6 +28,8 @@ var (
 	// have explained what is wrong with them.
 	paidCommands = map[string]func(ctx context.Context, args []string, stdout, stderr io.Writer) error{}
 	paidUsage    string
+	// paidCrossOrigin is the path where identity providers of other sites send people back to.
+	paidCrossOrigin string
 )
 
 // paidDeps is what the code in ee/ gets from the app.
@@ -44,10 +48,20 @@ type paidParts interface {
 	entitlement.Source
 	// Forget is called when the license may have changed.
 	Forget()
-	// Register adds operations for everyone, for signed-in users, and for members of a workspace.
-	Register(public, authed, members huma.API)
+	// SignIn proves who people are instead of a password.
+	SignIn() identity.Provider
+	Register(paidRoutes)
 	// AddJobs adds background jobs. mailer is nil when the installation sends no email.
 	AddJobs(cfg *river.Config, baseURL *url.URL, mailer emailSender) error
+}
+
+// paidRoutes is where the code in ee/ adds its operations: for everyone, for signed-in users, and
+// for members of a workspace.
+type paidRoutes struct {
+	public, authed, members huma.API
+
+	cookie   httpapi.SessionCookie
+	accounts *identity.Service
 }
 
 type emailSender interface {

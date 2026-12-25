@@ -147,7 +147,7 @@ func (s *Service) checkReset(ctx context.Context, token string) error {
 		return err
 	}
 	err = s.db.InGlobal(ctx, func(tx pgx.Tx) error {
-		_, err := store.New(tx).GetOpenPasswordReset(ctx, id)
+		_, err := s.openReset(ctx, tx, id)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -156,22 +156,43 @@ func (s *Service) checkReset(ctx context.Context, token string) error {
 	return err
 }
 
+// openReset checks that a link still works, and tells whether its owner has to use a Provider. Then
+// a link from an email only works for an account without a password: it needs one to be connected to
+// another identity. Signing in with that password is refused as before.
+func (s *Service) openReset(ctx context.Context, tx pgx.Tx, id uuid.UUID) (ssoRequired bool, err error) {
+	reset, err := store.New(tx).GetOpenPasswordReset(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	refused, err := s.rule.refuses(ctx, tx, reset.UserID)
+	if err == nil && refused && reset.Emailed && reset.HasPassword {
+		err = errSSORequired
+	}
+	return refused, err
+}
+
 // ResetPassword uses up the link, sets the password and ends every session of the account.
-// It also lifts the sign-in limit, which may be why the person asked for a link.
-func (s *Service) ResetPassword(ctx context.Context, token, password string) error {
+// It also lifts the sign-in limit, which may be why the person asked for a link. ssoRequired tells
+// that the password only serves to connect the account, and not to sign in.
+func (s *Service) ResetPassword(ctx context.Context, token, password string) (ssoRequired bool, err error) {
 	// Check the link before hashing the password, which is expensive on purpose.
 	if err := s.checkReset(ctx, token); err != nil {
-		return err
+		return false, err
 	}
 	id, err := s.links.parse(token)
 	if err != nil {
-		return err
+		return false, err
 	}
 	hash, err := s.hasher.hash(ctx, password)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
+	err = s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
+		if ssoRequired, err = s.openReset(ctx, tx, id); errors.Is(err, pgx.ErrNoRows) {
+			return errResetInvalid
+		} else if err != nil {
+			return err
+		}
 		q := store.New(tx)
 		taken, err := q.TakePasswordReset(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -191,6 +212,7 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) err
 		}
 		return deleteOtherSessions(ctx, tx, *taken.UserID, uuid.Nil)
 	})
+	return ssoRequired, err
 }
 
 // Mailer sends one email.
@@ -208,6 +230,7 @@ func (resetEmailArgs) Kind() string { return "identity.reset_email" }
 type resetEmailWorker struct {
 	river.WorkerDefaults[resetEmailArgs]
 	db     *tenancy.DB
+	rule   *PasswordRule
 	links  *Links
 	mailer Mailer
 }
@@ -216,9 +239,13 @@ func (w *resetEmailWorker) Work(ctx context.Context, job *river.Job[resetEmailAr
 	if w.mailer == nil {
 		return river.JobCancel(errors.New("SMTP is no longer configured"))
 	}
-	var email string
+	var reset store.GetOpenPasswordResetRow
+	var refused bool
 	err := w.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
-		email, err = store.New(tx).GetOpenPasswordReset(ctx, job.Args.ResetID)
+		if reset, err = store.New(tx).GetOpenPasswordReset(ctx, job.Args.ResetID); err != nil {
+			return err
+		}
+		refused, err = w.rule.refuses(ctx, tx, reset.UserID)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -227,8 +254,22 @@ func (w *resetEmailWorker) Work(ctx context.Context, job *river.Job[resetEmailAr
 	if err != nil {
 		return fmt.Errorf("load reset link: %w", err)
 	}
+	if refused && reset.HasPassword {
+		return w.mailer.Send(ctx, mail.Message{
+			To:      reset.Email,
+			Subject: "Sign in to Pacetion with SSO",
+			Text: fmt.Sprintf(`Someone asked for a new password for your Pacetion account.
+
+You do not need one: your organization signs in with SSO. Open this page and choose "Continue with SSO":
+
+%s
+
+If you did not ask for a password, you can ignore this email.
+`, w.links.baseURL.JoinPath("sign-in")),
+		})
+	}
 	return w.mailer.Send(ctx, mail.Message{
-		To:      email,
+		To:      reset.Email,
 		Subject: "Choose a new password for Pacetion",
 		Text: fmt.Sprintf(`Someone asked for a new password for your Pacetion account.
 

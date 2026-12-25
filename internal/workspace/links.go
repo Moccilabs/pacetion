@@ -33,8 +33,12 @@ type linkTarget struct {
 	workspaceID, id uuid.UUID
 }
 
+func (l *Links) token(t linkTarget) string {
+	return l.signer.Token(string(t.kind), t.workspaceID, t.id)
+}
+
 func (l *Links) url(t linkTarget) string {
-	return l.baseURL.JoinPath(string(t.kind), l.signer.Token(string(t.kind), t.workspaceID, t.id)).String()
+	return l.baseURL.JoinPath(string(t.kind), l.token(t)).String()
 }
 
 func (l *Links) parse(token string) (linkTarget, bool) {

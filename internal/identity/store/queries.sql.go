@@ -52,6 +52,17 @@ func (q *Queries) CountEmailedResets(ctx context.Context, arg CountEmailedResets
 	return count, err
 }
 
+const countIdentityUsers = `-- name: CountIdentityUsers :one
+SELECT count(DISTINCT user_id) FROM external_identities WHERE provider = $1
+`
+
+func (q *Queries) CountIdentityUsers(ctx context.Context, provider string) (int64, error) {
+	row := q.db.QueryRow(ctx, countIdentityUsers, provider)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createPasswordReset = `-- name: CreatePasswordReset :exec
 INSERT INTO password_resets (id, email, user_id, emailed, expires_at)
 VALUES ($1, $2, $3, $4, now() + $5::interval)
@@ -76,9 +87,39 @@ func (q *Queries) CreatePasswordReset(ctx context.Context, arg CreatePasswordRes
 	return err
 }
 
+const createPendingIdentity = `-- name: CreatePendingIdentity :exec
+INSERT INTO pending_identities (token_hash, user_id, provider, issuer, subject, lifetime, target, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval)
+`
+
+type CreatePendingIdentityParams struct {
+	TokenHash []byte
+	UserID    uuid.UUID
+	Provider  string
+	Issuer    string
+	Subject   string
+	Lifetime  time.Duration
+	Target    string
+	ValidFor  time.Duration
+}
+
+func (q *Queries) CreatePendingIdentity(ctx context.Context, arg CreatePendingIdentityParams) error {
+	_, err := q.db.Exec(ctx, createPendingIdentity,
+		arg.TokenHash,
+		arg.UserID,
+		arg.Provider,
+		arg.Issuer,
+		arg.Subject,
+		arg.Lifetime,
+		arg.Target,
+		arg.ValidFor,
+	)
+	return err
+}
+
 const createSession = `-- name: CreateSession :exec
-INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at)
-VALUES ($1, $2, $3, $4, now() + $5::interval)
+INSERT INTO sessions (id, user_id, token_hash, user_agent, provider, expires_at)
+VALUES ($1, $2, $3, $4, $5, now() + $6::interval)
 `
 
 type CreateSessionParams struct {
@@ -86,6 +127,7 @@ type CreateSessionParams struct {
 	UserID    uuid.UUID
 	TokenHash []byte
 	UserAgent string
+	Provider  string
 	Lifetime  time.Duration
 }
 
@@ -95,6 +137,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.UserID,
 		arg.TokenHash,
 		arg.UserAgent,
+		arg.Provider,
 		arg.Lifetime,
 	)
 	return err
@@ -130,6 +173,18 @@ DELETE FROM password_resets WHERE expires_at <= now()
 
 func (q *Queries) DeleteExpiredPasswordResets(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredPasswordResets)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredPendingIdentities = `-- name: DeleteExpiredPendingIdentities :execrows
+DELETE FROM pending_identities WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredPendingIdentities(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredPendingIdentities)
 	if err != nil {
 		return 0, err
 	}
@@ -218,13 +273,95 @@ func (q *Queries) DeleteSetupToken(ctx context.Context) error {
 	return err
 }
 
-const getOpenPasswordReset = `-- name: GetOpenPasswordReset :one
-SELECT email FROM password_resets
-WHERE id = $1 AND user_id IS NOT NULL AND closed_at IS NULL AND expires_at > now()
+const deleteSignInRule = `-- name: DeleteSignInRule :exec
+DELETE FROM sign_in_rule WHERE provider = $1
 `
 
-func (q *Queries) GetOpenPasswordReset(ctx context.Context, id uuid.UUID) (string, error) {
+func (q *Queries) DeleteSignInRule(ctx context.Context, provider string) error {
+	_, err := q.db.Exec(ctx, deleteSignInRule, provider)
+	return err
+}
+
+const endPasswordSessions = `-- name: EndPasswordSessions :many
+DELETE FROM sessions s USING users u
+WHERE u.id = s.user_id AND s.provider = '' AND NOT u.is_instance_admin AND s.user_id <> ALL ($1::uuid[])
+RETURNING s.user_id
+`
+
+// Admins of the installation may always use a password, and so may the owners.
+func (q *Queries) EndPasswordSessions(ctx context.Context, owners []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, endPasswordSessions, owners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getIdentityUser = `-- name: GetIdentityUser :one
+SELECT user_id FROM external_identities WHERE issuer = $1 AND subject = $2
+`
+
+type GetIdentityUserParams struct {
+	Issuer  string
+	Subject string
+}
+
+func (q *Queries) GetIdentityUser(ctx context.Context, arg GetIdentityUserParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getIdentityUser, arg.Issuer, arg.Subject)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
+const getOpenPasswordReset = `-- name: GetOpenPasswordReset :one
+SELECT u.id AS user_id, r.email, r.emailed, (u.password_hash <> '')::boolean AS has_password
+FROM password_resets r JOIN users u ON u.id = r.user_id
+WHERE r.id = $1 AND r.closed_at IS NULL AND r.expires_at > now()
+`
+
+type GetOpenPasswordResetRow struct {
+	UserID      uuid.UUID
+	Email       string
+	Emailed     bool
+	HasPassword bool
+}
+
+func (q *Queries) GetOpenPasswordReset(ctx context.Context, id uuid.UUID) (GetOpenPasswordResetRow, error) {
 	row := q.db.QueryRow(ctx, getOpenPasswordReset, id)
+	var i GetOpenPasswordResetRow
+	err := row.Scan(
+		&i.UserID,
+		&i.Email,
+		&i.Emailed,
+		&i.HasPassword,
+	)
+	return i, err
+}
+
+const getPendingIdentity = `-- name: GetPendingIdentity :one
+SELECT u.email FROM pending_identities p JOIN users u ON u.id = p.user_id
+WHERE p.token_hash = $1 AND p.provider = $2 AND p.expires_at > now()
+`
+
+type GetPendingIdentityParams struct {
+	TokenHash []byte
+	Provider  string
+}
+
+func (q *Queries) GetPendingIdentity(ctx context.Context, arg GetPendingIdentityParams) (string, error) {
+	row := q.db.QueryRow(ctx, getPendingIdentity, arg.TokenHash, arg.Provider)
 	var email string
 	err := row.Scan(&email)
 	return email, err
@@ -275,8 +412,25 @@ func (q *Queries) GetSetupToken(ctx context.Context) ([]byte, error) {
 	return token_hash, err
 }
 
+const getSignInRule = `-- name: GetSignInRule :one
+SELECT provider, since FROM sign_in_rule
+`
+
+type GetSignInRuleRow struct {
+	Provider string
+	Since    time.Time
+}
+
+func (q *Queries) GetSignInRule(ctx context.Context) (GetSignInRuleRow, error) {
+	row := q.db.QueryRow(ctx, getSignInRule)
+	var i GetSignInRuleRow
+	err := row.Scan(&i.Provider, &i.Since)
+	return i, err
+}
+
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id FROM users WHERE id = $1
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id, (password_hash <> '')::boolean AS has_password
+FROM users WHERE id = $1
 `
 
 type GetUserRow struct {
@@ -289,6 +443,7 @@ type GetUserRow struct {
 	Theme             string
 	PasswordChangedAt time.Time
 	PictureID         *uuid.UUID
+	HasPassword       bool
 }
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error) {
@@ -304,6 +459,7 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 		&i.Theme,
 		&i.PasswordChangedAt,
 		&i.PictureID,
+		&i.HasPassword,
 	)
 	return i, err
 }
@@ -344,6 +500,16 @@ func (q *Queries) HasUsers(ctx context.Context) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const holdSignInRule = `-- name: HoldSignInRule :exec
+SELECT pg_advisory_xact_lock_shared(hashtext('pacetion.sign_in_rule'))
+`
+
+// Keeps the rule as it is until the transaction ends. Many can do this at once.
+func (q *Queries) HoldSignInRule(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, holdSignInRule)
+	return err
 }
 
 const listInstanceAdmins = `-- name: ListInstanceAdmins :many
@@ -400,7 +566,7 @@ func (q *Queries) ListNeededPictures(ctx context.Context, ids []uuid.UUID) ([]uu
 }
 
 const listSessions = `-- name: ListSessions :many
-SELECT id, user_agent, created_at, last_used_at FROM sessions
+SELECT id, user_agent, created_at, last_used_at, provider FROM sessions
 WHERE user_id = $1 AND expires_at > now()
   AND ($2::uuid = '00000000-0000-0000-0000-000000000000'
        OR id < $2::uuid AND id <> $3::uuid)
@@ -420,6 +586,7 @@ type ListSessionsRow struct {
 	UserAgent  string
 	CreatedAt  time.Time
 	LastUsedAt time.Time
+	Provider   string
 }
 
 // The first page starts with the current session, and the later ones leave it out.
@@ -442,6 +609,7 @@ func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]L
 			&i.UserAgent,
 			&i.CreatedAt,
 			&i.LastUsedAt,
+			&i.Provider,
 		); err != nil {
 			return nil, err
 		}
@@ -576,6 +744,17 @@ func (q *Queries) LockSetup(ctx context.Context) error {
 	return err
 }
 
+const lockSignInRule = `-- name: LockSignInRule :exec
+SELECT pg_advisory_xact_lock(hashtext('pacetion.sign_in_rule'))
+`
+
+// For a change of the rule. It waits for the sign-ins that have read the old one, and the next
+// ones wait for it.
+func (q *Queries) LockSignInRule(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockSignInRule)
+	return err
+}
+
 const loginRetryAfter = `-- name: LoginRetryAfter :one
 SELECT coalesce((
     SELECT ceil(extract(epoch FROM a.attempted_at + $1::interval - now()))
@@ -631,6 +810,32 @@ func (q *Queries) RecordSessionUse(ctx context.Context, arg RecordSessionUsePara
 	return err
 }
 
+const saveIdentity = `-- name: SaveIdentity :exec
+INSERT INTO external_identities (id, user_id, provider, issuer, subject)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (user_id, issuer) DO UPDATE SET provider = excluded.provider, subject = excluded.subject, created_at = now()
+`
+
+type SaveIdentityParams struct {
+	ID       uuid.UUID
+	UserID   uuid.UUID
+	Provider string
+	Issuer   string
+	Subject  string
+}
+
+// An account has one identity per issuer: the one that was connected last.
+func (q *Queries) SaveIdentity(ctx context.Context, arg SaveIdentityParams) error {
+	_, err := q.db.Exec(ctx, saveIdentity,
+		arg.ID,
+		arg.UserID,
+		arg.Provider,
+		arg.Issuer,
+		arg.Subject,
+	)
+	return err
+}
+
 const setPassword = `-- name: SetPassword :exec
 UPDATE users SET password_hash = $1, password_changed_at = now(), updated_at = now() WHERE id = $2
 `
@@ -669,6 +874,16 @@ func (q *Queries) SetSetupToken(ctx context.Context, tokenHash []byte) error {
 	return err
 }
 
+const setSignInRule = `-- name: SetSignInRule :exec
+INSERT INTO sign_in_rule (provider) VALUES ($1) ON CONFLICT (singleton) DO UPDATE SET provider = excluded.provider
+`
+
+// A rule that is there already keeps its time.
+func (q *Queries) SetSignInRule(ctx context.Context, provider string) error {
+	_, err := q.db.Exec(ctx, setSignInRule, provider)
+	return err
+}
+
 const takePasswordReset = `-- name: TakePasswordReset :one
 UPDATE password_resets SET closed_at = now()
 WHERE id = $1 AND user_id IS NOT NULL AND closed_at IS NULL AND expires_at > now()
@@ -685,6 +900,37 @@ func (q *Queries) TakePasswordReset(ctx context.Context, id uuid.UUID) (TakePass
 	row := q.db.QueryRow(ctx, takePasswordReset, id)
 	var i TakePasswordResetRow
 	err := row.Scan(&i.UserID, &i.Email)
+	return i, err
+}
+
+const takePendingIdentity = `-- name: TakePendingIdentity :one
+DELETE FROM pending_identities WHERE token_hash = $1 AND provider = $2 AND expires_at > now()
+RETURNING user_id, issuer, subject, lifetime, target
+`
+
+type TakePendingIdentityParams struct {
+	TokenHash []byte
+	Provider  string
+}
+
+type TakePendingIdentityRow struct {
+	UserID   uuid.UUID
+	Issuer   string
+	Subject  string
+	Lifetime time.Duration
+	Target   string
+}
+
+func (q *Queries) TakePendingIdentity(ctx context.Context, arg TakePendingIdentityParams) (TakePendingIdentityRow, error) {
+	row := q.db.QueryRow(ctx, takePendingIdentity, arg.TokenHash, arg.Provider)
+	var i TakePendingIdentityRow
+	err := row.Scan(
+		&i.UserID,
+		&i.Issuer,
+		&i.Subject,
+		&i.Lifetime,
+		&i.Target,
+	)
 	return i, err
 }
 

@@ -29,7 +29,7 @@ const start = async (initial: Parameters<typeof fakeServer>[0] = {}, search = "?
     ...initial,
   });
   prepare?.(server);
-  const app = open(`/acme/projects/WEB${search}`);
+  const app = open(`/acme/projects/WEB/work-items${search}`);
   await heading("Work items");
   await screen.findByText("WEB-3");
   return { server, app };

@@ -760,6 +760,7 @@ func TestProjectsOfOtherWorkspacesAreInvisible(t *testing.T) {
 			{http.MethodPost, "/projects/" + id + "/work-items", object{"title": "X"}},
 			{http.MethodGet, "/projects/" + id + "/work-item-groups", nil},
 			{http.MethodGet, "/projects/" + id + "/people", nil},
+			{http.MethodGet, "/projects/" + id + "/overview", nil},
 			{http.MethodGet, "/work-items/" + itemID, nil},
 			{http.MethodGet, "/work-items/WEB-1", nil},
 			{http.MethodPatch, "/work-items/" + itemID, object{"version": 1, "title": "Eve's"}},
@@ -790,6 +791,9 @@ func TestProjectsOfOtherWorkspacesAreInvisible(t *testing.T) {
 		t.Errorf("the work item is now %v", got)
 	}
 	if r := eve.get(beta + "/projects"); r.body["total"] != 1.0 || strings.Contains(r.raw, id) {
+		t.Errorf("beta lists %s", r.raw)
+	}
+	if r := eve.get(beta + "/archive"); r.body["project_total"] != 0.0 || r.body["work_item_total"] != 0.0 || len(r.items(t)) != 0 {
 		t.Errorf("beta lists %s", r.raw)
 	}
 	if r := eve.get(beta + "/labels"); r.body["total"] != 0.0 {

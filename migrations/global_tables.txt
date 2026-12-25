@@ -9,6 +9,9 @@ user_files
 sessions
 login_attempts
 password_resets
+external_identities
+pending_identities
+sign_in_rule
 instance_setup
 
 # locate a workspace
@@ -19,6 +22,10 @@ memberships
 instance_events
 instance_license
 instance_clock
+saml_connections
+saml_settings
+saml_requests
+saml_used_assertions
 webhook_deliveries
 schema_info
 goose_db_version

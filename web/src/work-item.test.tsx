@@ -104,7 +104,7 @@ describe("the page", () => {
 
   // E02-REQ-26
   test("knows the work items before and after it in the list that led to it", async () => {
-    const { server, app } = await start({}, {}, "/acme/projects/WEB?priority=high,none&group=priority");
+    const { server, app } = await start({}, {}, "/acme/projects/WEB/work-items?priority=high,none&group=priority");
     await userEvent.click(await screen.findByRole("link", { name: "Write the docs" }));
     await heading("Write the docs");
     await screen.findByText("2 of 4");
@@ -248,7 +248,7 @@ describe("the description", () => {
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
     expect(server.sent(`PUT ${description}`)).toEqual([]);
     // Back where it was opened.
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit description" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit description" })));
     await edit();
     await change();
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
@@ -373,7 +373,7 @@ describe("the description", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Discard" }));
     await screen.findByRole("button", { name: "Edit description" });
     await userEvent.click(screen.getByRole("link", { name: "Work items" }));
-    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB"));
+    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB/work-items"));
   });
 });
 
@@ -415,7 +415,7 @@ describe("sub-tasks and links", () => {
     await press("Close");
     expect(screen.queryByRole("heading", { name: "Sub-tasks" })).toBeNull();
     await userEvent.click(screen.getByRole("link", { name: "Work items" }));
-    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB"));
+    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB/work-items"));
   });
 
   // E02-REQ-30
@@ -515,7 +515,7 @@ describe("comments", () => {
     await userEvent.click(screen.getByRole("link", { name: "Work items" }));
     await screen.findByRole("dialog", { name: "Leave this page?" });
     await press("Leave");
-    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB"));
+    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB/work-items"));
   });
 
   // E02-REQ-32
@@ -589,7 +589,7 @@ describe("comments", () => {
     await screen.findByText("The comment is gone");
     expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
     await userEvent.click(screen.getByRole("link", { name: "Work items" }));
-    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB"));
+    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB/work-items"));
   });
 
   test("an edit stays while its comment is only among the earlier ones", async () => {
@@ -698,7 +698,7 @@ describe("list and board", () => {
   const counted = { workItems: [workItem("WEB-1", "Fix the header", { sub_task_count: 4, done_sub_task_count: 2, comment_count: 1 }), workItem("WEB-2", "Write the docs")] };
 
   test("count comments and sub-tasks", async () => {
-    await start({}, counted, "/acme/projects/WEB");
+    await start({}, counted, "/acme/projects/WEB/work-items");
     const row = within((await screen.findByText("WEB-1")).closest("tr")!);
     expect(row.getByText("2 of 4 sub-tasks done")).toBeTruthy();
     expect(row.getByText("1 comment")).toBeTruthy();
@@ -706,7 +706,7 @@ describe("list and board", () => {
   });
 
   test("a card opens its page with a click or the Enter key", async () => {
-    const { server } = await start({}, counted, "/acme/projects/WEB?layout=board");
+    const { server } = await start({}, counted, "/acme/projects/WEB/work-items?layout=board");
     const card = await screen.findByRole("button", { name: "Fix the header" });
     expect(within(card.closest("li")!).getByText("2 of 4 sub-tasks done")).toBeTruthy();
     await userEvent.click(card);

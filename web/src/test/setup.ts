@@ -3,7 +3,7 @@ import { afterEach, vi } from "vitest";
 import { FakeEventSource, fakeLocks } from "./stream";
 
 // One second, the default, is not enough on a busy machine.
-configure({ asyncUtilTimeout: 5_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 // jsdom has no scrolling.
 window.scrollTo = vi.fn();

@@ -7,11 +7,11 @@ import { Avatar } from "../../components/avatar";
 import { Button, buttonClass } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { SelectField, TextAreaField, TextField } from "../../components/field";
-import { useToast } from "../../components/toast";
 import { useFieldErrors } from "../../form";
 import { canManageProject } from "../../roles";
 import { count } from "../../time";
 import { isDenied } from "../members/table-parts";
+import { useArchiveProject } from "../projects/archive";
 import { checkProject, cleanIdentifier, projectMessages } from "../projects/identifier";
 import { LeadOptions } from "../projects/lead-options";
 import { ConflictNotice } from "./conflict-notice";
@@ -198,33 +198,7 @@ function GeneralCard({ workspace, project }: Omit<ProjectProps, "user">) {
 }
 
 function DangerZone({ workspace, project }: Omit<ProjectProps, "user">) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const router = useRouter();
-  const showToast = useToast();
-  const params = { path: { slug: workspace.slug, project: project.id } };
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["workspaces", "projects", workspace.slug] });
-
-  // It runs from the notice, when this page is long gone.
-  const undo = async () => {
-    try {
-      await api.POST("/api/v1/workspaces/{slug}/projects/{project}/restore", { params });
-      showToast({ title: `${project.name} is back`, description: "Everything in it is as it was." });
-    } catch (error) {
-      showToast({ failed: true, title: `Couldn't restore ${project.name}`, description: (error as Error).message, action: { label: "Try again", run: () => void undo() } });
-    }
-    await refresh();
-  };
-  const archive = useMutation({
-    mutationFn: () => api.POST("/api/v1/workspaces/{slug}/projects/{project}/archive", { params }),
-    onSuccess: async () => {
-      showToast({ title: `${project.name} is archived`, description: "It's hidden for everyone now.", action: { label: "Undo", run: () => void undo() } });
-      await navigate({ to: "/$slug/projects", params: { slug: workspace.slug } });
-      queryClient.removeQueries({ queryKey: ["workspaces", "project", workspace.slug], type: "inactive" });
-      await refresh();
-    },
-    onError: (error) => (isDenied(error) ? router.invalidate() : undefined),
-  });
+  const archive = useArchiveProject(workspace.slug, project);
 
   return (
     <section aria-label="Danger zone" className="flex flex-col gap-3 rounded-lg border border-danger-border bg-destructive-muted p-5">
@@ -233,7 +207,7 @@ function DangerZone({ workspace, project }: Omit<ProjectProps, "user">) {
       <div className="flex flex-col items-center gap-2.5 sm:flex-row sm:gap-4">
         <div className="flex w-full min-w-0 flex-1 flex-col gap-0.5">
           <h3 className="text-[14px] font-medium">Archive project</h3>
-          <p className="text-[13px] text-muted-foreground">Hide it for everyone, with everything in it. You can undo this right afterwards.</p>
+          <p className="text-[13px] text-muted-foreground">Hide it for everyone, with everything in it. You can restore it from the archive for 90 days.</p>
         </div>
         <Button variant="outline" loading={archive.isPending} onClick={() => archive.mutate()}>
           Archive

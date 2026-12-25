@@ -11,17 +11,17 @@ import { AuthLayout } from "./auth-layout";
 import { BackToSignIn } from "./forgot-password";
 
 /** `works` is whether the link was still good when the page was opened. */
-export function ResetPasswordScreen({ token, works }: { token: string; works: boolean }) {
+export function ResetPasswordScreen({ token, works }: { token: string; works: boolean | "sso_required" }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [values, setValues] = useState({ password: "", confirmation: "" });
   const reset = useMutation({
-    mutationFn: () => api.POST("/api/v1/auth/reset-password", { body: { token, password: values.password } }),
+    mutationFn: async () => (await api.POST("/api/v1/auth/reset-password", { body: { token, password: values.password } })).data!,
     // Every session has ended, also the one of this browser.
     onSuccess: () => queryClient.clear(),
     onError: (error) => {
-      if (!(error instanceof ApiError && error.code === "reset_invalid")) return;
-      queryClient.setQueryData(resetLinkQuery(token).queryKey, false);
+      if (!(error instanceof ApiError && (error.code === "reset_invalid" || error.code === "sso_required"))) return;
+      queryClient.setQueryData(resetLinkQuery(token).queryKey, error.code === "sso_required" && error.code);
       void router.invalidate();
     },
   });
@@ -29,7 +29,23 @@ export function ResetPasswordScreen({ token, works }: { token: string; works: bo
 
   if (reset.isSuccess) {
     return (
-      <AuthLayout title="Password changed" description="You are signed out on every device. Sign in with your new password.">
+      <AuthLayout
+        title={reset.data.sso_required ? "Password saved" : "Password changed"}
+        description={
+          reset.data.sso_required
+            ? "Your organization signs in with SSO. Choose “Continue with SSO” on the next page, and enter this password when Pacetion asks for it."
+            : "You are signed out on every device. Sign in with your new password."
+        }
+      >
+        <Link to="/sign-in" className={buttonClass({ size: "large" })}>
+          Go to sign in
+        </Link>
+      </AuthLayout>
+    );
+  }
+  if (works === "sso_required") {
+    return (
+      <AuthLayout title="You don't need a password" description="Your organization signs in with SSO now. Use your company account to continue.">
         <Link to="/sign-in" className={buttonClass({ size: "large" })}>
           Go to sign in
         </Link>

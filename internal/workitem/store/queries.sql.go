@@ -142,6 +142,53 @@ func (q *Queries) ClearAssignee(ctx context.Context, arg ClearAssigneeParams) ([
 	return items, nil
 }
 
+const clearParents = `-- name: ClearParents :many
+UPDATE work_items w SET parent_id = NULL, version = w.version + 1, updated_at = now()
+FROM work_items p
+WHERE w.workspace_id = $1 AND w.project_id = $2 AND w.parent_id = ANY ($3::uuid[]) AND w.id <> ALL ($3::uuid[])
+  AND p.workspace_id = w.workspace_id AND p.id = w.parent_id
+RETURNING w.id, w.version, p.id AS parent_id, p.number AS parent_number
+`
+
+type ClearParentsParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Ids         []uuid.UUID
+}
+
+type ClearParentsRow struct {
+	ID           uuid.UUID
+	Version      int32
+	ParentID     uuid.UUID
+	ParentNumber int32
+}
+
+// Takes the sub-tasks that stay away from work items that are deleted for good.
+func (q *Queries) ClearParents(ctx context.Context, arg ClearParentsParams) ([]ClearParentsRow, error) {
+	rows, err := q.db.Query(ctx, clearParents, arg.WorkspaceID, arg.ProjectID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClearParentsRow
+	for rows.Next() {
+		var i ClearParentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.ParentID,
+			&i.ParentNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countInStatus = `-- name: CountInStatus :one
 SELECT count(*) FROM work_items WHERE workspace_id = $1 AND project_id = $2 AND status_id = $3
 `
@@ -302,6 +349,20 @@ func (q *Queries) DeleteComment(ctx context.Context, arg DeleteCommentParams) er
 	return err
 }
 
+const deleteItems = `-- name: DeleteItems :exec
+DELETE FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+`
+
+type DeleteItemsParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+func (q *Queries) DeleteItems(ctx context.Context, arg DeleteItemsParams) error {
+	_, err := q.db.Exec(ctx, deleteItems, arg.WorkspaceID, arg.Ids)
+	return err
+}
+
 const deleteLink = `-- name: DeleteLink :execrows
 DELETE FROM work_item_links WHERE workspace_id = $1 AND first_id = $2 AND second_id = $3
 `
@@ -318,6 +379,23 @@ func (q *Queries) DeleteLink(ctx context.Context, arg DeleteLinkParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const findExpired = `-- name: FindExpired :one
+SELECT project_id FROM work_items WHERE workspace_id = $1 AND archived_at <= now() - $2::interval ORDER BY archived_at LIMIT 1
+`
+
+type FindExpiredParams struct {
+	WorkspaceID uuid.UUID
+	Retention   time.Duration
+}
+
+// A project with a work item that was archived long enough ago.
+func (q *Queries) FindExpired(ctx context.Context, arg FindExpiredParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, findExpired, arg.WorkspaceID, arg.Retention)
+	var project_id uuid.UUID
+	err := row.Scan(&project_id)
+	return project_id, err
 }
 
 const getAttachment = `-- name: GetAttachment :one
@@ -668,6 +746,49 @@ func (q *Queries) ListOrder(ctx context.Context, arg ListOrderParams) ([]uuid.UU
 	return items, nil
 }
 
+const lockExpired = `-- name: LockExpired :many
+SELECT id, number FROM work_items
+WHERE workspace_id = $1 AND project_id = $2 AND archived_at <= now() - $3::interval
+ORDER BY id LIMIT $4::int FOR UPDATE
+`
+
+type LockExpiredParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Retention   time.Duration
+	MaxRows     int32
+}
+
+type LockExpiredRow struct {
+	ID     uuid.UUID
+	Number int32
+}
+
+func (q *Queries) LockExpired(ctx context.Context, arg LockExpiredParams) ([]LockExpiredRow, error) {
+	rows, err := q.db.Query(ctx, lockExpired,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Retention,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockExpiredRow
+	for rows.Next() {
+		var i LockExpiredRow
+		if err := rows.Scan(&i.ID, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockItems = `-- name: LockItems :many
 SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
 `
@@ -711,6 +832,36 @@ func (q *Queries) LockItems(ctx context.Context, arg LockItemsParams) ([]WorkIte
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSome = `-- name: LockSome :many
+SELECT id FROM work_items WHERE workspace_id = $1 AND project_id = $2 ORDER BY id LIMIT $3::int FOR UPDATE
+`
+
+type LockSomeParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	MaxRows     int32
+}
+
+func (q *Queries) LockSome(ctx context.Context, arg LockSomeParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockSome, arg.WorkspaceID, arg.ProjectID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

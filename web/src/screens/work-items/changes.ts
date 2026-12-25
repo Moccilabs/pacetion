@@ -2,7 +2,7 @@ import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from
 import { useRef } from "react";
 import { api, ApiError, type SavedWorkItem, type WorkItem, type WorkItemDetails } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
-import { workItemDetailsKey, workItemKey, workItemsKey } from "../../api/queries";
+import { archiveKey, overviewKey, workItemDetailsKey, workItemKey, workItemsKey } from "../../api/queries";
 import { useToast } from "../../components/toast";
 import { count } from "../../time";
 import { isDenied } from "../members/table-parts";
@@ -58,9 +58,9 @@ function edit(queryClient: QueryClient, { slug, project }: Place, change: (item:
   }
 }
 
-/** Loads what other pages say about work items too: their number, and how much of a project is done. */
+/** Loads what other pages say about work items too: their number, how much of a project is done, and what is archived. */
 export const reload = (queryClient: QueryClient, slug: string) =>
-  Promise.all([workItemsKey(slug), workItemKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
+  Promise.all([workItemsKey(slug), workItemKey(slug), overviewKey(slug), archiveKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
 
 /** Shows what the server has saved. A list that was being loaded meanwhile may have missed it. */
 function show(queryClient: QueryClient, place: Place, saved: SavedWorkItem[]) {
@@ -175,12 +175,13 @@ export function useBulkChange(place: Place) {
   });
 }
 
-/** Brings archived work items back. */
-export function useRestore(slug: string) {
+/** Brings archived work items back. `onRestored` runs as soon as they are, also if whoever asked for it disappears with the reload that follows. */
+export function useRestore(slug: string, onRestored?: (items: Named[]) => void) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: (items: Named[]) => api.POST("/api/v1/workspaces/{slug}/work-items/restore", { params: { path: { slug } }, body: { ids: items.map(({ id }) => id) } }),
+    onSuccess: (_, items) => onRestored?.(items),
     onError: (error, items) => toast({ failed: true, title: `Couldn't restore ${items.length === 1 ? items[0]!.code : count(items.length, "work item")}`, description: error.message }),
     onSettled: () => reload(queryClient, slug),
   });

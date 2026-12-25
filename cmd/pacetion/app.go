@@ -106,11 +106,11 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}))
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{}), integration.Directory{})
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
 	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files)
-	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, resetLinks, cfg.SMTP != nil, a.files); err != nil {
+	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, a.passwordRule(), resetLinks, cfg.SMTP != nil, a.files); err != nil {
 		return nil, err
 	}
 	a.readmodel = readmodel.New(a.db, a.files)
@@ -168,6 +168,14 @@ func (i importedItems) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor,
 	return i.service.Import(ctx, tx, actor, projectID, importID, created)
 }
 
+// passwordRule knows the provider that can be used instead of a password, which only ee/ has.
+func (a *app) passwordRule() *identity.PasswordRule {
+	if a.paid == nil {
+		return identity.NewPasswordRule(workspace.Directory{}, nil)
+	}
+	return identity.NewPasswordRule(workspace.Directory{}, a.paid.SignIn())
+}
+
 func (a *app) close() {
 	a.live.Close()
 	a.pool.Close()
@@ -193,9 +201,10 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 	}
 	if err := errors.Join(
 		event.AddWorkers(cfg.Workers, a.db, consumers),
-		identity.AddJobs(cfg, a.db, resetLinks, resetMailer),
+		identity.AddJobs(cfg, a.db, a.passwordRule(), resetLinks, resetMailer),
 		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer, a.files),
 		a.files.AddJobs(cfg),
+		project.AddJobs(cfg, func() *project.Service { return a.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
 	); err != nil {
 		return nil, err
@@ -231,7 +240,7 @@ func (a *app) register(api huma.API) {
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)
 	if a.paid != nil {
-		a.paid.Register(api, authed, members)
+		a.paid.Register(paidRoutes{public: api, authed: authed, members: members, cookie: cookie, accounts: a.identity})
 	}
 }
 
@@ -268,6 +277,11 @@ func (a *app) registerInstance(api huma.API) {
 		if a.cfg.SMTP != nil {
 			features = append(features, featureEmail)
 		}
+		signIn, err := a.identity.Features(ctx)
+		if err != nil {
+			return nil, err
+		}
+		features = append(features, signIn...)
 		return &instanceOutput{Body: instanceBody{
 			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired, MaxFileBytes: a.cfg.MaxFileBytes,
 		}}, nil
@@ -277,7 +291,7 @@ func (a *app) registerInstance(api huma.API) {
 func (a *app) handler() http.Handler {
 	return httpapi.NewHandler(httpapi.Options{
 		BaseURL: a.cfg.BaseURL, Log: a.log, Healthy: a.db.Ping,
-		Web: httpapi.WebApp(web.Files()), Register: a.register,
+		Web: httpapi.WebApp(web.Files()), CrossOrigin: paidCrossOrigin, Register: a.register,
 	})
 }
 

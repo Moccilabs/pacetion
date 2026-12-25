@@ -287,6 +287,24 @@ func (q *Queries) ExpireInvites(ctx context.Context, arg ExpireInvitesParams) ([
 	return items, nil
 }
 
+const findInvite = `-- name: FindInvite :one
+SELECT i.id FROM invites i JOIN workspaces w ON w.id = i.workspace_id
+WHERE i.workspace_id = $1 AND i.email = $2 AND i.expires_at > now() AND w.archived_at IS NULL
+`
+
+type FindInviteParams struct {
+	WorkspaceID uuid.UUID
+	Email       string
+}
+
+// The invite of an address that can still be used.
+func (q *Queries) FindInvite(ctx context.Context, arg FindInviteParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, findInvite, arg.WorkspaceID, arg.Email)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getArchivedWorkspace = `-- name: GetArchivedWorkspace :one
 SELECT id, name, archived_at, (archived_at <= now() - $1::interval)::boolean AS expired
 FROM workspaces WHERE slug = $2
@@ -620,6 +638,32 @@ func (q *Queries) ListMemberWorkspaces(ctx context.Context, arg ListMemberWorksp
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwnerIDs = `-- name: ListOwnerIDs :many
+SELECT DISTINCT m.user_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.role = 'owner' AND w.archived_at IS NULL AND w.created_at < $1
+`
+
+// Of all workspaces that are not archived and were created before that time.
+func (q *Queries) ListOwnerIDs(ctx context.Context, createdBefore time.Time) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listOwnerIDs, createdBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

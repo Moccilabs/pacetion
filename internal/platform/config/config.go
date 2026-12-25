@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	netmail "net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -32,6 +33,8 @@ type App struct {
 	LogLevel   slog.Level
 	// SMTP is nil when the installation sends no email.
 	SMTP *SMTP
+	// PrivateAddresses are the ones that a web address typed in by an admin may lead to.
+	PrivateAddresses []netip.Prefix
 	// Getenv reads the variables that only the code in ee/ knows. It is nil in most tests.
 	Getenv func(string) string
 }
@@ -121,6 +124,26 @@ func (r *reader) logLevel() slog.Level {
 		}
 	}
 	return level
+}
+
+// addresses reads IP addresses and networks, separated by commas.
+func (r *reader) addresses(name string) []netip.Prefix {
+	var prefixes []netip.Prefix
+	for _, v := range strings.FieldsFunc(r.getenv(name), func(c rune) bool { return c == ',' || c == ' ' }) {
+		prefix, err := netip.ParsePrefix(v)
+		if err != nil {
+			var address netip.Addr
+			if address, err = netip.ParseAddr(v); err == nil {
+				prefix, err = address.WithZone("").Prefix(address.BitLen())
+			}
+		}
+		if err != nil {
+			r.problems = append(r.problems, name+" must list IP addresses or networks, such as 10.0.0.5, 192.168.0.0/16")
+			return nil
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes
 }
 
 func (r *reader) smtp() *SMTP {
@@ -217,6 +240,8 @@ func loadApp(getenv func(string) string) (App, error) {
 		MaxFileBytes:   r.maxFileBytes(),
 		S3:             r.s3(),
 		Getenv:         getenv,
+
+		PrivateAddresses: r.addresses("PACETION_ALLOWED_PRIVATE_ADDRESSES"),
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8080"

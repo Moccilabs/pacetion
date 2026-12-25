@@ -85,13 +85,16 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
   const navigate = useNavigate();
   const openNew = useNewWorkItem();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const setView = (change: Partial<View>) => {
+  const setView: ViewProps["onChange"] = (change) => {
     // Rows that a filter hides are not selected.
     setSelected(new Set());
     void navigate({
-      to: "/$slug/projects/$project",
+      to: "/$slug/projects/$project/work-items",
       params: { slug, project: project.identifier },
-      search: (current: Record<string, unknown>) => searchOf({ ...viewOf(parseSearch(current)), ...change }),
+      search: (search: Record<string, unknown>) => {
+        const current = viewOf(parseSearch(search));
+        return searchOf({ ...current, ...(typeof change === "function" ? change(current) : change) });
+      },
       replace: true,
     });
   };
@@ -291,7 +294,8 @@ function headingOf(grouping: Grouping, key: string, name: string, statuses: Stat
   }
 }
 
-type ViewProps = { view: View; onChange: (change: Partial<View>) => void };
+/** A change that builds on the view gets the one of the URL: `view` may not be there yet after the change before. */
+type ViewProps = { view: View; onChange: (change: Partial<View> | ((current: View) => Partial<View>)) => void };
 
 function DisplayMenu({ view, onChange }: ViewProps) {
   return (
@@ -423,7 +427,11 @@ function Filter({ slug, project, statuses, view, onChange, name }: ToolbarProps 
   const props = {
     values: view[name],
     counts: counts.data && new Map(counts.data.groups.map(({ key, count }) => [key, count])),
-    onChange: (values: string[]) => onChange({ [name]: values }),
+    onChange: (values: string[]) =>
+      onChange((current) => ({
+        // Only what was clicked, so that two quick clicks both count.
+        [name]: [...current[name].filter((value) => values.includes(value) || !view[name].includes(value)), ...values.filter((value) => !view[name].includes(value))],
+      })),
   };
   return (
     <>

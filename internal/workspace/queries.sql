@@ -155,3 +155,13 @@ SELECT user_id, role FROM memberships WHERE workspace_id = @workspace_id AND use
 -- name: ListWorkspaceIDs :many
 -- Of all workspaces, for daily work that every one of them needs.
 SELECT id FROM workspaces;
+
+-- name: ListOwnerIDs :many
+-- Of all workspaces that are not archived and were created before that time.
+SELECT DISTINCT m.user_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.role = 'owner' AND w.archived_at IS NULL AND w.created_at < @created_before;
+
+-- name: FindInvite :one
+-- The invite of an address that can still be used.
+SELECT i.id FROM invites i JOIN workspaces w ON w.id = i.workspace_id
+WHERE i.workspace_id = @workspace_id AND i.email = @email AND i.expires_at > now() AND w.archived_at IS NULL;

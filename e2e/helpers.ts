@@ -8,19 +8,20 @@ export const heading = (page: Page, name: string) => page.getByRole("heading", {
 export const compose = (...args: string[]) => composeWith("", ...args);
 export const composeWith = (input: string, ...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8", input });
 
-/** The same for the installation that sells licenses. e2e/run.sh starts it like this. */
-export const seller = (...args: string[]) =>
-  execFileSync("docker", ["compose", ...args], {
-    cwd: "..",
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      COMPOSE_PROJECT_NAME: `${process.env.COMPOSE_PROJECT_NAME}-seller`,
-      COMPOSE_FILE: `${process.env.COMPOSE_FILE}:e2e/sales.yaml`,
-      PACETION_PORT: "127.0.0.1:0",
-    },
-  }).trim();
+/** The same for the other installations. e2e/run.sh starts them like this. */
+const other =
+  (name: string, env: Record<string, string>) =>
+  (...args: string[]) =>
+    execFileSync("docker", ["compose", ...args], {
+      cwd: "..",
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, COMPOSE_PROJECT_NAME: `${process.env.COMPOSE_PROJECT_NAME}-${name}`, PACETION_PORT: "127.0.0.1:0", ...env },
+    }).trim();
+/** It sells licenses. */
+export const seller = other("seller", { COMPOSE_FILE: `${process.env.COMPOSE_FILE}:e2e/sales.yaml` });
+/** It has an https address, which SAML needs. */
+export const sso = other("sso", { PACETION_BASE_URL: "https://pacetion.example" });
 
 /** Changes what no user can, such as the time. */
 export const sql = (statements: string) => composeWith(statements, "exec", "-T", "postgres", "psql", "-U", "pacetion_owner", "-d", "pacetion", "-v", "ON_ERROR_STOP=1", "-At");
@@ -50,8 +51,8 @@ export async function capture(page: Page, name: string, fullHeight?: number) {
 }
 
 /** INV-3: the app never contacts another server, and nothing breaks its own security policy. */
-export function watch(page: Page, baseURL: string) {
-  page.on("request", (request) => expect.soft(request.url().startsWith(baseURL), request.url()).toBe(true));
+export function watch(page: Page, ...allowed: string[]) {
+  page.on("request", (request) => expect.soft(allowed.some((url) => request.url().startsWith(url)), request.url()).toBe(true));
   page.on("console", (message) => {
     expect.soft(message.text()).not.toContain("Content Security Policy");
   });

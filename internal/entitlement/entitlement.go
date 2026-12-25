@@ -50,10 +50,22 @@ var (
 )
 
 // Service is what paid features ask.
-type Service struct{ source Source }
+type Service struct {
+	source Source
+	// workspace finds the workspace that a request is about.
+	workspace func(ctx context.Context) uuid.UUID
+}
 
 // New returns the service. Without a source, no paid feature is allowed.
-func New(source Source) *Service { return &Service{source: source} }
+func New(source Source) *Service {
+	return &Service{source: source, workspace: func(ctx context.Context) uuid.UUID { return httpapi.CurrentActor(ctx).WorkspaceID }}
+}
+
+// ForInstallation returns the service for features that are set up once for all workspaces. Its
+// groups are based on one from httpapi.RequireInstanceAdmin instead of a workspace.
+func (s *Service) ForInstallation() *Service {
+	return &Service{source: s.source, workspace: func(context.Context) uuid.UUID { return uuid.Nil }}
+}
 
 // State tells more than Allows: features that are set up go on after the end (AD-7).
 func (s *Service) State(ctx context.Context, workspaceID uuid.UUID, feature Feature) (State, error) {
@@ -67,6 +79,21 @@ func (s *Service) State(ctx context.Context, workspaceID uuid.UUID, feature Feat
 func (s *Service) Allows(ctx context.Context, workspaceID uuid.UUID, feature Feature) (bool, error) {
 	state, err := s.State(ctx, workspaceID, feature)
 	return state == Active && err == nil, err
+}
+
+// RequireActive returns the problem that ToChange answers with, or nil. It is for operations that
+// may do some things after the end of a license, but not others.
+func (s *Service) RequireActive(ctx context.Context, workspaceID uuid.UUID, feature Feature) error {
+	state, err := s.State(ctx, workspaceID, feature)
+	switch {
+	case err != nil:
+		return err
+	case state == Ended:
+		return errExpired
+	case state != Active:
+		return errRequired
+	}
+	return nil
 }
 
 // extension marks an operation in the API description with the feature that it belongs to.
@@ -95,7 +122,7 @@ func (s *Service) group(members huma.API, feature Feature, ended *httpapi.Proble
 		op.Extensions[extension] = string(feature)
 	})
 	group.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
-		state, err := s.State(ctx.Context(), httpapi.CurrentActor(ctx.Context()).WorkspaceID, feature)
+		state, err := s.State(ctx.Context(), s.workspace(ctx.Context()), feature)
 		switch {
 		case err != nil:
 			_ = huma.WriteErr(members, ctx, http.StatusInternalServerError, "", err)

@@ -55,6 +55,9 @@ const (
 	ProjectUpdated  Type = "project.updated"
 	ProjectArchived Type = "project.archived"
 	ProjectRestored Type = "project.restored"
+	// ProjectDeleted has no actor: it happens to what was archived long enough ago. It is all
+	// that remains, and also stands for everything that was in the project.
+	ProjectDeleted Type = "project.deleted"
 	// ProjectStatusesReordered lists the IDs in their old and new order.
 	ProjectStatusesReordered Type = "project.statuses_reordered"
 	// The subject of these is the user, a guest or a member of a private project. Whoever
@@ -78,6 +81,9 @@ const (
 	WorkItemUpdated  Type = "work_item.updated"
 	WorkItemArchived Type = "work_item.archived"
 	WorkItemRestored Type = "work_item.restored"
+	// WorkItemDeleted has no actor: it happens to what was archived long enough ago. It is all
+	// that remains of the work item, and names its code.
+	WorkItemDeleted Type = "work_item.deleted"
 
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.
@@ -129,6 +135,9 @@ const (
 
 	// LicenseInstalled is recorded for every license key that an admin saves.
 	LicenseInstalled InstanceType = "instance.license_installed"
+
+	// SAMLSettingsChanged lists the settings of the sign-in with SAML that changed.
+	SAMLSettingsChanged InstanceType = "instance.saml_settings_changed"
 
 	// PaymentReceived, PaymentRefunded and LicenseKeyMade are recorded where licenses are sold.
 	// They have no actor: the payment provider or a job caused them.
@@ -273,6 +282,26 @@ func ChangedSince(ctx context.Context, tx pgx.Tx, workspaceID, subjectID uuid.UU
 	return fields, len(events) == int(now-since), nil
 }
 
+// Forget deletes everything that is recorded about subjects which are deleted for good in the
+// same transaction.
+func Forget(ctx context.Context, tx pgx.Tx, subjectIDs ...uuid.UUID) error {
+	if _, err := tx.Exec(ctx, "SELECT forget_events($1)", subjectIDs); err != nil {
+		return fmt.Errorf("delete events: %w", err)
+	}
+	return nil
+}
+
+// ForgetProject deletes some of what is recorded about a project and everything in it, and says
+// whether there is more. WorkItemDeleted stays.
+func ForgetProject(ctx context.Context, tx pgx.Tx, projectID uuid.UUID) (more bool, err error) {
+	const batch = 2000
+	var deleted int
+	if err := tx.QueryRow(ctx, "SELECT forget_project_events($1, $2)", projectID, batch).Scan(&deleted); err != nil {
+		return false, fmt.Errorf("delete events of a project: %w", err)
+	}
+	return deleted == batch, nil
+}
+
 // RecordFirst stores when something happened for the first time in this
 // installation. Later calls change nothing.
 func RecordFirst(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UUID) error {
@@ -291,11 +320,21 @@ func RecordFirst(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UU
 
 // Record stores a fact about the installation that can happen again and again.
 func Record(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UUID) error {
+	return RecordChanges(ctx, tx, t, actorID, map[string]Change{})
+}
+
+// RecordChanges is Record for settings of the installation. A setting whose value is a secret, or
+// says how the installation is protected, has an empty Change: its name is enough.
+func RecordChanges(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UUID, changes map[string]Change) error {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO instance_events (id, type, actor_id) VALUES ($1, $2, $3)", id, t, nullable(actorID)); err != nil {
+	encoded, err := json.Marshal(changes)
+	if err != nil {
+		return fmt.Errorf("encode changes of %s: %w", t, err)
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO instance_events (id, type, actor_id, changes) VALUES ($1, $2, $3, $4)", id, t, nullable(actorID), encoded); err != nil {
 		return fmt.Errorf("record %s: %w", t, err)
 	}
 	return nil

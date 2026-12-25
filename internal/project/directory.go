@@ -45,6 +45,12 @@ func (Directory) HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectI
 	return identifier, orNotFound(err)
 }
 
+// HoldArchived does the same as HoldAlone, also for an archived project, and says whether it is one.
+func (Directory) HoldArchived(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, archived bool, err error) {
+	p, err := store.New(tx).LockProject(ctx, store.LockProjectParams{WorkspaceID: workspaceID, ID: projectID})
+	return p.Identifier, p.ArchivedAt != nil, orNotFound(err)
+}
+
 // TakeNumbers does the same as HoldAlone for new work items, and returns the number of the first
 // one. New items of one project take turns, so that numbers are only used up when the
 // transaction succeeds.
@@ -56,6 +62,12 @@ func (Directory) TakeNumbers(ctx context.Context, tx pgx.Tx, workspaceID, projec
 // WithAccess returns the actor with the projects they may see and lead.
 func (Directory) WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error) {
 	return withAccess(ctx, store.New(tx), actor, false)
+}
+
+// WithArchivedAccess does the same and covers archived projects too. The caller decides which of
+// them count.
+func (Directory) WithArchivedAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error) {
+	return withAccess(ctx, store.New(tx), actor, true)
 }
 
 // Statuses returns the statuses of a project in their order, and the one that new work items get.

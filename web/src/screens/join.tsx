@@ -6,9 +6,11 @@ import { Button, buttonClass } from "../components/button";
 import { Alert } from "../components/feedback";
 import { TextField } from "../components/field";
 import { minPasswordLength, required, useFieldErrors } from "../form";
+import type { SSO } from "../paid";
 import { roles } from "../roles";
 import { useSignOut, useStartSession } from "../session";
 import { AuthLayout } from "./auth-layout";
+import { Alternative } from "./sign-in";
 
 type JoinProps = {
   /** The part of the address after /invite/ or /join/. */
@@ -18,11 +20,23 @@ type JoinProps = {
   /** Null when the link no longer works. */
   invitation: Invitation | null;
   user: User | null;
+  /** Undefined where people can only use a password. */
+  sso: SSO | undefined;
 };
 
-export function JoinScreen({ token, path, invitation, user }: JoinProps) {
+export function JoinScreen({ token, path, invitation, user, sso }: JoinProps) {
   if (!invitation) return <DeadInvite signedIn={user !== null} />;
-  if (!user) return <CreateAccount token={token} path={path} invitation={invitation} />;
+  // A link for anyone names no address, and SSO needs an invite the first time.
+  if (!user && sso?.required) {
+    return (
+      <AuthLayout title={`Join ${invitation.workspace_name}`} description={describe(invitation)}>
+        <About invitation={invitation} />
+        <sso.Button primary next={path} />
+        <SignInInstead path={path} />
+      </AuthLayout>
+    );
+  }
+  if (!user) return <CreateAccount token={token} path={path} invitation={invitation} sso={invitation.email ? sso : undefined} />;
   if (invitation.email && invitation.email !== user.email) return <OtherAddress invited={invitation.email} user={user} />;
   return <JoinWithAccount token={token} invitation={invitation} user={user} />;
 }
@@ -62,7 +76,23 @@ function useRecheckInvite() {
   };
 }
 
-function CreateAccount({ token, path, invitation }: { token: string; path: string; invitation: Invitation }) {
+function SignInInstead({ path }: { path: string }) {
+  return (
+    <p className="text-center text-[13px] text-muted-foreground">
+      Already have an account? <SignInLink path={path} />
+    </p>
+  );
+}
+
+function SignInLink({ path }: { path: string }) {
+  return (
+    <Link to="/sign-in" search={{ next: path }} className="rounded-sm font-medium text-foreground">
+      Sign in
+    </Link>
+  );
+}
+
+function CreateAccount({ token, path, invitation, sso }: { token: string; path: string; invitation: Invitation; sso: SSO | undefined }) {
   const navigate = useNavigate();
   const startSession = useStartSession();
   const recheck = useRecheckInvite();
@@ -80,11 +110,6 @@ function CreateAccount({ token, path, invitation }: { token: string; path: strin
   });
   const { errors, formError, check, clear } = useFieldErrors(register.error);
   const hasAccount = register.error instanceof ApiError && register.error.code === "email_taken";
-  const signIn = (
-    <Link to="/sign-in" search={{ next: path }} className="rounded-sm font-medium text-foreground">
-      Sign in
-    </Link>
-  );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -105,10 +130,21 @@ function CreateAccount({ token, path, invitation }: { token: string; path: strin
   return (
     <AuthLayout title={`Join ${invitation.workspace_name}`} description={describe(invitation)}>
       <About invitation={invitation} />
+      {sso && (
+        <Alternative>
+          <sso.Button next={path} />
+        </Alternative>
+      )}
       <form noValidate onSubmit={submit} className="flex flex-col gap-5">
         {formError && (
           <Alert title={hasAccount ? "You already have an account" : "Couldn't create the account"}>
-            {hasAccount ? <>{signIn} with this address to join.</> : formError.message}
+            {hasAccount ? (
+              <>
+                <SignInLink path={path} /> with this address to join.
+              </>
+            ) : (
+              formError.message
+            )}
           </Alert>
         )}
         <TextField label="Email" type="email" autoComplete="username" maxLength={254} readOnly={Boolean(invitation.email)} {...field("email")} />
@@ -124,7 +160,7 @@ function CreateAccount({ token, path, invitation }: { token: string; path: strin
         <Button type="submit" size="large" loading={register.isPending}>
           Create account and join
         </Button>
-        <p className="text-center text-[13px] text-muted-foreground">Already have an account? {signIn}</p>
+        <SignInInstead path={path} />
       </form>
     </AuthLayout>
   );

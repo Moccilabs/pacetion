@@ -72,7 +72,7 @@ function TopBar({ slug, project, details, list }: TopBarProps) {
   const item = details.work_item;
   return (
     <div className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-background pr-4 pl-3">
-      <Link to="/$slug/projects/$project" params={{ slug, project: project.identifier }} search={list ?? {}} className="flex min-w-0 items-center gap-1.5 rounded-md text-[14px] text-muted-foreground hover:text-foreground">
+      <Link to="/$slug/projects/$project/work-items" params={{ slug, project: project.identifier }} search={list ?? {}} className="flex min-w-0 items-center gap-1.5 rounded-md text-[14px] text-muted-foreground hover:text-foreground">
         <span className={barButton}>
           <Icon icon={ArrowLeft01Icon} />
         </span>

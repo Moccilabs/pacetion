@@ -110,6 +110,7 @@ type Session struct {
 	UserAgent  string
 	CreatedAt  time.Time
 	LastUsedAt time.Time // accurate to activityInterval
+	Provider   string    // which one proved the identity, or empty for a password
 }
 
 // sessions returns the user's sessions, the current one first and then the newest.

@@ -6,9 +6,10 @@ import { PageLoading } from "./components/feedback";
 import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
-import { installationParts } from "./paid";
+import { installationParts, ssoOf, ssoPage } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
+import { ArchiveScreen } from "./screens/archive";
 import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
@@ -19,6 +20,7 @@ import { ImportExportScreen } from "./screens/imports/import-export";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
+import { ProjectOverviewScreen } from "./screens/projects/overview";
 import { ProjectsScreen } from "./screens/projects/projects";
 import { ResetPasswordScreen } from "./screens/reset-password";
 import { GeneralScreen } from "./screens/settings/general";
@@ -87,9 +89,25 @@ const signInRoute = createRoute({
     const [user, instance] = await Promise.all([context.queryClient.fetchQuery(meQuery), context.queryClient.fetchQuery(instanceQuery)]);
     if (user) throw redirect({ to: "/" });
     if (instance.setup_required) throw redirect({ to: "/setup" });
+    return { sso: ssoOf(instance) };
   },
   component: function SignIn() {
-    return <SignInScreen next={safeNext(signInRoute.useSearch().next)} />;
+    return <SignInScreen next={safeNext(signInRoute.useSearch().next)} sso={signInRoute.useRouteContext().sso} />;
+  },
+});
+
+/** The pages that somebody comes back to from a sign-in elsewhere, which only builds with paid features have. */
+const ssoRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in/sso/$page",
+  beforeLoad: async ({ context, params }) => {
+    const Page = ssoPage(await context.queryClient.fetchQuery(instanceQuery), params.page);
+    if (!Page) throw notFound();
+    return { Page };
+  },
+  component: function SSO() {
+    const { Page } = ssoRoute.useRouteContext();
+    return <Page />;
   },
 });
 
@@ -104,12 +122,12 @@ const createWorkspaceRoute = createRoute({
 
 /** Everything about someone who opened /invite/… or /join/…. */
 async function loadInvitation({ queryClient }: Context, token: string) {
-  const [user, invitation] = await Promise.all([queryClient.fetchQuery(meQuery), queryClient.fetchQuery(invitationQuery(token))]);
+  const [user, invitation, instance] = await Promise.all([queryClient.fetchQuery(meQuery), queryClient.fetchQuery(invitationQuery(token)), queryClient.fetchQuery(instanceQuery)]);
   if (user && invitation && (!invitation.email || invitation.email === user.email)) {
     const workspace = await findWorkspace(queryClient, invitation.workspace_slug);
     if (workspace) throw redirect({ to: "/$slug", params: { slug: workspace.slug }, replace: true });
   }
-  return { user, invitation };
+  return { user, invitation, sso: ssoOf(instance) };
 }
 
 const inviteRoute = createRoute({
@@ -200,7 +218,7 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
 async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch = {}) {
@@ -218,12 +236,27 @@ async function requireProject({ queryClient }: Context, params: { slug: string; 
 const projectRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/projects/$project",
-  validateSearch: parseSearch,
-  beforeLoad: async ({ context, params, search }) => ({ project: await requireProject(context, params, "/$slug/projects/$project", search) }),
-  component: function WorkItems() {
+  beforeLoad: async ({ context, params, search }) => {
+    const list = parseSearch(search);
+    // The list was here before there was an overview. Links to one with filters still lead to it.
+    if (Object.keys(list).length > 0) throw redirect({ to: "/$slug/projects/$project/work-items", params, search: list, replace: true });
+    return { project: await requireProject(context, params, "/$slug/projects/$project") };
+  },
+  component: function ProjectOverview() {
     const { user, workspace, project } = projectRoute.useRouteContext();
+    return <ProjectOverviewScreen key={project.id} user={user} workspace={workspace} project={project} />;
+  },
+});
+
+const workItemsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/work-items",
+  validateSearch: parseSearch,
+  beforeLoad: async ({ context, params, search }) => ({ project: await requireProject(context, params, "/$slug/projects/$project/work-items", search) }),
+  component: function WorkItems() {
+    const { user, workspace, project } = workItemsRoute.useRouteContext();
     // The router keeps rejected parameters.
-    const search = parseSearch(projectRoute.useSearch());
+    const search = parseSearch(workItemsRoute.useSearch());
     return <WorkItemsScreen key={project.id} user={user} workspace={workspace} project={project} search={search} />;
   },
 });
@@ -249,6 +282,16 @@ const workItemRoute = createRoute({
   component: function WorkItemPage() {
     const { user, workspace, project } = workItemRoute.useRouteContext();
     return <WorkItemScreen user={user} workspace={workspace} project={project} code={workItemRoute.useParams().item} />;
+  },
+});
+
+const archiveRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/archive",
+  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" } => (tab === "projects" || tab === "work-items" ? { tab } : {}),
+  component: function Archive() {
+    const { user, workspace } = archiveRoute.useRouteContext();
+    return <ArchiveScreen key={workspace.id} user={user} workspace={workspace} tab={archiveRoute.useSearch().tab ?? "all"} />;
   },
 });
 
@@ -430,6 +473,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   setupRoute,
   signInRoute,
+  ssoRoute,
   createWorkspaceRoute,
   inviteRoute,
   joinRoute,
@@ -439,7 +483,9 @@ const routeTree = rootRoute.addChildren([
     dashboardRoute,
     projectsRoute,
     projectRoute,
+    workItemsRoute,
     workItemRoute,
+    archiveRoute,
     generalRoute,
     profileRoute,
     preferencesRoute,

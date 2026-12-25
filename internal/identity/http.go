@@ -21,7 +21,8 @@ type userBody struct {
 	Theme             string    `json:"theme" enum:"light,dark,system" doc:"The appearance of the web app. system follows the device."`
 	PasswordChangedAt time.Time `json:"password_changed_at"`
 	// The picture itself comes from a workspace, because that decides who may see it.
-	PictureID *uuid.UUID `json:"picture_id,omitempty" doc:"Of the picture, for get-picture. Missing when the user has none."`
+	PictureID   *uuid.UUID `json:"picture_id,omitempty" doc:"Of the picture, for get-picture. Missing when the user has none."`
+	HasPassword bool       `json:"has_password" doc:"False for a user who has only signed in with an identity provider."`
 }
 
 func toBody(u User) userBody {
@@ -98,8 +99,9 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 		OperationID: "login", Method: http.MethodPost, Path: "/auth/login", Tags: []string{"Account"},
 		Summary: "Sign in",
 		Description: "Sets the session cookie. After 10 failed attempts for one email within 15 minutes, " +
-			"further attempts get 429 with a Retry-After header, even with the right password.",
-		Errors: []int{http.StatusUnauthorized, http.StatusUnprocessableEntity, http.StatusTooManyRequests},
+			"further attempts get 429 with a Retry-After header, even with the right password. If the installation lists the feature " +
+			"`saml_required`, only owners of a workspace and admins of the installation may use a password. Others get 403 with the code `sso_required`.",
+		Errors: []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusUnprocessableEntity, http.StatusTooManyRequests},
 	}, func(ctx context.Context, in *loginInput) (*sessionOutput, error) {
 		session, err := s.Login(ctx, LoginInput{
 			Email: in.Body.Email, Password: in.Body.Password, Remember: in.Body.Remember, UserAgent: in.UserAgent,
@@ -118,7 +120,7 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 		OperationID: "register", Method: http.MethodPost, Path: "/auth/register", Tags: []string{"Account"},
 		Summary: "Create an account with an invite",
 		Description: "The account joins the workspace of the invite and is signed in. An address that already has an account " +
-			"gets 409: sign in and call accept-invite instead.",
+			"gets 409: sign in and call accept-invite instead. If everyone has to sign in with SSO, the answer is 403 with the code `sso_required`.",
 		DefaultStatus: http.StatusCreated,
 		Errors:        []int{http.StatusForbidden, http.StatusConflict, http.StatusGone, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *registerInput) (*sessionOutput, error) {

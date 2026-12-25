@@ -1,12 +1,16 @@
-import { File02Icon } from "@hugeicons/core-free-icons";
+import { File02Icon, Key01Icon } from "@hugeicons/core-free-icons";
 import type { PaidParts } from "../paid";
 import { LicenseNotice } from "./license-notice";
 import { LicenseScreen } from "./license";
-import { licenseQuery } from "./queries";
+import { licenseQuery, samlQuery } from "./queries";
+import { SAMLScreen } from "./saml";
+import { ComeBack, ConnectScreen, ContinueWithSSO, RefusedScreen } from "./sso";
 
 export const paid: PaidParts = {
   installationPages: {
     license: { title: "License", icon: File02Icon, load: (queryClient) => queryClient.fetchQuery(licenseQuery), Component: LicenseScreen },
+    saml: { title: "SAML", icon: Key01Icon, load: (queryClient) => queryClient.fetchQuery(samlQuery), Component: SAMLScreen },
   },
   InstallationNotice: LicenseNotice,
+  signIn: { feature: "saml", Button: ContinueWithSSO, pages: { connect: ConnectScreen, refused: RefusedScreen, back: ComeBack } },
 };

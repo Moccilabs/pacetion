@@ -16,6 +16,7 @@ export const rafi: User = {
   timezone: "",
   theme: "system",
   password_changed_at: "2026-12-25T00:00:00Z",
+  has_password: true,
 };
 export const permissions = {
   owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
@@ -53,6 +54,7 @@ export const session = (id: string, change: Partial<Session> = {}): Session => (
   user_agent: "",
   created_at: "2026-12-25T00:00:00Z",
   last_used_at: "2026-12-25T00:00:00Z",
+  provider: "",
   current: false,
   ...change,
 });
@@ -121,7 +123,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     "POST /api/v1/auth/reset-password/check": () => ({ status: 204 }),
     "POST /api/v1/auth/reset-password": () => {
       state.user = null;
-      return { status: 204 };
+      return { body: { sso_required: false } };
     },
     "GET /api/v1/workspaces": signedIn(() => ({ body: { items: state.workspaces } })),
     "POST /api/v1/setup": () => {

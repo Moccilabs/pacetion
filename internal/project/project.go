@@ -29,6 +29,8 @@ type Members interface {
 	// The roles stay as they are until the transaction ends. The error is a 404 when the
 	// workspace is gone.
 	HoldRoles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) (map[uuid.UUID]authz.Role, error)
+	// IDs returns all workspaces of the installation.
+	IDs(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 }
 
 // Users is what this module needs to know about accounts.
@@ -47,6 +49,16 @@ type Items interface {
 	Assignees(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) ([]uuid.UUID, error)
 	// Unassign takes the items away from someone, except in the projects that they still see.
 	Unassign(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, except authz.ProjectScope) error
+	// DeleteExpired deletes some of the items for good that were archived on their own long enough
+	// ago, and says whether there may be more.
+	DeleteExpired(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) (more bool, err error)
+	// DeleteSome deletes some of the items of a project for good, and says whether there are more.
+	DeleteSome(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (more bool, err error)
+}
+
+// Imports is what this module needs to know about imports.
+type Imports interface {
+	DeleteImports(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error
 }
 
 // Service manages projects and labels.
@@ -56,11 +68,12 @@ type Service struct {
 	members Members
 	users   Users
 	items   Items
+	imports Imports
 }
 
 // New returns the service.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items) *Service {
-	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items, imports Imports) *Service {
+	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items, imports: imports}
 }
 
 // Visibility says who sees a project besides the people in it, owners and admins.

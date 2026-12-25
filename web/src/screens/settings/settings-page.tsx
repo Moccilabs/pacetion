@@ -7,6 +7,8 @@ type PageProps = {
   user: User;
   workspace: Workspace;
   title: string;
+  /** What the page is called in the menu, if that is shorter. */
+  shortTitle?: string;
   description: string;
   /** Next to the content on wide screens, and below it on others. */
   aside?: ReactNode;
@@ -14,12 +16,12 @@ type PageProps = {
 };
 
 /** The frame of the settings pages. The members page has its own, because of its tabs. */
-export function SettingsPage({ user, workspace, title, description, aside, children }: PageProps) {
+export function SettingsPage({ user, workspace, title, shortTitle = title, description, aside, children }: PageProps) {
   return (
     <AppShell
       user={user}
       workspace={workspace}
-      title={title}
+      title={shortTitle}
       section="settings"
       actions={<InviteButton workspace={workspace} />}
     >

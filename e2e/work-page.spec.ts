@@ -63,7 +63,7 @@ test("a description is written, and nobody overwrites the text of somebody else"
   // Nothing of the editor is loaded for reading.
   const scripts: string[] = [];
   page.on("request", (request) => request.resourceType() === "script" && scripts.push(request.url()));
-  await page.goto("/acme-corp/projects/DET?group=priority");
+  await page.goto("/acme-corp/projects/DET/work-items?group=priority");
   await page.getByRole("link", { name: "Loading state guidelines for empty and error screens" }).click();
   await expect(heading(page, "Loading state guidelines for empty and error screens")).toBeVisible();
   await expect(page.getByText("1 of 7")).toBeVisible();
@@ -140,7 +140,7 @@ test("people talk about a work item, and its page looks like the design", async 
   const other = await secondBrowser(page, baseURL!);
   await signIn(other, priya);
   await other.goto(address(1));
-  await page.goto("/acme-corp/projects/DET?group=priority");
+  await page.goto("/acme-corp/projects/DET/work-items?group=priority");
   await page.getByRole("link", { name: /^Loading state guidelines/ }).click();
 
   await choose(page, "Assignee: nobody", "Priya Nair");
@@ -185,10 +185,10 @@ test("people talk about a work item, and its page looks like the design", async 
   await expect(page.getByText("Priya Nair changed the description")).toHaveCount(1);
 
   // The counts in the list and on the board.
-  await page.goto("/acme-corp/projects/DET");
+  await page.goto("/acme-corp/projects/DET/work-items");
   await expect(page.getByRole("row", { name: /DET-1 / }).getByTitle("2 comments")).toBeVisible();
   await capture(page, "work-page-list");
-  await page.goto("/acme-corp/projects/DET?layout=board");
+  await page.goto("/acme-corp/projects/DET/work-items?layout=board");
   const card = page.getByRole("listitem").filter({ hasText: "DET-1" });
   await expect(card.getByTitle("2 of 4 sub-tasks done")).toBeVisible();
   await capture(page, "work-page-board");
@@ -200,7 +200,7 @@ test("people talk about a work item, and its page looks like the design", async 
   await page.mouse.move(to.x + 60, to.y + 80, { steps: 5 });
   await page.mouse.up();
   await expect(page.getByRole("region", { name: "Working on" }).getByRole("button", { name: "Onboarding empty state" })).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe("/acme-corp/projects/DET");
+  expect(new URL(page.url()).pathname).toBe("/acme-corp/projects/DET/work-items");
   await page.getByRole("button", { name: "Onboarding empty state" }).click();
   await expect(heading(page, "Onboarding empty state")).toBeVisible();
 });
@@ -208,7 +208,7 @@ test("people talk about a work item, and its page looks like the design", async 
 test("the page works without a pointer, and keeps what is not saved", async ({ page }) => {
   test.setTimeout(60_000);
   await signIn(page, rafi);
-  await page.goto("/acme-corp/projects/DET?layout=board");
+  await page.goto("/acme-corp/projects/DET/work-items?layout=board");
   await page.getByRole("button", { name: "Error state copy and Retry pattern" }).focus();
   await page.keyboard.press("Enter");
   await expect(heading(page, "Error state copy and Retry pattern")).toBeVisible();

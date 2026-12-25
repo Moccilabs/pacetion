@@ -43,6 +43,7 @@
   --chart-1: light-dark(#2563eb, #3b82f6);
   --chart-2: #f59e0b;
   --chart-3: light-dark(#16a34a, #22c55e);
+  --chart-4: light-dark(#d4d4d8, #3f3f46);
   --chart-5: light-dark(#8b5cf6, #a78bfa);
   --glow: light-dark(#c7d2fee6, #6366f140);
   --hover-overlay: light-dark(#ffffff1a, #0000001f);
@@ -127,6 +128,7 @@
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-overlay: var(--overlay);
   --color-preview-light: var(--preview-light);

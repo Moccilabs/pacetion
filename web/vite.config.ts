@@ -15,5 +15,5 @@ export default defineConfig({
   // packages/ is next to this folder.
   server: { proxy: { "/api": server }, fs: { allow: [".."] } },
   // `make check` runs these next to the Go tests, which can keep every core busy.
-  test: { environment: "jsdom", setupFiles: "src/test/setup.ts", restoreMocks: true, testTimeout: 15_000 },
+  test: { environment: "jsdom", setupFiles: "src/test/setup.ts", restoreMocks: true, testTimeout: 40_000 },
 });

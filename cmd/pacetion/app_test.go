@@ -39,6 +39,8 @@ type instance struct {
 	app   *app
 	url   string
 	owner *pgxpool.Pool // sees everything, for checking results
+
+	transport http.RoundTripper // trusts the certificate of an https instance
 }
 
 func start(t *testing.T, options ...func(*config.App)) *instance {
@@ -56,10 +58,14 @@ func start(t *testing.T, options ...func(*config.App)) *instance {
 	}
 	a.live.Start()
 	server.Config.Handler = a.handler()
-	server.Start()
+	if cfg.BaseURL.Scheme == "https" {
+		server.StartTLS()
+	} else {
+		server.Start()
+	}
 	t.Cleanup(server.Close)
 	t.Cleanup(a.close) // first, because it ends the open streams
-	return &instance{app: a, url: server.URL, owner: dbtest.Pool(t, d.OwnerURL())}
+	return &instance{app: a, url: server.URL, owner: dbtest.Pool(t, d.OwnerURL()), transport: server.Client().Transport}
 }
 
 func (i *instance) count(t *testing.T, query string, args ...any) (n int) {
@@ -83,7 +89,7 @@ func (i *instance) client(t *testing.T) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &client{t: t, url: i.url, http: &http.Client{Jar: jar}, owner: i.owner}
+	return &client{t: t, url: i.url, http: &http.Client{Jar: jar, Transport: i.transport}, owner: i.owner}
 }
 
 type response struct {
@@ -669,12 +675,13 @@ func TestCommands(t *testing.T) {
 	t.Parallel()
 	var stderr bytes.Buffer
 	for _, args := range [][]string{nil, {"dance"}, {"serve", "extra"}, {"serve", "-nope"},
-		{"reset-password"}, {"reset-password", "a@b.co", "extra"}, {"restore-workspace"}} {
+		{"reset-password"}, {"reset-password", "a@b.co", "extra"}, {"restore-workspace"},
+		{"active-members", "extra"}, {"active-members", "-week", "soon"}, {"active-members", "-week", "2999-01-01"}} {
 		stderr.Reset()
 		if err := run(t.Context(), args, io.Discard, &stderr); err != errUsage {
 			t.Errorf("run(%q) = %v, want a usage error", args, err)
 		}
-		for _, command := range []string{"serve", "worker", "migrate", "reset-password", "restore-workspace"} {
+		for _, command := range []string{"serve", "worker", "migrate", "reset-password", "restore-workspace", "active-members"} {
 			if !strings.Contains(stderr.String(), command) {
 				t.Errorf("run(%q) does not mention %s", args, command)
 			}
@@ -691,6 +698,7 @@ func TestCommandsNameEveryMissingVariable(t *testing.T) {
 		"worker":                             app,
 		"reset-password someone@company.com": app,
 		"restore-workspace acme":             app,
+		"active-members":                     app,
 		"migrate":                            {"PACETION_OWNER_DATABASE_URL", "PACETION_DATABASE_URL"},
 	} {
 		t.Run(command, func(t *testing.T) {

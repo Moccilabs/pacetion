@@ -55,6 +55,7 @@ export function ProjectPeople({ workspace, project }: ProjectProps) {
 
   return (
     <ListCard
+      id="people"
       title={text.title}
       description={text.description}
       action={

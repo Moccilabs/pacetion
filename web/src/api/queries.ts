@@ -146,17 +146,18 @@ export const sessionsQuery = infiniteQueryOptions({
   getNextPageParam: (page) => page.next_cursor,
 });
 
-/** Whether a link for a new password still works. */
+/** Whether a link for a new password still works, or its owner has to sign in with SSO by now. */
 export const resetLinkQuery = (token: string) =>
   queryOptions({
     queryKey: ["reset-link", token],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<boolean | "sso_required"> => {
       try {
         await api.POST("/api/v1/auth/reset-password/check", { body: { token }, signal });
         return true;
       } catch (error) {
         // 422: longer than any token.
         if (error instanceof ApiError && (error.status === 410 || error.status === 422)) return false;
+        if (error instanceof ApiError && error.code === "sso_required") return "sso_required";
         throw error;
       }
     },
@@ -186,6 +187,35 @@ export const projectQuery = (slug: string, project: string) =>
   queryOptions({
     queryKey: ["workspaces", "project", slug, project],
     queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/projects/{project}", { params: { path: { slug, project } }, signal })).data!,
+  });
+
+/** How far projects are, for every project of the workspace or for one. */
+export const overviewKey = (slug: string, ...project: [] | [string]) => ["workspaces", "overview", slug, ...project];
+
+/** Late is what was due before today, where this browser is unless the user has chosen a timezone. */
+export const overviewQuery = (slug: string, project: string) =>
+  queryOptions({
+    queryKey: overviewKey(slug, project),
+    queryFn: async ({ signal }) => {
+      const query = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/overview", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+  });
+
+export type ArchiveTab = "all" | "projects" | "work-items";
+
+export const archiveKey = (slug: string) => ["workspaces", "archive", slug];
+
+export const archiveQuery = (slug: string, tab: ArchiveTab) =>
+  infiniteQueryOptions({
+    queryKey: [...archiveKey(slug), tab],
+    queryFn: async ({ signal, pageParam }) => {
+      const type = { all: undefined, projects: "project" as const, "work-items": "work_item" as const }[tab];
+      const query = { ...(type && { type }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/archive", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
   });
 
 /** The projects that the user may import into. */
