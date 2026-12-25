@@ -1,0 +1,14 @@
+# Only what the build needs. Everything else, including .env, stays out.
+*
+!cmd
+!ee
+!internal
+!migrations
+!web
+!go.mod
+!go.sum
+!LICENSE
+**/node_modules
+**/*_test.go
+web/dist/*
+!web/dist/.gitkeep

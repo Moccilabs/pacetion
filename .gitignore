@@ -7,3 +7,12 @@
 .env
 .env.*
 !.env.example
+/.design-export/
+
+# Hasil build
+/bin/
+/web/dist/*
+!/web/dist/.gitkeep
+node_modules/
+/e2e/test-results/
+/e2e/playwright-report/

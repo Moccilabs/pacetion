@@ -1,0 +1,15 @@
+import { defineConfig, devices } from "@playwright/test";
+
+export default defineConfig({
+  testDir: ".",
+  forbidOnly: Boolean(process.env.CI),
+  // The tests share one installation and continue where the previous one stopped.
+  workers: 1,
+  reporter: [["list"]],
+  use: {
+    ...devices["Desktop Chrome"],
+    baseURL: process.env.PACETION_BASE_URL,
+    viewport: { width: 1440, height: 900 },
+    trace: "retain-on-failure",
+  },
+});

@@ -1,0 +1,52 @@
+import createClient from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+export type User = components["schemas"]["UserBody"];
+export type Workspace = components["schemas"]["WorkspaceBody"];
+export type Instance = components["schemas"]["InstanceBody"];
+export type SlugAvailability = components["schemas"]["SlugAvailabilityBody"];
+type Problem = components["schemas"]["Problem"];
+
+/** Every failed request, including the ones that never reached the server. */
+export class ApiError extends Error {
+  readonly status: number;
+  /** Stable name of the error. "network_error" when there was no answer. */
+  readonly code: string;
+  readonly requestId: string | undefined;
+  /** Messages for single fields, by field name. */
+  readonly fields: Readonly<Record<string, string>>;
+  readonly request: string;
+  readonly at = new Date();
+
+  constructor(request: Request, status: number, problem: Partial<Problem>) {
+    super(problem.detail ?? "Something went wrong. Try again in a minute.");
+    this.name = "ApiError";
+    this.status = status;
+    this.code = problem.code ?? "unknown_error";
+    this.requestId = problem.request_id;
+    this.fields = Object.fromEntries((problem.errors ?? []).map((e) => [e.location.replace(/^body\./, ""), e.message]));
+    this.request = `${request.method} ${new URL(request.url).pathname}`;
+  }
+}
+
+/** The caller asks for the current origin on each request, so tests can replace fetch. */
+export const api = createClient<paths>({
+  baseUrl: window.location.origin,
+  fetch: (request) => globalThis.fetch(request),
+});
+
+api.use({
+  async onResponse({ request, response }) {
+    if (response.ok) return;
+    // A proxy in front of Pacetion may answer with something else than JSON.
+    const problem: Partial<Problem> = await response.json().catch(() => ({}));
+    throw new ApiError(request, response.status, problem);
+  },
+  onError({ request, error }) {
+    if (error instanceof DOMException && error.name === "AbortError") return;
+    return new ApiError(request, 0, {
+      code: "network_error",
+      detail: "The server doesn't answer. Check your connection and try again.",
+    });
+  },
+});

@@ -1,0 +1,13 @@
+{
+  "name": "@pacetion/tools",
+  "private": true,
+  "description": "openapi-typescript needs TypeScript 5, while the web app uses 7.",
+  "scripts": {
+    "types": "openapi-typescript ../openapi.yaml -o ../web/src/api/schema.d.ts",
+    "types:check": "openapi-typescript ../openapi.yaml -o ../web/src/api/schema.d.ts --check"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

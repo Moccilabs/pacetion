@@ -1,0 +1,23 @@
+# Tables without a Row-Level Security policy (AD-2). Everything else must have one:
+# the schema test fails for any table that is missing here and has no policy.
+# Only add tables that identify users, locate a workspace, or run the system.
+
+# identify users
+users
+sessions
+login_attempts
+instance_setup
+
+# locate a workspace
+workspaces
+memberships
+
+# run the system
+instance_events
+schema_info
+goose_db_version
+river_job
+river_leader
+river_migration
+river_queue
+river_notification

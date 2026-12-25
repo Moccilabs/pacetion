@@ -1,0 +1,162 @@
+package workspace
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
+	"github.com/Moccilabs/pacetion/internal/platform/authz"
+	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+)
+
+type workspaceBody struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Slug      string    `json:"slug" doc:"The workspace's part of the URL."`
+	Role      string    `json:"role" enum:"owner,admin,member,guest" doc:"The role of the signed-in user."`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func toBody(w Workspace) workspaceBody {
+	return workspaceBody{ID: w.ID, Name: w.Name, Slug: w.Slug, Role: string(w.Role), CreatedAt: w.CreatedAt.UTC()}
+}
+
+type workspaceOutput struct {
+	Body workspaceBody
+}
+
+type newWorkspaceBody struct {
+	Name     string   `json:"name" minLength:"1" maxLength:"80" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line"`
+	Slug     string   `json:"slug" maxLength:"48"`
+	TeamSize string   `json:"team_size,omitempty" enum:"1-5,6-20,21-50,51-200,201+"`
+	UseCases []string `json:"use_cases,omitempty" nullable:"false" enum:"product,engineering,design,marketing" maxItems:"4" uniqueItems:"true"`
+}
+
+type createInput struct {
+	Body newWorkspaceBody
+}
+
+type listInput struct {
+	Cursor string `query:"cursor" maxLength:"100" doc:"next_cursor of the previous page."`
+	Limit  int    `query:"limit" minimum:"1" maximum:"100" default:"50"`
+}
+
+type workspaceListBody struct {
+	Items      []workspaceBody `json:"items" nullable:"false"`
+	NextCursor string          `json:"next_cursor,omitempty" doc:"Missing on the last page."`
+}
+
+type listOutput struct {
+	Body workspaceListBody
+}
+
+type availabilityInput struct {
+	Slug string `query:"slug" required:"true" maxLength:"200"`
+}
+
+type slugAvailabilityBody struct {
+	Slug      string `json:"slug"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty" enum:"invalid,reserved,taken" doc:"Why the slug cannot be used."`
+}
+
+type availabilityOutput struct {
+	Body slugAvailabilityBody
+}
+
+// Register adds the operations. authed is a group from httpapi.RequireUser.
+func (s *Service) Register(authed huma.API) {
+	huma.Register(authed, huma.Operation{
+		OperationID: "list-workspaces", Method: http.MethodGet, Path: "/workspaces", Tags: []string{"Workspaces"},
+		Summary: "List the user's workspaces", Errors: []int{http.StatusBadRequest, http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *listInput) (*listOutput, error) {
+		items, next, err := s.list(ctx, httpapi.CurrentUser(ctx).ID, in.Cursor, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		out := &listOutput{Body: workspaceListBody{Items: make([]workspaceBody, len(items)), NextCursor: next}}
+		for i, w := range items {
+			out.Body.Items[i] = toBody(w)
+		}
+		return out, nil
+	})
+
+	huma.Register(authed, huma.Operation{
+		OperationID: "create-workspace", Method: http.MethodPost, Path: "/workspaces", Tags: []string{"Workspaces"},
+		Summary: "Create a workspace", Description: "The signed-in user becomes its owner.",
+		DefaultStatus: http.StatusCreated, Errors: []int{http.StatusConflict, http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *createInput) (*workspaceOutput, error) {
+		w, err := s.Create(ctx, httpapi.CurrentUser(ctx).ID, CreateInput{
+			Name: in.Body.Name, Slug: in.Body.Slug, TeamSize: in.Body.TeamSize, UseCases: in.Body.UseCases,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &workspaceOutput{Body: toBody(w)}, nil
+	})
+
+	huma.Register(authed, huma.Operation{
+		OperationID: "check-workspace-slug", Method: http.MethodGet, Path: "/workspace-slug-availability", Tags: []string{"Workspaces"},
+		Summary: "Check whether a workspace URL is free", Errors: []int{http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *availabilityInput) (*availabilityOutput, error) {
+		reason, available, err := s.slugAvailability(ctx, in.Slug)
+		if err != nil {
+			return nil, err
+		}
+		return &availabilityOutput{Body: slugAvailabilityBody{Slug: in.Slug, Available: available, Reason: string(reason)}}, nil
+	})
+
+	members := s.MemberGroup(authed)
+	huma.Register(members, huma.Operation{
+		OperationID: "get-workspace", Method: http.MethodGet, Path: "", Tags: []string{"Workspaces"},
+		Summary: "Get a workspace",
+	}, func(ctx context.Context, _ *memberInput) (*workspaceOutput, error) {
+		w := Current(ctx)
+		if !authz.Can(httpapi.CurrentActor(ctx), authz.WorkspaceView, authz.Resource{WorkspaceID: w.ID}) {
+			return nil, httpapi.NotFound()
+		}
+		return &workspaceOutput{Body: toBody(w)}, nil
+	})
+}
+
+// memberInput documents the path parameter. MemberGroup has already used it.
+type memberInput struct {
+	Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
+}
+
+type workspaceKey struct{}
+
+// Current returns the workspace of an operation registered on MemberGroup.
+func Current(ctx context.Context) Workspace {
+	w, ok := ctx.Value(workspaceKey{}).(Workspace)
+	if !ok {
+		panic("workspace: Current called by an operation outside MemberGroup")
+	}
+	return w
+}
+
+// MemberGroup returns the group for everything inside a workspace. It answers 404
+// unless the user is a member, and makes httpapi.CurrentActor available.
+func (s *Service) MemberGroup(authed huma.API) huma.API {
+	group := huma.NewGroup(authed, "/workspaces/{slug}")
+	group.UseSimpleModifier(func(op *huma.Operation) { op.Errors = append(op.Errors, http.StatusNotFound) })
+	group.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
+		user := httpapi.CurrentUser(ctx.Context())
+		w, ok, err := s.forMember(ctx.Context(), user.ID, ctx.Param("slug"))
+		if err != nil {
+			_ = huma.WriteErr(authed, ctx, http.StatusInternalServerError, "", err)
+			return
+		}
+		if !ok {
+			_ = huma.WriteErr(authed, ctx, http.StatusNotFound, httpapi.NotFound().Detail)
+			return
+		}
+		ctx = huma.WithValue(ctx, workspaceKey{}, w)
+		ctx = httpapi.WithActor(ctx, authz.Actor{UserID: user.ID, WorkspaceID: w.ID, Role: w.Role})
+		next(ctx)
+	})
+	return group
+}

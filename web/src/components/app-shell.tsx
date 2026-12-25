@@ -1,0 +1,169 @@
+import { Folder01Icon, Home01Icon, Logout01Icon, Menu01Icon, UserIcon } from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useRef } from "react";
+import type { User, Workspace } from "../api/client";
+import { useSignOut } from "../session";
+import { BrandMark } from "./brand";
+import { Icon } from "./icon";
+
+const accountMenuId = "account-menu";
+
+type ShellProps = { user: User; workspace: Workspace; title: string; children: ReactNode };
+
+/** The frame around every page of a workspace. Entries appear once their page exists. */
+export function AppShell({ user, workspace, title, children }: ShellProps) {
+  return (
+    <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
+      <IconRail user={user} workspace={workspace} />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
+        <Header workspace={workspace} title={title} />
+        <MobileTopBar workspace={workspace} title={title} />
+        <div className="flex min-h-0 flex-1">
+          <Sidebar workspace={workspace} className="hidden border-r border-border md:flex" />
+          <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+        </div>
+      </div>
+      <TabBar workspace={workspace} />
+      <AccountMenu user={user} />
+    </div>
+  );
+}
+
+function IconRail({ user, workspace }: { user: User; workspace: Workspace }) {
+  return (
+    <nav aria-label="Main" className="hidden w-12 shrink-0 flex-col items-center gap-1.5 py-1 md:flex">
+      <Link to="/$slug" params={{ slug: workspace.slug }} aria-label="Pacetion home" className="mb-4 rounded-[10px]">
+        <BrandMark size={40} radius={10} />
+      </Link>
+      <Link
+        to="/$slug"
+        params={{ slug: workspace.slug }}
+        aria-label={workspace.name}
+        className="flex size-10 items-center justify-center rounded-[10px] border border-border bg-background text-info"
+      >
+        <Icon icon={Folder01Icon} size={18} />
+      </Link>
+      <button
+        type="button"
+        popoverTarget={accountMenuId}
+        aria-label={`Account of ${user.name}`}
+        className="flex size-10 items-center justify-center rounded-[10px]"
+      >
+        <span className="flex size-[26px] items-center justify-center rounded-full border border-border bg-background text-[10px] font-semibold text-muted-foreground">
+          {initials(user.name)}
+        </span>
+      </button>
+    </nav>
+  );
+}
+
+function Header({ workspace, title }: { workspace: Workspace; title: string }) {
+  return (
+    <header className="hidden h-[60px] shrink-0 items-center gap-1 border-b border-border px-4 text-[15px] md:flex">
+      <span className="truncate text-muted-foreground">{workspace.name}</span>
+      <span className="text-muted-foreground">/</span>
+      <span className="font-medium">{title}</span>
+    </header>
+  );
+}
+
+function Sidebar({ workspace, className }: { workspace: Workspace; className?: string }) {
+  return (
+    <nav aria-label={workspace.name} className={`w-56 shrink-0 flex-col gap-0.5 bg-background px-3 py-3.5 ${className ?? "flex"}`}>
+      <p className="flex h-8 items-center px-1 text-[16px] font-semibold">
+        <span className="truncate">{workspace.name}</span>
+      </p>
+      <Link
+        to="/$slug"
+        params={{ slug: workspace.slug }}
+        className="flex h-8 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent"
+      >
+        <Icon icon={Home01Icon} />
+        Home
+      </Link>
+    </nav>
+  );
+}
+
+function MobileTopBar({ workspace, title }: { workspace: Workspace; title: string }) {
+  const drawer = useRef<HTMLDialogElement>(null);
+  const close = () => drawer.current?.close();
+  return (
+    <header className="flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border px-2.5 md:hidden">
+      <button
+        type="button"
+        aria-label="Open navigation"
+        onClick={() => drawer.current?.showModal()}
+        className="flex size-9 items-center justify-center rounded-full hover:bg-accent"
+      >
+        <Icon icon={Menu01Icon} size={20} />
+      </button>
+      <span className="truncate text-[17px] font-semibold">{title}</span>
+      {/* A click on the dialog itself is a click on its backdrop; Escape closes it natively. */}
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
+      <dialog
+        ref={drawer}
+        aria-label="Navigation"
+        onClick={(event) => {
+          if (event.target === event.currentTarget || (event.target as Element).closest("a")) close();
+        }}
+        className="open:animate-sheet m-0 h-dvh max-h-none border-r border-border bg-background text-foreground backdrop:bg-overlay"
+      >
+        <Sidebar workspace={workspace} />
+      </dialog>
+    </header>
+  );
+}
+
+function TabBar({ workspace }: { workspace: Workspace }) {
+  const item = "flex flex-1 flex-col items-center gap-1 py-1 text-[10px] font-medium";
+  return (
+    <nav aria-label="Main" className="flex h-[84px] shrink-0 border-t border-border bg-background px-2 pt-2 pb-7 md:hidden">
+      <Link to="/$slug" params={{ slug: workspace.slug }} className={item}>
+        <Icon icon={Home01Icon} size={22} />
+        Home
+      </Link>
+      <button type="button" popoverTarget={accountMenuId} className={`${item} text-muted-foreground`}>
+        <Icon icon={UserIcon} size={22} />
+        Me
+      </button>
+    </nav>
+  );
+}
+
+function AccountMenu({ user }: { user: User }) {
+  const signOut = useSignOut();
+  return (
+    <div
+      id={accountMenuId}
+      popover="auto"
+      className="open:animate-menu inset-auto right-2 bottom-[92px] m-0 w-58 rounded-md border border-border bg-card p-1 text-foreground shadow-menu md:top-[120px] md:right-auto md:bottom-auto md:left-[60px]"
+    >
+      <div className="px-2 py-1.5">
+        <p className="truncate text-[13px] font-medium">{user.name}</p>
+        <p className="truncate text-[12px] text-muted-foreground">{user.email}</p>
+      </div>
+      <hr className="-mx-1 my-1 border-border" />
+      <button
+        type="button"
+        disabled={signOut.isPending}
+        onClick={() => signOut.mutate()}
+        className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[13px] text-destructive hover:bg-destructive-muted focus-visible:outline-offset-[-2px]"
+      >
+        <Icon icon={Logout01Icon} />
+        Log out
+      </button>
+      {signOut.isError && (
+        <p role="alert" className="px-2 py-1.5 text-[12px] text-destructive">
+          {signOut.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function initials(name: string) {
+  const words = name.trim().split(/\s+/);
+  const letters = words.length > 1 ? [words[0], words.at(-1)] : [words[0]];
+  return letters.map((word) => Array.from(word ?? "")[0]?.toUpperCase()).join("");
+}

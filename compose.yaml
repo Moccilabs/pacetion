@@ -1,0 +1,57 @@
+# Pacetion on one server. See README.md for the three steps to start it.
+name: pacetion
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pacetion_owner
+      POSTGRES_PASSWORD: ${PACETION_DB_OWNER_PASSWORD:?set it in .env, see README.md}
+      POSTGRES_DB: pacetion
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: during the first start PostgreSQL answers on its socket before it is ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pacetion_owner", "-d", "pacetion"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # Runs once before each start of the app, then exits.
+  migrate:
+    image: &image ${PACETION_IMAGE:-pacetion:local}
+    build: .
+    command: migrate
+    environment:
+      PACETION_OWNER_DATABASE_URL: postgres://pacetion_owner:${PACETION_DB_OWNER_PASSWORD}@postgres:5432/pacetion?sslmode=disable
+      PACETION_DATABASE_URL: &app-database postgres://pacetion_app:${PACETION_DB_APP_PASSWORD:?set it in .env, see README.md}@postgres:5432/pacetion?sslmode=disable
+      PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    image: *image
+    build: .
+    restart: unless-stopped
+    environment:
+      PACETION_BASE_URL: ${PACETION_BASE_URL:-}
+      PACETION_SECRET_KEY: ${PACETION_SECRET_KEY:-}
+      PACETION_INTERNAL_SECRET: ${PACETION_INTERNAL_SECRET:-}
+      PACETION_DATABASE_URL: *app-database
+      PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
+    ports:
+      - "${PACETION_PORT:-8080}:8080"
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres:

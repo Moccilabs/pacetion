@@ -1,0 +1,215 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"runtime"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/platform/config"
+	"github.com/Moccilabs/pacetion/internal/platform/db"
+	"github.com/Moccilabs/pacetion/internal/platform/event"
+	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
+	"github.com/Moccilabs/pacetion/internal/platform/version"
+	"github.com/Moccilabs/pacetion/internal/workspace"
+	"github.com/Moccilabs/pacetion/web"
+)
+
+const (
+	shutdownTimeout = 15 * time.Second
+	jobTimeout      = time.Minute
+)
+
+// consumers receive every event. Later modules add theirs here.
+var consumers []event.Consumer
+
+// app wires the modules together.
+type app struct {
+	cfg        config.App
+	log        *slog.Logger
+	pool       *pgxpool.Pool
+	db         *tenancy.DB
+	jobs       *river.Client[pgx.Tx]
+	withWorker bool
+
+	identity   *identity.Service
+	workspaces *workspace.Service
+}
+
+func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bool) (_ *app, err error) {
+	a := &app{cfg: cfg, log: log, withWorker: withWorker}
+	if a.pool, err = db.Open(ctx, cfg.DatabaseURL); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			a.pool.Close()
+		}
+	}()
+	a.db = tenancy.New(a.pool)
+	if a.jobs, err = a.newJobClient(); err != nil {
+		return nil, fmt.Errorf("prepare background jobs: %w", err)
+	}
+	if a.identity, err = identity.New(a.db); err != nil {
+		return nil, err
+	}
+	a.workspaces = workspace.New(a.db, event.NewPublisher(a.jobs))
+	return a, nil
+}
+
+func (a *app) close() { a.pool.Close() }
+
+// newJobClient returns a client that can queue jobs, and run them if this process works.
+func (a *app) newJobClient() (*river.Client[pgx.Tx], error) {
+	cfg := &river.Config{
+		// River logs every maintenance pass; only problems matter here.
+		Logger:     slog.New(minLevel{a.log.Handler(), slog.LevelWarn}),
+		Workers:    river.NewWorkers(),
+		JobTimeout: jobTimeout,
+		// Rebuilding indexes needs the table owner, which the app is not.
+		ReindexerSchedule: river.NeverSchedule(),
+	}
+	if err := errors.Join(event.AddWorkers(cfg.Workers, a.db, consumers), identity.AddJobs(cfg, a.db)); err != nil {
+		return nil, err
+	}
+	if a.withWorker {
+		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}}
+	} else {
+		cfg.PeriodicJobs = nil
+	}
+	return river.NewClient(riverpgxv5.New(a.pool), cfg)
+}
+
+// register adds the operations of all modules.
+func (a *app) register(api huma.API) {
+	var cookie httpapi.SessionCookie
+	if a.cfg.BaseURL != nil {
+		cookie = httpapi.NewSessionCookie(a.cfg.BaseURL)
+	}
+	authed := httpapi.RequireUser(api, cookie, a.identity.Authenticate)
+	a.registerInstance(api)
+	a.identity.Register(api, authed, cookie)
+	a.workspaces.Register(authed)
+}
+
+type instanceOutput struct {
+	Body instanceBody
+}
+
+type instanceBody struct {
+	Version       string   `json:"version" example:"0.1.0"`
+	Edition       string   `json:"edition" enum:"core,enterprise"`
+	Features      []string `json:"features" nullable:"false" doc:"Optional features that are on. Clients ignore names they do not know."`
+	SetupRequired bool     `json:"setup_required" doc:"Whether the first account still has to be created."`
+}
+
+func (a *app) registerInstance(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "get-instance", Method: http.MethodGet, Path: "/instance", Tags: []string{"Installation"},
+		Summary: "Get the server version and features",
+	}, func(ctx context.Context, _ *struct{}) (*instanceOutput, error) {
+		setupRequired, err := a.identity.SetupRequired(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &instanceOutput{Body: instanceBody{
+			Version: version.Version, Edition: edition, Features: []string{}, SetupRequired: setupRequired,
+		}}, nil
+	})
+}
+
+func (a *app) handler() http.Handler {
+	return httpapi.NewHandler(httpapi.Options{
+		BaseURL: a.cfg.BaseURL, Log: a.log, Healthy: a.db.Ping,
+		Web: httpapi.WebApp(web.Files()), Register: a.register,
+	})
+}
+
+// serve answers HTTP requests until ctx ends, then lets running requests and jobs finish.
+func (a *app) serve(ctx context.Context) error {
+	token, err := a.identity.IssueSetupToken(ctx)
+	if err != nil {
+		return err
+	}
+	if a.cfg.BaseURL.Scheme != "https" {
+		a.log.WarnContext(ctx, "PACETION_BASE_URL is not https: passwords and sessions travel unencrypted unless this is a local test")
+	}
+
+	server := &http.Server{
+		Addr: a.cfg.ListenAddr, Handler: a.handler(),
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
+		ErrorLog: slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+	}
+	failed := make(chan error, 1)
+	if a.withWorker {
+		if err := a.jobs.Start(context.WithoutCancel(ctx)); err != nil {
+			return fmt.Errorf("start background jobs: %w", err)
+		}
+	}
+	go func() { failed <- server.ListenAndServe() }()
+	a.log.InfoContext(ctx, "serving", "address", a.cfg.ListenAddr, "url", a.cfg.BaseURL.String(),
+		"version", version.Version, "edition", edition, "worker", a.withWorker)
+	if token != "" {
+		a.log.InfoContext(ctx, "no account exists yet: open the setup page and paste this token",
+			"setup_token", token, "setup_url", a.cfg.BaseURL.JoinPath("setup").String())
+	}
+
+	select {
+	case err = <-failed:
+		err = fmt.Errorf("serve http: %w", err)
+	case <-ctx.Done():
+		a.log.Info("shutting down")
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	return errors.Join(err, server.Shutdown(stopCtx), a.stopJobs(stopCtx))
+}
+
+// work runs background jobs until ctx ends.
+func (a *app) work(ctx context.Context) error {
+	if err := a.jobs.Start(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("start background jobs: %w", err)
+	}
+	a.log.InfoContext(ctx, "worker started", "version", version.Version, "edition", edition)
+	<-ctx.Done()
+	a.log.Info("shutting down")
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	return a.stopJobs(stopCtx)
+}
+
+func (a *app) stopJobs(ctx context.Context) error {
+	if !a.withWorker {
+		return nil
+	}
+	return a.jobs.Stop(ctx)
+}
+
+// minLevel raises the lowest level that a handler writes.
+type minLevel struct {
+	slog.Handler
+	level slog.Level
+}
+
+func (h minLevel) Enabled(ctx context.Context, level slog.Level) bool {
+	return level >= h.level && h.Handler.Enabled(ctx, level)
+}
+
+func (h minLevel) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return minLevel{h.Handler.WithAttrs(attrs), h.level}
+}
+
+func (h minLevel) WithGroup(name string) slog.Handler {
+	return minLevel{h.Handler.WithGroup(name), h.level}
+}

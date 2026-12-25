@@ -1,0 +1,105 @@
+package event
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
+)
+
+// Consumer reacts to events, for example by filling the inbox or calling a webhook.
+type Consumer struct {
+	// Name identifies the consumer in queued jobs, so it never changes.
+	Name string
+	// Handle runs inside the event's workspace. Its database changes and the job's
+	// completion commit together. Anything outside the database can run again after
+	// a failure, so it has to use the event ID to recognize repeats.
+	Handle func(ctx context.Context, tx pgx.Tx, e Event) error
+}
+
+type dispatchArgs struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	EventID     uuid.UUID `json:"event_id"`
+}
+
+func (dispatchArgs) Kind() string { return "event.dispatch" }
+
+type consumeArgs struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	EventID     uuid.UUID `json:"event_id"`
+	Consumer    string    `json:"consumer"`
+}
+
+func (consumeArgs) Kind() string { return "event.consume" }
+
+// AddWorkers registers the jobs that deliver events to the consumers.
+func AddWorkers(workers *river.Workers, db *tenancy.DB, consumers []Consumer) error {
+	byName := make(map[string]Consumer, len(consumers))
+	for _, c := range consumers {
+		if _, ok := byName[c.Name]; ok || c.Name == "" {
+			return fmt.Errorf("event: consumer name %q is empty or used twice", c.Name)
+		}
+		byName[c.Name] = c
+	}
+	return errors.Join(
+		river.AddWorkerSafely(workers, &dispatchWorker{db: db, consumers: consumers}),
+		river.AddWorkerSafely(workers, &consumeWorker{db: db, consumers: byName}),
+	)
+}
+
+type dispatchWorker struct {
+	river.WorkerDefaults[dispatchArgs]
+	db        *tenancy.DB
+	consumers []Consumer
+}
+
+func (w *dispatchWorker) Work(ctx context.Context, job *river.Job[dispatchArgs]) error {
+	if len(w.consumers) == 0 {
+		return nil
+	}
+	params := make([]river.InsertManyParams, len(w.consumers))
+	for i, c := range w.consumers {
+		params[i].Args = consumeArgs{WorkspaceID: job.Args.WorkspaceID, EventID: job.Args.EventID, Consumer: c.Name}
+	}
+	return w.db.InWorkspace(ctx, job.Args.WorkspaceID, func(tx pgx.Tx) error {
+		if _, err := river.ClientFromContext[pgx.Tx](ctx).InsertManyTx(ctx, tx, params); err != nil {
+			return err
+		}
+		// Completing in the same transaction means a retry never queues consumers twice.
+		_, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		return err
+	})
+}
+
+type consumeWorker struct {
+	river.WorkerDefaults[consumeArgs]
+	db        *tenancy.DB
+	consumers map[string]Consumer
+}
+
+func (w *consumeWorker) Work(ctx context.Context, job *river.Job[consumeArgs]) error {
+	consumer, ok := w.consumers[job.Args.Consumer]
+	if !ok {
+		return river.JobCancel(fmt.Errorf("consumer %q no longer exists", job.Args.Consumer))
+	}
+	return w.db.InWorkspace(ctx, job.Args.WorkspaceID, func(tx pgx.Tx) error {
+		e, err := load(ctx, tx, job.Args.EventID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return river.JobCancel(errors.New("the event is gone, together with its workspace"))
+		}
+		if err != nil {
+			return fmt.Errorf("load event: %w", err)
+		}
+		if err := consumer.Handle(ctx, tx, e); err != nil {
+			return err
+		}
+		_, err = river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		return err
+	})
+}

@@ -1,0 +1,17 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+const server = process.env.PACETION_DEV_SERVER ?? "http://127.0.0.1:8080";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  build: {
+    // Inlined assets would need data: URLs that the Content-Security-Policy refuses.
+    assetsInlineLimit: 0,
+    // Lists the licenses of everything in the bundle.
+    license: { fileName: "licenses.md" },
+  },
+  server: { proxy: { "/api": server } },
+  test: { environment: "jsdom", setupFiles: "src/test/setup.ts", restoreMocks: true },
+});

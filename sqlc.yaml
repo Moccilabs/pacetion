@@ -1,0 +1,32 @@
+version: "2"
+sql:
+  - name: identity
+    engine: postgresql
+    schema: migrations
+    queries: internal/identity/queries.sql
+    gen:
+      go:
+        package: store
+        out: internal/identity/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        # Shared by all modules through the YAML anchor.
+        overrides: &types
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: pg_catalog.interval
+            go_type: time.Duration
+  - name: workspace
+    engine: postgresql
+    schema: migrations
+    queries: internal/workspace/queries.sql
+    gen:
+      go:
+        package: store
+        out: internal/workspace/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true
+        overrides: *types

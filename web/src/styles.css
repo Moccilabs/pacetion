@@ -1,0 +1,224 @@
+@import "tailwindcss";
+
+/* Tokens from design/Dashboard.pen. Components use these names, never raw colors. */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --sidebar: #fafafa;
+  --canvas: #f4f4f5;
+  --ring: #a1a1aa;
+  --ring-glow: #a1a1aa80;
+  --destructive: #dc2626;
+  --destructive-muted: #fef2f2;
+  --destructive-glow: #dc262650;
+  --success: #16a34a;
+  --success-muted: #f0fdf4;
+  --warning: #d97706;
+  --info: #2563eb;
+  --info-muted: #eff6ff;
+  --violet: #8b5cf6;
+  --glow: #c7d2fee6;
+  --hover-overlay: #ffffff1a;
+  --overlay: #0000004d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: #0a0a0a;
+    --foreground: #fafafa;
+    --card: #171717;
+    --muted: #262626;
+    --muted-foreground: #a1a1aa;
+    --border: #ffffff1a;
+    --input: #ffffff26;
+    --primary: #e5e5e5;
+    --primary-foreground: #171717;
+    --accent: #262626;
+    --accent-foreground: #fafafa;
+    --sidebar: #171717;
+    --canvas: #000000;
+    --ring: #737373;
+    --ring-glow: #73737399;
+    --destructive: #f87171;
+    --destructive-muted: #ef44441f;
+    --destructive-glow: #f8717160;
+    --success: #4ade80;
+    --success-muted: #22c55e1f;
+    --warning: #fbbf24;
+    --info: #60a5fa;
+    --info-muted: #3b82f61f;
+    --violet: #a78bfa;
+    --glow: #6366f140;
+    --hover-overlay: #0000001f;
+    --overlay: #000000a6;
+  }
+}
+
+/* The same in light and dark. */
+:root {
+  --brand-from: #38bdf8;
+  --brand-to: #2563eb;
+  --on-brand: #ffffff;
+  --destructive-border: #ef444433;
+  --showcase: #0b1020;
+  --showcase-pink: #ec489966;
+  --showcase-indigo: #6366f1aa;
+  --shadow-control: 0 1px 2px #0000000d;
+  --shadow-menu: 0 4px 12px #0000001a;
+  --shadow-card: 0 12px 32px #0000000f, 0 1px 2px #0000000d;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-dropdown-open: 250ms;
+  --motion-panel-open: 400ms;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-canvas: var(--canvas);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-muted: var(--destructive-muted);
+  --color-destructive-border: var(--destructive-border);
+  --color-success: var(--success);
+  --color-success-muted: var(--success-muted);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-info-muted: var(--info-muted);
+  --color-violet: var(--violet);
+  --color-on-brand: var(--on-brand);
+  --color-overlay: var(--overlay);
+
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-control: var(--shadow-control);
+  --shadow-menu: var(--shadow-menu);
+  --shadow-card: var(--shadow-card);
+}
+
+@layer base {
+  html {
+    background: var(--background);
+    color: var(--foreground);
+    line-height: normal;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* The design gives every focused control the same ring. */
+  :where(a, button, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@utility control {
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--background);
+  box-shadow: var(--shadow-control);
+  &:focus-within {
+    border-color: var(--ring);
+    box-shadow: 0 0 6px var(--ring-glow);
+  }
+  &[data-invalid="true"] {
+    border-color: var(--destructive);
+    box-shadow: 0 0 6px var(--destructive-glow);
+  }
+}
+
+@utility bg-brand {
+  background-image: linear-gradient(180deg, var(--brand-from), var(--brand-to));
+}
+
+@utility bg-showcase {
+  background:
+    radial-gradient(ellipse 60% 50% at 10% 100%, var(--showcase-pink), transparent),
+    radial-gradient(ellipse 70% 55% at 90% 5%, var(--showcase-indigo), transparent), var(--showcase);
+}
+
+@utility bg-onboarding {
+  background: radial-gradient(ellipse 60% 45% at 50% 0%, var(--glow), transparent) var(--sidebar);
+}
+
+/* Lines every 48 px that fade out towards the edges. */
+@utility bg-error-grid {
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 55% 55% at 50% 45%, black, transparent 55%);
+  opacity: 0.6;
+}
+
+@utility bg-dots {
+  background-image: radial-gradient(circle, var(--border) 1px, transparent 1.2px);
+  background-size: 8px 8px;
+}
+
+@utility text-fade {
+  background: linear-gradient(180deg, var(--foreground) 20%, var(--ring) 100%) text;
+  color: transparent;
+}
+
+@utility animate-menu {
+  animation: menu-in var(--motion-dropdown-open) var(--motion-ease);
+}
+
+@utility animate-sheet {
+  animation: sheet-in var(--motion-panel-open) var(--motion-ease);
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    translate: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation-duration: 1ms !important;
+    /* Not a short duration: on every element that would delay inherited colors one level at a time. */
+    transition-property: none !important;
+  }
+}

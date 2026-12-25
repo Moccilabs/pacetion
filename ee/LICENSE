@@ -1,0 +1,12 @@
+Pacetion Enterprise License (placeholder)
+
+Copyright (c) 2026 Moccilabs. All rights reserved.
+
+This license covers the files in this directory (ee/) and, once it exists, in
+web/src/ee/. The GNU Affero General Public License in the LICENSE file at the
+root of this repository covers everything else.
+
+The final commercial terms are not published yet. Until they are, no permission
+is given to use, copy, change or distribute these files, except as an unchanged
+part of an official Pacetion image, where features in these files that need a
+license key stay off without one.
