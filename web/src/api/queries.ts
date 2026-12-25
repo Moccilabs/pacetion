@@ -72,7 +72,7 @@ function useAllPages<T>({ data, error, hasNextPage, isFetching, fetchNextPage }:
   useEffect(() => {
     if (hasNextPage && !isFetching && !error) void fetchNextPage();
   }, [hasNextPage, isFetching, error, fetchNextPage]);
-  return { items: data?.pages.flatMap((page) => page.items) ?? [], error, isComplete: data !== undefined && !hasNextPage };
+  return { pages: data?.pages, items: data?.pages.flatMap((page) => page.items) ?? [], error, isComplete: data !== undefined && !hasNextPage };
 }
 
 /** Every member of the workspace. */
@@ -80,6 +80,23 @@ export function useEveryone(slug: string) {
   const { items, ...rest } = useAllPages(useInfiniteQuery(membersQuery(slug, { search: "", role: "" })));
   return { members: items, ...rest };
 }
+
+const picturesQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "pictures", slug],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/pictures", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** The pictures of everyone in the workspace who has one. */
+export const usePictures = (slug: string) => useAllPages(useInfiniteQuery(picturesQuery(slug)));
+
+/** The size of the largest file that people can attach. Undefined until it is known. */
+export const useMaxFileSize = (): number | undefined => useQuery({ ...instanceQuery, staleTime: 60_000 }).data?.max_file_bytes;
 
 export const rolesQuery = (slug: string) =>
   queryOptions({
@@ -288,6 +305,20 @@ const workItemLinksQuery = (slug: string, id: string) =>
 
 /** All work items that one is linked to. */
 export const useWorkItemLinks = (slug: string, id: string) => useAllPages(useInfiniteQuery(workItemLinksQuery(slug, id)));
+
+const attachmentsQuery = (slug: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: [...workItemKey(slug, id), "attachments"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/attachments", { params: { path: { slug, item: id }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All files of a work item, without those in its comments. */
+export const useAttachments = (slug: string, id: string) => useAllPages(useInfiniteQuery(attachmentsQuery(slug, id)));
 
 type NeighborQuery = NonNullable<operations["get-work-item-neighbors"]["parameters"]["query"]>;
 

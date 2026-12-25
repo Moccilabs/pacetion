@@ -48,6 +48,9 @@ func runBackup(ctx context.Context, opts backupOptions, stdout io.Writer) error 
 	}
 	fmt.Fprintf(stdout, "Backup written and verified: %s (%d bytes, Pacetion %s, schema %d, %d files)\n%s\n",
 		res.Path, res.Size, res.Manifest.AppVersion, res.Manifest.SchemaVersion, res.Manifest.Files(), backup.KeyReminder)
+	if reminder := res.Manifest.S3Reminder(); reminder != "" {
+		fmt.Fprintln(stdout, reminder)
+	}
 	return nil
 }
 
@@ -100,6 +103,9 @@ func restoreSummary(m backup.Manifest, secretKey string) string {
 		content = fmt.Sprintf("schema %d, only the database: the local files stayed", m.SchemaVersion)
 	}
 	text := fmt.Sprintf("Restored the backup from %s (%s). You can start Pacetion now.\n", m.CreatedAt.Format(time.RFC3339), content)
+	if m.S3Files > 0 {
+		text += fmt.Sprintf("%d files are in S3 and were not in the backup. Start Pacetion with the same PACETION_S3_ variables, and restore the bucket if it has lost them.\n", m.S3Files)
+	}
 	if !m.MadeWith(secretKey) {
 		text += "PACETION_SECRET_KEY is not the key from the time of the backup: " + backup.WithoutKey + ".\n"
 	}

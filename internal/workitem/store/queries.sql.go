@@ -66,6 +66,28 @@ func (q *Queries) ArchiveItems(ctx context.Context, arg ArchiveItemsParams) ([]A
 	return items, nil
 }
 
+const attach = `-- name: Attach :exec
+INSERT INTO work_item_attachments (file_id, workspace_id, work_item_id, comment_id)
+SELECT unnest($1::uuid[]), $2, $3, $4
+`
+
+type AttachParams struct {
+	FileIds     []uuid.UUID
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	CommentID   *uuid.UUID
+}
+
+func (q *Queries) Attach(ctx context.Context, arg AttachParams) error {
+	_, err := q.db.Exec(ctx, attach,
+		arg.FileIds,
+		arg.WorkspaceID,
+		arg.WorkItemID,
+		arg.CommentID,
+	)
+	return err
+}
+
 const attachDocument = `-- name: AttachDocument :exec
 UPDATE work_items SET document_id = $1 WHERE workspace_id = $2 AND id = $3
 `
@@ -298,6 +320,28 @@ func (q *Queries) DeleteLink(ctx context.Context, arg DeleteLinkParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const getAttachment = `-- name: GetAttachment :one
+SELECT file_id, workspace_id, work_item_id, comment_id, created_at FROM work_item_attachments WHERE workspace_id = $1 AND file_id = $2
+`
+
+type GetAttachmentParams struct {
+	WorkspaceID uuid.UUID
+	FileID      uuid.UUID
+}
+
+func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (WorkItemAttachment, error) {
+	row := q.db.QueryRow(ctx, getAttachment, arg.WorkspaceID, arg.FileID)
+	var i WorkItemAttachment
+	err := row.Scan(
+		&i.FileID,
+		&i.WorkspaceID,
+		&i.WorkItemID,
+		&i.CommentID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getComment = `-- name: GetComment :one
 SELECT id, workspace_id, work_item_id, body, created_by, version, created_at, edited_at FROM work_item_comments WHERE workspace_id = $1 AND id = $2
 `
@@ -423,6 +467,35 @@ func (q *Queries) ListAssignees(ctx context.Context, arg ListAssigneesParams) ([
 	return items, nil
 }
 
+const listCommentFiles = `-- name: ListCommentFiles :many
+SELECT file_id FROM work_item_attachments WHERE workspace_id = $1 AND comment_id = $2 ORDER BY file_id
+`
+
+type ListCommentFilesParams struct {
+	WorkspaceID uuid.UUID
+	CommentID   *uuid.UUID
+}
+
+func (q *Queries) ListCommentFiles(ctx context.Context, arg ListCommentFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listCommentFiles, arg.WorkspaceID, arg.CommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var file_id uuid.UUID
+		if err := rows.Scan(&file_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItemLabels = `-- name: ListItemLabels :many
 SELECT work_item_id, label_id FROM work_item_labels
 WHERE workspace_id = $1 AND work_item_id = ANY ($2::uuid[])
@@ -530,6 +603,35 @@ func (q *Queries) ListMentions(ctx context.Context, arg ListMentionsParams) ([]u
 			return nil, err
 		}
 		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNeededFiles = `-- name: ListNeededFiles :many
+SELECT file_id FROM work_item_attachments WHERE workspace_id = $1 AND file_id = ANY ($2::uuid[])
+`
+
+type ListNeededFilesParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+func (q *Queries) ListNeededFiles(ctx context.Context, arg ListNeededFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listNeededFiles, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var file_id uuid.UUID
+		if err := rows.Scan(&file_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

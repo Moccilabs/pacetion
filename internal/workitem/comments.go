@@ -31,6 +31,7 @@ var (
 	errComment  = &huma.ErrorDetail{Location: "body.body", Message: "enter a comment"}
 	errMention  = &huma.ErrorDetail{Location: "body.body", Message: "mention only people who can see this project"}
 	errMentions = &huma.ErrorDetail{Location: "body.body", Message: "mention at most 50 people"}
+	errFiles    = &huma.ErrorDetail{Location: "body.attachment_ids", Message: "some of the files are not there any more, so attach them again"}
 	errEdited   = httpapi.NewProblem(http.StatusConflict, "version_conflict", "This comment has been changed in the meantime. Look at the latest version and try again.")
 )
 
@@ -38,7 +39,8 @@ var (
 type Comment struct {
 	store.WorkItemComment
 	Mentions []uuid.UUID          // in the order of their IDs
-	Names    map[uuid.UUID]string // of the mentioned people and the author
+	Names    map[uuid.UUID]string // of the mentioned people, the author and whoever uploaded files
+	Files    []Attachment
 }
 
 // mentioned returns the people in a text, each of them once.
@@ -84,21 +86,25 @@ func (s *Service) checkMentions(ctx context.Context, c command, projectID uuid.U
 	return nil
 }
 
-func (s *Service) viewComment(ctx context.Context, tx pgx.Tx, row store.WorkItemComment, mentions []uuid.UUID) (Comment, error) {
+func (s *Service) viewComment(ctx context.Context, c command, row store.WorkItemComment, mentions []uuid.UUID) (Comment, error) {
+	files, err := s.commentFiles(ctx, c, row.ID)
+	if err != nil {
+		return Comment{}, err
+	}
 	people := slices.Clone(mentions)
 	if row.CreatedBy != nil {
 		people = append(people, *row.CreatedBy)
 	}
-	names, err := s.users.Names(ctx, tx, people)
-	return Comment{WorkItemComment: row, Mentions: mentions, Names: names}, err
+	names, err := s.users.Names(ctx, c.tx, people)
+	return Comment{WorkItemComment: row, Mentions: mentions, Names: names, Files: files}, err
 }
 
 func commented(c command, t event.Type, changes map[string]event.Change) event.Event {
 	return changed(c.actor, c.rows[0].ProjectID, c.rows[0].ID, t, 0, changes)
 }
 
-// comment adds a comment to a work item.
-func (s *Service) comment(ctx context.Context, actor authz.Actor, ref, text string) (created Comment, err error) {
+// comment adds a comment to a work item, with files that the actor has uploaded for it.
+func (s *Service) comment(ctx context.Context, actor authz.Actor, ref, text string, files []uuid.UUID) (created Comment, err error) {
 	text, people, err := written(text)
 	if err != nil {
 		return created, err
@@ -123,10 +129,17 @@ func (s *Service) comment(ctx context.Context, actor authz.Actor, ref, text stri
 		if err := c.q.SetMentions(ctx, store.SetMentionsParams{WorkspaceID: item.WorkspaceID, CommentID: id, UserIds: people}); err != nil {
 			return err
 		}
-		if created, err = s.viewComment(ctx, c.tx, row, people); err != nil {
+		changes := map[string]event.Change{"comment_id": {New: id}, "mentioned_ids": {New: people}}
+		if len(files) > 0 {
+			if err := s.takeForComment(ctx, c, id, files); err != nil {
+				return err
+			}
+			changes["attachment_ids"] = event.Change{New: files}
+		}
+		if created, err = s.viewComment(ctx, c, row, people); err != nil {
 			return err
 		}
-		return s.events.Publish(ctx, c.tx, commented(c, event.CommentCreated, map[string]event.Change{"comment_id": {New: id}, "mentioned_ids": {New: people}}))
+		return s.events.Publish(ctx, c.tx, commented(c, event.CommentCreated, changes))
 	})
 	return created, err
 }
@@ -173,11 +186,11 @@ func (s *Service) editComment(ctx context.Context, actor authz.Actor, id uuid.UU
 	}
 	err = s.ownComment(ctx, actor, id, people, func(c command, stored store.WorkItemComment, before []uuid.UUID) error {
 		if text == stored.Body {
-			edited, err = s.viewComment(ctx, c.tx, stored, before)
+			edited, err = s.viewComment(ctx, c, stored, before)
 			return err
 		}
 		if version != stored.Version {
-			current, err := s.viewComment(ctx, c.tx, stored, before)
+			current, err := s.viewComment(ctx, c, stored, before)
 			if err != nil {
 				return err
 			}
@@ -195,7 +208,7 @@ func (s *Service) editComment(ctx context.Context, actor authz.Actor, id uuid.UU
 		if err := c.q.SetMentions(ctx, store.SetMentionsParams{WorkspaceID: stored.WorkspaceID, CommentID: id, UserIds: people}); err != nil {
 			return err
 		}
-		if edited, err = s.viewComment(ctx, c.tx, row, people); err != nil {
+		if edited, err = s.viewComment(ctx, c, row, people); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, c.tx, commented(c, event.CommentUpdated, map[string]event.Change{"comment_id": {Old: id, New: id}, "mentioned_ids": {Old: before, New: people}}))
@@ -203,9 +216,16 @@ func (s *Service) editComment(ctx context.Context, actor authz.Actor, id uuid.UU
 	return edited, err
 }
 
-// deleteComment removes the text and its mentions for good. The history only says that there was one.
+// deleteComment removes the text, its mentions and its files for good. The history only says that there was one.
 func (s *Service) deleteComment(ctx context.Context, actor authz.Actor, id uuid.UUID) error {
 	return s.ownComment(ctx, actor, id, nil, func(c command, stored store.WorkItemComment, _ []uuid.UUID) error {
+		files, err := c.q.ListCommentFiles(ctx, store.ListCommentFilesParams{WorkspaceID: stored.WorkspaceID, CommentID: &id})
+		if err != nil {
+			return err
+		}
+		if err := s.files.Remove(ctx, c.tx, stored.WorkspaceID, files...); err != nil {
+			return err
+		}
 		if err := c.q.DeleteComment(ctx, store.DeleteCommentParams{WorkspaceID: stored.WorkspaceID, ID: id}); err != nil {
 			return err
 		}
@@ -215,19 +235,21 @@ func (s *Service) deleteComment(ctx context.Context, actor authz.Actor, id uuid.
 
 // The activity in readmodel answers with the same fields.
 type commentBody struct {
-	ID        uuid.UUID        `json:"id"`
-	Body      string           `json:"body" doc:"Plain text. <@ID of a person> stands for someone in mentions."`
-	Mentions  []itemPersonBody `json:"mentions" nullable:"false" doc:"The people in the text, with the names that they have now."`
-	Author    *itemPersonBody  `json:"author,omitempty" doc:"Missing when the account is gone."`
-	CanEdit   bool             `json:"can_edit" doc:"Whether the signed-in user may change and delete it."`
-	Version   int32            `json:"version" doc:"Send it along when you change the comment."`
-	CreatedAt time.Time        `json:"created_at"`
-	EditedAt  *time.Time       `json:"edited_at,omitempty" doc:"Missing when it is as it was sent."`
+	ID          uuid.UUID        `json:"id"`
+	Body        string           `json:"body" doc:"Plain text. <@ID of a person> stands for someone in mentions."`
+	Mentions    []itemPersonBody `json:"mentions" nullable:"false" doc:"The people in the text, with the names that they have now."`
+	Attachments []attachmentBody `json:"attachments" nullable:"false"`
+	Author      *itemPersonBody  `json:"author,omitempty" doc:"Missing when the account is gone."`
+	CanEdit     bool             `json:"can_edit" doc:"Whether the signed-in user may change and delete it."`
+	Version     int32            `json:"version" doc:"Send it along when you change the comment."`
+	CreatedAt   time.Time        `json:"created_at"`
+	EditedAt    *time.Time       `json:"edited_at,omitempty" doc:"Missing when it is as it was sent."`
 }
 
 func toCommentBody(c Comment) commentBody {
 	body := commentBody{
 		ID: c.ID, Body: c.Body, Mentions: make([]itemPersonBody, len(c.Mentions)), CanEdit: true, Version: c.Version, CreatedAt: c.CreatedAt.UTC(),
+		Attachments: toAttachmentBodies(c.Files),
 	}
 	for n, id := range c.Mentions {
 		body.Mentions[n] = itemPersonBody{UserID: id, Name: c.Names[id]}
@@ -250,7 +272,10 @@ type CommentText struct {
 type createCommentInput struct {
 	Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	Item string `path:"item" maxLength:"200" example:"WEB-12" doc:"The ID of the work item, or its code."`
-	Body CommentText
+	Body struct {
+		CommentText
+		AttachmentIDs []uuid.UUID `json:"attachment_ids,omitempty" nullable:"false" maxItems:"20" uniqueItems:"true" doc:"Files that the signed-in user has uploaded for this work item with draft=true. Upload them again when the answer is 422."`
+	}
 }
 
 type updateCommentInput struct {
@@ -278,7 +303,7 @@ func (s *Service) registerComments(members huma.API) {
 		Summary: "Comment on a work item", Description: "For everyone who sees the project.",
 		DefaultStatus: http.StatusCreated, Errors: []int{http.StatusForbidden, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *createCommentInput) (*commentOutput, error) {
-		comment, err := s.comment(ctx, httpapi.CurrentActor(ctx), in.Item, in.Body.Body)
+		comment, err := s.comment(ctx, httpapi.CurrentActor(ctx), in.Item, in.Body.Body, in.Body.AttachmentIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -301,7 +326,7 @@ func (s *Service) registerComments(members huma.API) {
 
 	huma.Register(members, huma.Operation{
 		OperationID: "delete-comment", Method: http.MethodDelete, Path: "/comments/{comment}", Tags: tags,
-		Summary: "Delete a comment", Description: "Only for whoever wrote it. Its text is gone for good.",
+		Summary: "Delete a comment", Description: "Only for whoever wrote it. Its text and its files are gone for good.",
 		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusForbidden, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *oneCommentInput) (*struct{}, error) {
 		return nil, s.deleteComment(ctx, httpapi.CurrentActor(ctx), in.Comment)

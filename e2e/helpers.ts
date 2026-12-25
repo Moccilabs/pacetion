@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 export const password = "correct horse battery";
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
@@ -68,6 +68,41 @@ export async function signIn(page: Page, email: string, secret = password) {
   const answer = await page.request.post("/api/v1/auth/login", { data: { email, password: secret } });
   expect(answer.status()).toBe(200);
 }
+
+/** Drops files onto an element, as from a folder of the computer. */
+export async function dropFiles(page: Page, target: Locator, files: { name: string; type?: string; content: Buffer }[]) {
+  const transfer = await page.evaluateHandle(
+    (list) => {
+      const dropped = new DataTransfer();
+      for (const { name, type, content } of list) dropped.items.add(new File([Uint8Array.from(atob(content), (c) => c.charCodeAt(0))], name, { type }));
+      return dropped;
+    },
+    files.map(({ name, type = "", content }) => ({ name, type, content: content.toString("base64") })),
+  );
+  await target.dispatchEvent("dragover", { dataTransfer: transfer });
+  await target.dispatchEvent("drop", { dataTransfer: transfer });
+}
+
+/** A PNG file with a gradient. */
+export async function drawPicture(page: Page, width: number, height: number, from: string, to: string) {
+  const content = await page.evaluate(
+    ([w, h, first, last]) => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
+      const context = canvas.getContext("2d")!;
+      const gradient = context.createLinearGradient(0, 0, w, h);
+      gradient.addColorStop(0, first);
+      gradient.addColorStop(1, last);
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, w, h);
+      return canvas.toDataURL("image/png").split(",")[1]!;
+    },
+    [width, height, from, to] as const,
+  );
+  return Buffer.from(content, "base64");
+}
+
+/** Whether an image has arrived and could be read. */
+export const isShown = (image: Locator) => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0);
 
 /** Opens another browser. */
 export async function secondBrowser(page: Page, baseURL: string, options: { colorScheme?: "dark" | "light" } = {}) {

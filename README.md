@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, import them from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, import them from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -51,7 +51,7 @@ Copy the file to another server or disk, and keep it private: it is not encrypte
 - `PACETION_SECRET_KEY`. Keep a copy of it in another safe place, such as a password manager. Without this key, stored credentials in the backup cannot be read.
 - The rest of `.env`, and your reverse proxy with its certificates.
 - Exports of workspaces. After a restore on another server, make them again.
-- Files in an S3 bucket. Back up the bucket at its provider.
+- Files in [S3](#files), if you use it. The command says how many there are. Back up the bucket at its provider, for example with versioning.
 
 **Every day:** set `COMPOSE_PROFILES=backup` in `.env` and run `docker compose up -d`. This makes a backup every 24 hours, named `pacetion-daily-…`, and keeps the last 7. It never deletes other files in the folder. After a failure it keeps the old backups and tries again after five minutes. `docker compose logs backup` shows the result.
 
@@ -185,6 +185,19 @@ Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites and links for n
 
 The connection to the mail server is always encrypted: `smtp://` uses STARTTLS and fails if the server does not offer it, `smtps://` uses TLS from the start. Sign-in uses the user name and password from the URL. Write special characters in them percent-encoded, for example `%40` for `@`.
 
+### Files
+
+People attach files of up to 50 MB to work items and comments. `PACETION_MAX_FILE_MB` changes the limit. A reverse proxy can have a lower one: nginx refuses more than 1 MB unless you set `client_max_body_size`, for example to `50m`, and should pass uploads on at once with `proxy_request_buffering off`.
+
+The files are in `PACETION_DATA_DIR` on your server and in every [backup](#back-up). A file that is deleted disappears for people at once, and from the disk soon after. What an interrupted upload leaves is gone within a day.
+
+To keep them in S3 instead, set the `PACETION_S3_…` variables in `.env` and run `docker compose up -d`. Any server that speaks the S3 protocol works. Files from before stay on the disk and keep working. All files still go through Pacetion, which checks for every download whether the person may see it, so the bucket has to stay private.
+
+- Create the bucket first, for this installation alone: once a day, Pacetion deletes what it finds in the folder `files/` and does not know.
+- The key needs `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` for the objects, and `s3:ListBucket` and `s3:ListBucketMultipartUploads` for the bucket.
+- If the bucket cannot be reached, files cannot be opened or uploaded, and everything else works. The log says at the start whether the bucket can be used.
+- Do not remove the variables again while files are in the bucket: nobody could open those files any more.
+
 ### License
 
 Everything that this file describes is free, for any number of users. Paid features need a license key. The admin of the installation pastes it under **Settings > License**. Pacetion checks it on your server, without internet, and needs no restart.
@@ -204,6 +217,10 @@ Admins of the installation see a reminder 30 days before a license ends, and get
 | `PACETION_BACKUP_DIR` | migrate, backup | Optional, default `/backups`. In `.env`: the folder on the server, default `./backups` |
 | `PACETION_SMTP_URL` | app, worker | Optional mail server, for example `smtp://user:password@smtp.example.com:587` |
 | `PACETION_MAIL_FROM` | app, worker | Sender of all email, for example `Pacetion <pacetion@example.com>`. Required with `PACETION_SMTP_URL` |
+| `PACETION_MAX_FILE_MB` | app | Optional, default 50: the size of the largest attachment |
+| `PACETION_S3_ENDPOINT` | app, worker | Optional: where [files](#files) go instead of `PACETION_DATA_DIR`, for example `https://s3.eu-central-1.amazonaws.com` |
+| `PACETION_S3_BUCKET`, `PACETION_S3_ACCESS_KEY`, `PACETION_S3_SECRET_KEY` | app, worker | Required with `PACETION_S3_ENDPOINT` |
+| `PACETION_S3_REGION` | app, worker | Optional, default `us-east-1` |
 | `PACETION_LISTEN_ADDR` | app | Optional, default `:8080` |
 | `PACETION_LOG_LEVEL` | all | Optional: `debug`, `info`, `warn` or `error` |
 
@@ -232,7 +249,7 @@ A deleted workspace keeps its URL and its data for 90 days. After that, a daily 
 
 ## Take your data out
 
-An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
+An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
 
 Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 
@@ -243,10 +260,11 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 | Command | What it does |
 |---|---|
 | `make setup` | Installs the npm packages |
-| `make check` | Runs all checks and tests except the three below. It starts a PostgreSQL container for tests on port 55632 |
+| `make check` | Runs all checks and tests except the four below. It starts a PostgreSQL container for tests on port 55632 |
 | `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
+| `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
 | `make generate` | Updates the SQL code, `openapi.yaml`, `ee/openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
 
 For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173` and run `npm run dev` in `web/`.
@@ -256,7 +274,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 | Path | Content |
 |---|---|
 | `cmd/pacetion` | Commands, and the wiring between modules |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), HTTP, email |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |

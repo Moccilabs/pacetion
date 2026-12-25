@@ -23,6 +23,9 @@ import (
 // schemaLockID keeps commands apart that change the schema or need it to stand still.
 const schemaLockID = 7_223_849_110
 
+// filesLockID keeps the deletion of stored files apart from backups.
+const filesLockID = 7_223_849_111
+
 // ErrSchemaLocked says that another command holds the lock that TryLockSchema wants.
 var ErrSchemaLocked = errors.New("another migration, backup or restore is running")
 
@@ -70,15 +73,31 @@ func TryLockSchema(ctx context.Context, pool *pgxpool.Pool) (unlock func(), err 
 	return lockSchema(ctx, pool, "SELECT pg_try_advisory_lock($1)")
 }
 
+// ShareFiles keeps contents of files from being deleted until unlock is called, so that a backup
+// finds every file that its dump of the database mentions.
+func ShareFiles(ctx context.Context, pool *pgxpool.Pool) (unlock func(), err error) {
+	return lock(ctx, pool, "SELECT true FROM pg_advisory_lock_shared($1)", filesLockID)
+}
+
+// TryLockFiles returns whether contents of files may be deleted until tx ends.
+func TryLockFiles(ctx context.Context, tx pgx.Tx) (ok bool, err error) {
+	err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", filesLockID).Scan(&ok)
+	return ok, err
+}
+
 func lockSchema(ctx context.Context, pool *pgxpool.Pool, query string) (func(), error) {
+	return lock(ctx, pool, query, schemaLockID)
+}
+
+func lock(ctx context.Context, pool *pgxpool.Pool, query string, id int64) (func(), error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var locked bool
-	if err := conn.QueryRow(ctx, query, schemaLockID).Scan(&locked); err != nil {
+	if err := conn.QueryRow(ctx, query, id).Scan(&locked); err != nil {
 		conn.Release()
-		return nil, fmt.Errorf("take the migration lock: %w", err)
+		return nil, fmt.Errorf("take a lock for the whole installation: %w", err)
 	}
 	if !locked {
 		conn.Release()

@@ -1,6 +1,6 @@
 import { MoreHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, type Activity as Entry, ApiError, type Comment } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
 import { type ActivityFilter, activityQuery, workItemKey, workItemsKey } from "../../api/queries";
@@ -14,9 +14,11 @@ import { useToast } from "../../components/toast";
 import { shortTimeAgo, timeAgo } from "../../time";
 import { dayOf, plainDate, today } from "../work-items/view";
 import { CommentForm } from "./comment-form";
+import { CommentFiles, FileInput, UploadRow, useDrop } from "./files";
 import { entriesOf, HistoryLine } from "./history";
 import { type Draft, emptyDraft, partsOf, toBody, toDraft } from "./mentions";
 import { useUnsaved } from "./unsaved";
+import { useUploads } from "./uploads";
 
 type Place = { slug: string; project: string };
 type Props = { place: Place; id: string; timezone: string; readOnly: boolean };
@@ -45,20 +47,32 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
   const [draft, setDraft] = useState(emptyDraft);
   const [edited, setEdited] = useState<Edited>();
   const changed = useCommentsChanged(place);
+  const files = useUploads({ slug: place.slug, item: id, draft: true });
+  useUnsaved(files.uploads.length > 0, "files");
   useUnsaved(draft.text.trim() !== "" || (edited !== undefined && toBody(edited.draft) !== edited.comment.body));
 
   const send = useMutation({
-    mutationFn: async () => (await api.POST("/api/v1/workspaces/{slug}/work-items/{item}/comments", { params: { path: { slug: place.slug, item: id } }, body: { body: toBody(draft) } })).data!,
+    mutationFn: async () => {
+      const attached = files.uploads.flatMap(({ attachment }) => attachment?.id ?? []);
+      const body = { body: toBody(draft), ...(attached.length > 0 && { attachment_ids: attached }) };
+      return (await api.POST("/api/v1/workspaces/{slug}/work-items/{item}/comments", { params: { path: { slug: place.slug, item: id } }, body })).data!;
+    },
     onSuccess: async () => {
       setDraft(emptyDraft);
+      files.clear();
       if (show === "history") setShow("all"); // where it can be seen
       await changed();
     },
   });
   const hasDraft = draft.text.trim() !== "";
+  const missing = whatIsMissing(files, hasDraft);
+  const canSend = hasDraft && !missing && !readOnly;
   const sendDraft = () => {
-    if (!send.isPending && !readOnly && hasDraft) send.mutate();
+    if (!send.isPending && canSend) send.mutate();
   };
+  const input = useRef<HTMLInputElement>(null);
+  const attach = useRef<HTMLButtonElement>(null);
+  const { over, handlers } = useDrop(files, !readOnly && !send.isPending);
   const entries = query.data?.pages.flatMap((page) => page.items).toReversed();
 
   // A comment that is not there may also be among the earlier ones, or not be loaded yet.
@@ -134,11 +148,52 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
         ))}
       </ol>
       {entries?.length === 0 && <p className="text-[13px] text-muted-foreground">{show === "comments" ? "No comments yet." : "Nothing has happened yet."}</p>}
-      {(!readOnly || hasDraft) && (
-        <div className="flex flex-col gap-3.5 rounded-lg border border-border p-3.5 focus-within:border-ring">
+      {(!readOnly || hasDraft || files.uploads.length > 0) && (
+        <div className={`flex flex-col gap-3.5 rounded-lg border p-3.5 transition-colors duration-150 focus-within:border-ring ${over ? "border-ring bg-accent" : "border-border"}`} {...handlers}>
           {readOnly && <Archived />}
-          <CommentForm place={place} label="Comment" draft={draft} onChange={setDraft} onSend={sendDraft} pending={send.isPending} error={send.error}>
-            <Button type="submit" size="small" loading={send.isPending} disabled={!hasDraft || readOnly}>
+          <CommentForm
+            place={place}
+            label="Comment"
+            draft={draft}
+            onChange={setDraft}
+            onSend={sendDraft}
+            pending={send.isPending}
+            error={send.error}
+            files={
+              files.uploads.length > 0 && (
+                <ul aria-label="Files for the comment" className="flex flex-col gap-2.5">
+                  {files.uploads.map((upload) => (
+                    <UploadRow
+                      key={upload.id}
+                      compact
+                      upload={upload}
+                      disabled={send.isPending}
+                      onRetry={() => files.retry(upload)}
+                      onRemove={() => {
+                        files.remove(upload);
+                        attach.current?.focus(); // its own button is gone
+                      }}
+                    />
+                  ))}
+                </ul>
+              )
+            }
+            tools={
+              !readOnly && (
+                <>
+                  <FileInput input={input} onChoose={files.add} />
+                  <Button ref={attach} variant="ghost" size="small" disabled={send.isPending} onClick={() => input.current?.click()}>
+                    Attach files
+                  </Button>
+                </>
+              )
+            }
+          >
+            <output className="text-[12px] text-muted-foreground empty:sr-only">
+              {missing}
+              <span className="sr-only">{files.arrived}</span>
+            </output>
+            <Button type="submit" size="small" loading={send.isPending} disabled={!canSend}>
               Comment
             </Button>
           </CommentForm>
@@ -146,6 +201,16 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
       )}
     </section>
   );
+}
+
+const maxFiles = 20;
+
+/** Why files keep a comment from being sent. */
+function whatIsMissing({ uploads, isSending, hasFailed }: ReturnType<typeof useUploads>, hasText: boolean): string | undefined {
+  if (isSending) return "Wait until the files are uploaded.";
+  if (uploads.length > maxFiles) return `A comment takes up to ${maxFiles} files.`;
+  if (hasFailed) return "Remove the files that failed, or try again.";
+  return uploads.length > 0 && !hasText ? "Write something about the files." : undefined;
 }
 
 const Archived = () => (
@@ -292,8 +357,9 @@ function CommentBubble({ place, author, comment, edited, canEdit, readOnly, onEd
       ) : (
         <CommentText comment={comment} />
       )}
+      <CommentFiles slug={place.slug} files={comment.attachments} readOnly={readOnly} />
       {deleting && (
-        <Modal compact title="Delete this comment?" description="Its text is gone for everyone. The history keeps that there was one." onClose={() => setDeleting(false)}>
+        <Modal compact title="Delete this comment?" description={`Its text ${comment.attachments.length > 0 ? "and its files are" : "is"} gone for everyone. The history keeps that there was one.`} onClose={() => setDeleting(false)}>
           {remove.error && <Alert title="Couldn't delete the comment">{remove.error.message}</Alert>}
           <ModalActions>
             <Button variant="outline" onClick={() => setDeleting(false)}>

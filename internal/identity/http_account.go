@@ -72,6 +72,8 @@ func (s *Service) registerAccount(authed huma.API) {
 		return &userOutput{Body: toBody(user)}, nil
 	})
 
+	s.registerPicture(authed)
+
 	huma.Register(authed, huma.Operation{
 		OperationID: "change-password", Method: http.MethodPost, Path: "/me/password", Tags: tags,
 		Summary: "Change the password",

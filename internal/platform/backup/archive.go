@@ -48,9 +48,11 @@ type Manifest struct {
 	KeyFingerprint string    `json:"key_fingerprint"`
 	// DatabaseOnly says that the local files are not included, because an upgrade does not
 	// touch them. Such a backup only fits the database that DatabaseID names.
-	DatabaseOnly bool    `json:"database_only,omitempty"`
-	DatabaseID   string  `json:"database_id,omitempty"`
-	Entries      []Entry `json:"entries"`
+	DatabaseOnly bool   `json:"database_only,omitempty"`
+	DatabaseID   string `json:"database_id,omitempty"`
+	// S3Files is the number of files that people have uploaded to S3. They are not included.
+	S3Files int64   `json:"s3_files,omitempty"`
+	Entries []Entry `json:"entries"`
 }
 
 // Entry is one file in the archive.
@@ -126,6 +128,9 @@ func writeArchive(ctx context.Context, w io.Writer, m Manifest, dumpPath, dataDi
 	return errors.Join(tw.Close(), zw.Close())
 }
 
+// unfinished ends the names of files that are still being uploaded.
+const unfinished = ".part"
+
 // eachFile calls add for every local file.
 func eachFile(dataDir string, add func(name string, f fs.File) error) error {
 	root, err := os.OpenRoot(dataDir)
@@ -139,7 +144,7 @@ func eachFile(dataDir string, add func(name string, f fs.File) error) error {
 			return nil // no files yet, or deleted since the dump
 		case err != nil:
 			return err
-		case d.IsDir():
+		case d.IsDir() || d.Type().IsRegular() && strings.HasSuffix(name, unfinished):
 			return nil
 		case !d.Type().IsRegular() || !validName(name):
 			return fmt.Errorf("%q in the data folder is not a file that Pacetion stored", name)

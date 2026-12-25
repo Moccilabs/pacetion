@@ -51,11 +51,20 @@ type Sheet struct {
 	Rows func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, write func(cells ...Cell) error) error
 }
 
+// Files are what people have uploaded. Each becomes one file in a folder of its own.
+type Files struct {
+	Folder, About string
+	// Rows calls write for one file after the other, and returns what to say about those that are
+	// not there. Names can have folders.
+	Rows func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, write func(name string, at time.Time, content io.Reader) error) (missing []string, err error)
+}
+
 // Registry knows everything that belongs to a workspace.
 type Registry struct {
 	tables  map[string]Table
 	views   map[string]View
 	sheets  []Sheet
+	files   []Files
 	skipped map[string]string
 }
 
@@ -76,6 +85,9 @@ func (r *Registry) AddView(v View) { r.views[v.Name] = v }
 
 // AddSheet registers CSV files.
 func (r *Registry) AddSheet(s Sheet) { r.sheets = append(r.sheets, s) }
+
+// AddFiles registers a folder with files.
+func (r *Registry) AddFiles(f Files) { r.files = append(r.files, f) }
 
 // LeaveOut says why a table is not in the export.
 func (r *Registry) LeaveOut(table, reason string) { r.skipped[table] = reason }
@@ -125,8 +137,16 @@ func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceI
 			}
 		}
 	}
+	var missing []string
+	for _, f := range r.files {
+		some, err := z.folder(ctx, tx, f, workspaceID)
+		if err != nil {
+			return nil, err
+		}
+		missing = append(missing, some...)
+	}
 	files := z.files
-	if err := z.file("README.txt", func(w *bufio.Writer) (int, error) { return 0, r.writeReadme(w, at, files) }); err != nil {
+	if err := z.file("README.txt", func(w *bufio.Writer) (int, error) { return 0, r.writeReadme(w, at, files, missing) }); err != nil {
 		return nil, err
 	}
 	return counts, z.zip.Close()
@@ -213,6 +233,25 @@ func (a *archive) file(name string, write func(w *bufio.Writer) (rows int, err e
 	}
 	a.files = append(a.files, file{name, rows})
 	return nil
+}
+
+// folder adds what people have uploaded. That is mostly compressed already, so it stays as it is.
+func (a *archive) folder(ctx context.Context, tx pgx.Tx, f Files, workspaceID uuid.UUID) ([]string, error) {
+	count := 0
+	missing, err := f.Rows(ctx, tx, workspaceID, func(name string, at time.Time, content io.Reader) error {
+		entry, err := a.zip.CreateHeader(&zip.FileHeader{Name: f.Folder + "/" + name, Method: zip.Store, Modified: at})
+		if err != nil {
+			return err
+		}
+		count++
+		_, err = io.Copy(entry, content)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("export %s: %w", f.Folder, err)
+	}
+	a.files = append(a.files, file{f.Folder + "/", count})
+	return missing, nil
 }
 
 func (a *archive) sheet(ctx context.Context, tx pgx.Tx, folder string, s Sheet, workspaceID, projectID uuid.UUID) error {

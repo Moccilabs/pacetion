@@ -24,6 +24,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "comment":
       // Lists show how many there are.
       return { queries: [workItemsKey(slug, project), workItemKey(slug)] };
+    case "attachment":
+      return { queries: [workItemKey(slug)] };
     case "document":
       return { queries: [about("documents"), workItemKey(slug)] };
     case "project_status":
@@ -40,7 +42,7 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "export":
       return { queries: [about("exports")] };
     case "member":
-      return { queries: [about("members"), about("project")] };
+      return { queries: [about("members"), about("project"), about("pictures")] };
     case "invite":
       return { queries: [about("invites")] };
     case "join_link":

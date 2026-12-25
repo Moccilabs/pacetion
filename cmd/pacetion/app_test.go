@@ -30,6 +30,8 @@ func TestMain(m *testing.M) { dbtest.Main(m) }
 const (
 	password  = "correct horse battery"
 	secretKey = "test-secret-key-test-secret-key-test"
+	// maxFileBytes is the limit in tests that do not choose another one.
+	maxFileBytes = 1 << 20
 )
 
 // instance is a running Pacetion with its own database.
@@ -44,7 +46,7 @@ func start(t *testing.T, options ...func(*config.App)) *instance {
 	d := dbtest.New(t)
 	server := httptest.NewUnstartedServer(nil)
 	base := &url.URL{Scheme: "http", Host: server.Listener.Addr().String()}
-	cfg := config.App{BaseURL: base, DatabaseURL: d.AppURL(), SecretKey: secretKey, DataDir: t.TempDir()}
+	cfg := config.App{BaseURL: base, DatabaseURL: d.AppURL(), SecretKey: secretKey, DataDir: t.TempDir(), MaxFileBytes: maxFileBytes}
 	for _, option := range options {
 		option(&cfg)
 	}

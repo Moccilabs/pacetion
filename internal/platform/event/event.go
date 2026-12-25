@@ -89,10 +89,17 @@ const (
 	WorkItemUnlinked Type = "work_item.unlinked"
 
 	// The subject of these is the work item. comment_id says which comment it is, and
-	// mentioned_ids lists the people in it. The text is never part of an event.
+	// mentioned_ids lists the people in it. The text is never part of an event. attachment_ids
+	// lists the files that came with a new comment, if there are any.
 	CommentCreated Type = "comment.created"
 	CommentUpdated Type = "comment.updated"
 	CommentDeleted Type = "comment.deleted"
+
+	// AttachmentAdded and AttachmentRemoved are about one file on a work item: attachment_id, and
+	// file_name with the name that it has. comment_id says in which comment it was, if it was in
+	// one. A comment that is deleted takes its files along without events of their own.
+	AttachmentAdded   Type = "attachment.added"
+	AttachmentRemoved Type = "attachment.removed"
 
 	// DocumentUpdated is published for every time that someone saves a formatted text. The
 	// subject is what the text belongs to, such as a work item.

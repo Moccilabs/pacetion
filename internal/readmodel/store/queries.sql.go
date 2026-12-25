@@ -400,6 +400,121 @@ func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]L
 	return items, nil
 }
 
+const listAttachments = `-- name: ListAttachments :many
+SELECT f.id, f.name, f.size, f.content_type, f.created_by, COALESCE(u.name, '') AS uploader_name, f.created_at
+FROM work_item_attachments a
+JOIN files f ON f.workspace_id = a.workspace_id AND f.id = a.file_id
+LEFT JOIN users u ON u.id = f.created_by
+WHERE a.workspace_id = $1 AND a.work_item_id = $2 AND a.comment_id IS NULL AND a.file_id > $3::uuid
+ORDER BY a.file_id
+LIMIT $4::int
+`
+
+type ListAttachmentsParams struct {
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	After       uuid.UUID
+	MaxRows     int32
+}
+
+type ListAttachmentsRow struct {
+	ID           uuid.UUID
+	Name         string
+	Size         int64
+	ContentType  string
+	CreatedBy    *uuid.UUID
+	UploaderName string
+	CreatedAt    time.Time
+}
+
+// Those of the work item itself. Files in comments come with the comments.
+func (q *Queries) ListAttachments(ctx context.Context, arg ListAttachmentsParams) ([]ListAttachmentsRow, error) {
+	rows, err := q.db.Query(ctx, listAttachments,
+		arg.WorkspaceID,
+		arg.WorkItemID,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAttachmentsRow
+	for rows.Next() {
+		var i ListAttachmentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Size,
+			&i.ContentType,
+			&i.CreatedBy,
+			&i.UploaderName,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCommentAttachments = `-- name: ListCommentAttachments :many
+SELECT a.comment_id::uuid AS comment_id, f.id, f.name, f.size, f.content_type, f.created_by, COALESCE(u.name, '') AS uploader_name, f.created_at
+FROM work_item_attachments a
+JOIN files f ON f.workspace_id = a.workspace_id AND f.id = a.file_id
+LEFT JOIN users u ON u.id = f.created_by
+WHERE a.workspace_id = $1 AND a.comment_id = ANY ($2::uuid[])
+ORDER BY a.file_id
+`
+
+type ListCommentAttachmentsParams struct {
+	WorkspaceID uuid.UUID
+	CommentIds  []uuid.UUID
+}
+
+type ListCommentAttachmentsRow struct {
+	CommentID    uuid.UUID
+	ID           uuid.UUID
+	Name         string
+	Size         int64
+	ContentType  string
+	CreatedBy    *uuid.UUID
+	UploaderName string
+	CreatedAt    time.Time
+}
+
+func (q *Queries) ListCommentAttachments(ctx context.Context, arg ListCommentAttachmentsParams) ([]ListCommentAttachmentsRow, error) {
+	rows, err := q.db.Query(ctx, listCommentAttachments, arg.WorkspaceID, arg.CommentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCommentAttachmentsRow
+	for rows.Next() {
+		var i ListCommentAttachmentsRow
+		if err := rows.Scan(
+			&i.CommentID,
+			&i.ID,
+			&i.Name,
+			&i.Size,
+			&i.ContentType,
+			&i.CreatedBy,
+			&i.UploaderName,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommentMentions = `-- name: ListCommentMentions :many
 SELECT m.comment_id, u.id AS user_id, u.name
 FROM work_item_comment_mentions m JOIN users u ON u.id = m.user_id
@@ -954,6 +1069,70 @@ func (q *Queries) ListPeopleWithEmail(ctx context.Context, arg ListPeopleWithEma
 	for rows.Next() {
 		var i ListPeopleWithEmailRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPictures = `-- name: ListPictures :many
+SELECT u.id AS user_id, u.picture_id::uuid AS picture_id
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = $1 AND u.picture_id IS NOT NULL AND u.id > $2::uuid
+  AND ($3::uuid IS NULL OR u.picture_id = $3::uuid)
+  AND ($4::boolean OR u.id = $5::uuid OR EXISTS (
+    SELECT FROM projects p
+    WHERE p.workspace_id = m.workspace_id AND p.archived_at IS NULL AND p.id = ANY ($6::uuid[])
+      AND (m.role = ANY ($7::text[]) OR p.visibility = 'workspace' AND m.role = ANY ($8::text[])
+        OR p.lead_id = u.id OR EXISTS (
+          SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = u.id))))
+ORDER BY u.id
+LIMIT $9::int
+`
+
+type ListPicturesParams struct {
+	WorkspaceID uuid.UUID
+	After       uuid.UUID
+	Only        *uuid.UUID
+	Everyone    bool
+	Self        uuid.UUID
+	Projects    []uuid.UUID
+	AllRoles    []string
+	OpenRoles   []string
+	MaxRows     int32
+}
+
+type ListPicturesRow struct {
+	UserID    uuid.UUID
+	PictureID uuid.UUID
+}
+
+// The people in the workspace who have a picture. Those who may not see all members find only
+// themselves and the people of the projects that they see, with the same rules as ListProjectPeople.
+func (q *Queries) ListPictures(ctx context.Context, arg ListPicturesParams) ([]ListPicturesRow, error) {
+	rows, err := q.db.Query(ctx, listPictures,
+		arg.WorkspaceID,
+		arg.After,
+		arg.Only,
+		arg.Everyone,
+		arg.Self,
+		arg.Projects,
+		arg.AllRoles,
+		arg.OpenRoles,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPicturesRow
+	for rows.Next() {
+		var i ListPicturesRow
+		if err := rows.Scan(&i.UserID, &i.PictureID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

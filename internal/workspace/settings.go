@@ -242,7 +242,8 @@ func (purgeArgs) Kind() string { return "workspace.purge" }
 
 type purgeWorker struct {
 	river.WorkerDefaults[purgeArgs]
-	db *tenancy.DB
+	db    *tenancy.DB
+	files Files
 }
 
 func (w *purgeWorker) Timeout(*river.Job[purgeArgs]) time.Duration { return purgeTimeout }
@@ -252,7 +253,10 @@ func (w *purgeWorker) Work(ctx context.Context, job *river.Job[purgeArgs]) error
 	var purged int64
 	err := w.db.InWorkspace(ctx, id, func(tx pgx.Tx) (err error) {
 		purged, err = store.New(tx).PurgeWorkspace(ctx, store.PurgeWorkspaceParams{ID: id, Retention: retention})
-		return err
+		if err != nil || purged == 0 {
+			return err
+		}
+		return w.files.RemoveWorkspace(ctx, tx, id)
 	})
 	if err != nil {
 		return fmt.Errorf("purge workspace: %w", err)

@@ -23,6 +23,7 @@ export type WorkItemRef = components["schemas"]["WorkItemRefBody"];
 export type Activity = components["schemas"]["ActivityBody"];
 export type FieldChange = components["schemas"]["FieldChangeBody"];
 export type Comment = components["schemas"]["ActivityCommentBody"];
+export type Attachment = components["schemas"]["AttachmentBody"];
 export type StoredDocument = components["schemas"]["DocumentBody"];
 export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];

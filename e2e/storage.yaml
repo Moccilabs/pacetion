@@ -1,0 +1,10 @@
+# The network of the S3 server that e2e/storage.sh starts, and a database for the Go tests.
+services:
+  postgres:
+    ports: ["127.0.0.1::5432"]
+  app:
+    networks: [default, storage]
+networks:
+  storage:
+    external: true
+    name: ${E2E_STORAGE_NETWORK}

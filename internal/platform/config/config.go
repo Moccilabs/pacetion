@@ -7,6 +7,7 @@ import (
 	netmail "net/mail"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
@@ -22,7 +23,11 @@ type App struct {
 	InternalSecret string
 	DatabaseURL    string
 	// DataDir holds the local files, such as exports of workspaces.
-	DataDir    string
+	DataDir string
+	// MaxFileBytes is the size of the largest file that people can upload.
+	MaxFileBytes int64
+	// S3 is nil when uploaded files are in DataDir.
+	S3         *S3
 	ListenAddr string
 	LogLevel   slog.Level
 	// SMTP is nil when the installation sends no email.
@@ -35,6 +40,13 @@ type App struct {
 type SMTP struct {
 	URL  *url.URL
 	From netmail.Address
+}
+
+// S3 names the bucket for uploaded files.
+type S3 struct {
+	Endpoint             *url.URL
+	Region, Bucket       string
+	AccessKey, SecretKey string
 }
 
 // Migrate configures `migrate`.
@@ -138,6 +150,44 @@ func (r *reader) smtp() *SMTP {
 	return &SMTP{URL: u, From: *address}
 }
 
+// maxFileMB is as much as S3 takes in 10,000 parts of 5 MB.
+const maxFileMB = 48_000
+
+func (r *reader) maxFileBytes() int64 {
+	mb, err := strconv.ParseInt(r.optional("PACETION_MAX_FILE_MB", "50"), 10, 64)
+	if err != nil || mb < 1 || mb > maxFileMB {
+		r.problems = append(r.problems, fmt.Sprintf("PACETION_MAX_FILE_MB must be a whole number from 1 to %d", maxFileMB))
+	}
+	return mb << 20
+}
+
+func (r *reader) s3() *S3 {
+	const prefix = "PACETION_S3_"
+	needed := map[string]string{}
+	var missing []string
+	for _, name := range []string{"ENDPOINT", "BUCKET", "ACCESS_KEY", "SECRET_KEY"} {
+		if needed[name] = r.optional(prefix+name, ""); needed[name] == "" {
+			missing = append(missing, prefix+name)
+		}
+	}
+	if len(missing) == len(needed) {
+		return nil
+	}
+	if len(missing) > 0 {
+		r.problems = append(r.problems, "S3 also needs "+strings.Join(missing, ", ")+"; set all of them or none")
+		return nil
+	}
+	u, err := url.Parse(needed["ENDPOINT"])
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		r.problems = append(r.problems, "PACETION_S3_ENDPOINT must look like https://s3.eu-central-1.amazonaws.com, without the bucket")
+		return nil
+	}
+	return &S3{
+		Endpoint: &url.URL{Scheme: u.Scheme, Host: u.Host}, Region: r.optional(prefix+"REGION", "us-east-1"), Bucket: needed["BUCKET"],
+		AccessKey: needed["ACCESS_KEY"], SecretKey: needed["SECRET_KEY"],
+	}
+}
+
 func (r *reader) err() error {
 	var parts []string
 	if len(r.missing) > 0 {
@@ -164,6 +214,8 @@ func loadApp(getenv func(string) string) (App, error) {
 		ListenAddr:     getenv("PACETION_LISTEN_ADDR"),
 		LogLevel:       r.logLevel(),
 		SMTP:           r.smtp(),
+		MaxFileBytes:   r.maxFileBytes(),
+		S3:             r.s3(),
 		Getenv:         getenv,
 	}
 	if cfg.ListenAddr == "" {

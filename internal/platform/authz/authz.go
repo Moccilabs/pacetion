@@ -41,6 +41,10 @@ const (
 	CommentCreate Permission = "comment.create"
 	// CommentEdit allows changing and deleting comments. No role has it: it is for whoever wrote them.
 	CommentEdit Permission = "comment.edit"
+	// AttachmentCreate allows adding files to work items and to new comments.
+	AttachmentCreate Permission = "attachment.create"
+	// AttachmentDelete allows deleting files from work items and comments.
+	AttachmentDelete Permission = "attachment.delete"
 	// LabelManage allows changing the labels that all projects share.
 	LabelManage Permission = "label.manage"
 	// MemberView allows seeing who belongs to the workspace.
@@ -68,20 +72,20 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, LabelManage, MemberView, MemberManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
 
 var (
 	// projectGrants hold for everyone in the projects that they may see.
-	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate}
+	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, AttachmentCreate}
 	// leadGrants also hold for the lead of a project.
-	leadGrants = []Permission{ProjectManage, WorkItemArchive}
+	leadGrants = []Permission{ProjectManage, WorkItemArchive, AttachmentDelete}
 	// creatorGrants also hold for whoever created something, as long as they see its project.
-	creatorGrants = []Permission{WorkItemArchive, CommentEdit}
+	creatorGrants = []Permission{WorkItemArchive, CommentEdit, AttachmentDelete}
 )
 
 // Grants returns the permissions that a role has in the whole workspace. Clients use

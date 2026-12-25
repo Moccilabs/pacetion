@@ -23,4 +23,5 @@ type Workspace struct {
 	WeekStart   string
 	Version     int32
 	ArchivedAt  *time.Time
+	LogoID      *uuid.UUID
 }

@@ -133,3 +133,16 @@ WITH gone AS (
 INSERT INTO work_item_comment_mentions (workspace_id, comment_id, user_id)
 SELECT @workspace_id::uuid, @comment_id::uuid, unnest(sqlc.arg(user_ids)::uuid[])
 ON CONFLICT DO NOTHING;
+
+-- name: Attach :exec
+INSERT INTO work_item_attachments (file_id, workspace_id, work_item_id, comment_id)
+SELECT unnest(sqlc.arg(file_ids)::uuid[]), @workspace_id, @work_item_id, @comment_id;
+
+-- name: GetAttachment :one
+SELECT * FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_id = @file_id;
+
+-- name: ListCommentFiles :many
+SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND comment_id = @comment_id ORDER BY file_id;
+
+-- name: ListNeededFiles :many
+SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_id = ANY (sqlc.arg(ids)::uuid[]);

@@ -2,6 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: ".",
+  // Only e2e/storage.sh has what this one needs.
+  testIgnore: process.env.E2E_STORAGE ? [] : ["storage.spec.ts"],
   forbidOnly: Boolean(process.env.CI),
   // The tests share one installation and continue where the previous one stopped.
   workers: 1,

@@ -276,7 +276,7 @@ func (q *Queries) GetSetupToken(ctx context.Context) ([]byte, error) {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at FROM users WHERE id = $1
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id FROM users WHERE id = $1
 `
 
 type GetUserRow struct {
@@ -288,6 +288,7 @@ type GetUserRow struct {
 	Timezone          string
 	Theme             string
 	PasswordChangedAt time.Time
+	PictureID         *uuid.UUID
 }
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error) {
@@ -302,6 +303,7 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 		&i.Timezone,
 		&i.Theme,
 		&i.PasswordChangedAt,
+		&i.PictureID,
 	)
 	return i, err
 }
@@ -366,6 +368,30 @@ func (q *Queries) ListInstanceAdmins(ctx context.Context) ([]ListInstanceAdminsR
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNeededPictures = `-- name: ListNeededPictures :many
+SELECT picture_id::uuid FROM users WHERE picture_id = ANY ($1::uuid[])
+`
+
+func (q *Queries) ListNeededPictures(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listNeededPictures, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var picture_id uuid.UUID
+		if err := rows.Scan(&picture_id); err != nil {
+			return nil, err
+		}
+		items = append(items, picture_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -529,6 +555,17 @@ func (q *Queries) LockPasswordResets(ctx context.Context, email string) error {
 	return err
 }
 
+const lockPicture = `-- name: LockPicture :one
+SELECT picture_id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockPicture(ctx context.Context, id uuid.UUID) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockPicture, id)
+	var picture_id *uuid.UUID
+	err := row.Scan(&picture_id)
+	return picture_id, err
+}
+
 const lockSetup = `-- name: LockSetup :exec
 SELECT pg_advisory_xact_lock(hashtext('pacetion.setup'))
 `
@@ -605,6 +642,20 @@ type SetPasswordParams struct {
 
 func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) error {
 	_, err := q.db.Exec(ctx, setPassword, arg.PasswordHash, arg.ID)
+	return err
+}
+
+const setPicture = `-- name: SetPicture :exec
+UPDATE users SET picture_id = $1, updated_at = now() WHERE id = $2
+`
+
+type SetPictureParams struct {
+	PictureID *uuid.UUID
+	ID        uuid.UUID
+}
+
+func (q *Queries) SetPicture(ctx context.Context, arg SetPictureParams) error {
+	_, err := q.db.Exec(ctx, setPicture, arg.PictureID, arg.ID)
 	return err
 }
 

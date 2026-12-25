@@ -21,6 +21,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/workitem/store"
 )
@@ -66,11 +67,12 @@ type Service struct {
 	users    Users
 	projects Projects
 	texts    Texts
+	files    *storage.Store
 }
 
 // New returns the service.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, projects Projects, texts Texts) *Service {
-	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, projects: projects, texts: texts}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, projects Projects, texts Texts, files *storage.Store) *Service {
+	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, projects: projects, texts: texts, files: files}
 }
 
 const (

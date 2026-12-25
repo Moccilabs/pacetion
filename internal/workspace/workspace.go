@@ -17,6 +17,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/platform/timezone"
 	"github.com/Moccilabs/pacetion/internal/workspace/store"
@@ -53,11 +54,12 @@ type Service struct {
 	links    *Links
 	// sendsEmail tells whether new invites go out by email. Without it, people copy the links.
 	sendsEmail bool
+	files      *storage.Store
 }
 
 // New returns the service. jobs must know the jobs from AddJobs.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, projects Projects, links *Links, sendsEmail bool) *Service {
-	return &Service{db: db, jobs: jobs, events: event.NewPublisher(jobs), users: users, projects: projects, links: links, sendsEmail: sendsEmail}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, projects Projects, links *Links, sendsEmail bool, files *storage.Store) *Service {
+	return &Service{db: db, jobs: jobs, events: event.NewPublisher(jobs), users: users, projects: projects, links: links, sendsEmail: sendsEmail, files: files}
 }
 
 // Workspace is a workspace as one of its members sees it.
@@ -68,6 +70,7 @@ type Workspace struct {
 	Description string
 	Timezone    string // an IANA name
 	WeekStart   string
+	LogoID      *uuid.UUID
 	Version     int32 // of the settings
 	CreatedAt   time.Time
 	Role        authz.Role // of the member who asked
@@ -76,7 +79,7 @@ type Workspace struct {
 func fromRow(row store.Workspace, role authz.Role) Workspace {
 	return Workspace{
 		ID: row.ID, Name: row.Name, Slug: row.Slug, Description: row.Description, Timezone: row.Timezone,
-		WeekStart: row.WeekStart, Version: row.Version, CreatedAt: row.CreatedAt, Role: role,
+		WeekStart: row.WeekStart, LogoID: row.LogoID, Version: row.Version, CreatedAt: row.CreatedAt, Role: role,
 	}
 }
 
