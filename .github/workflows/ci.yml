@@ -89,7 +89,8 @@ jobs:
           name: e2e
           path: e2e/test-results
 
-  # Backup, restore on an empty server, and everything a restore has to refuse (AD-12).
+  # Backup, restore on an empty server, everything a restore has to refuse, and the tests
+  # of failed, interrupted and killed upgrades (AD-12).
   e2e-backup:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -99,3 +100,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make e2e-backup
+
+  # The steps in README.md: a failed upgrade, an upgrade from an old version, and back.
+  e2e-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the old version is a commit
+      - run: make e2e-upgrade

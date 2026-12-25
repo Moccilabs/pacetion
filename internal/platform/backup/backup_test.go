@@ -17,7 +17,12 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/dbtest"
 )
 
-func TestMain(m *testing.M) { dbtest.Main(m) }
+func TestMain(m *testing.M) {
+	if config := os.Getenv(helperVariable); config != "" {
+		os.Exit(helper(config))
+	}
+	dbtest.Main(m)
+}
 
 func scheduledAt(at time.Time) string {
 	return scheduledPrefix + at.UTC().Format(timeLayout) + ".tar.gz"
@@ -63,14 +68,14 @@ func TestPruneKeepsTheNewestAndEverythingElse(t *testing.T) {
 			want = append(want, name)
 		}
 	}
-	if err := prune(dir, 7); err != nil {
+	if err := prune(dir, scheduledName, 7); err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(want)
 	if got := names(t, dir); !slices.Equal(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
-	if err := prune(dir, 100); err != nil || !slices.Equal(names(t, dir), want) {
+	if err := prune(dir, scheduledName, 100); err != nil || !slices.Equal(names(t, dir), want) {
 		t.Errorf("pruned although there are fewer files: %v", err)
 	}
 }

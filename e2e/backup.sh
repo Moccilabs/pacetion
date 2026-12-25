@@ -6,6 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
+. e2e/lib.sh
 
 # This script deletes the volumes of its project, so it ignores COMPOSE_PROJECT_NAME.
 export COMPOSE_PROJECT_NAME="${E2E_PROJECT:-pacetion-e2e-backup}"
@@ -27,8 +28,6 @@ mkdir "$backups" "$work/server" "$work/next"
 api=$PACETION_BASE_URL/api/v1
 password="correct horse battery"
 
-remove_all() { docker compose --profile backup down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1; }
-
 cleanup() {
   status=$?
   trap - EXIT INT TERM
@@ -38,18 +37,12 @@ cleanup() {
     docker compose --profile backup logs --no-color --tail 50 || true
   fi
   remove_all || true
+  docker network rm "${COMPOSE_PROJECT_NAME}_offline" >/dev/null 2>&1 || true
   rm -rf "$work"
   exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-
-step() { printf '\n== %s\n' "$*"; }
-fail() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }
-same() { diff "$1" "$2" >&2 || fail "$3"; }
-
-sql() { docker compose exec -T postgres psql -U pacetion_owner -d pacetion -v ON_ERROR_STOP=1 -At; }
-in_data() { docker compose run --rm -T --no-deps --entrypoint sh backup -c "cd /var/lib/pacetion && $1"; }
 
 # pacetion runs a command in the backup container and shows and keeps what it prints.
 pacetion() {
@@ -60,16 +53,6 @@ pacetion() {
   return "$code"
 }
 next= # options that replace the binary by the next version
-
-# state prints the rows and a checksum of every table, and every local file with its owner.
-state() {
-  sql <<'SQL'
-SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(t::text, E''\n'' ORDER BY t::text), '''')) FROM public.%I t', relname, relname)
-FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') ORDER BY relname \gexec
-SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'pacetion%' ORDER BY 1;
-SQL
-  in_data 'find . -mindepth 1 -exec stat -c "%F %u %n" {} \; | sort; find . -type f -exec sha256sum {} \; | sort'
-}
 
 # refused checks that a restore fails with a message and changes nothing.
 refused() {
@@ -84,11 +67,6 @@ refused() {
 empty_server() {
   remove_all
   docker compose up --detach --wait postgres
-}
-
-sign_in() {
-  curl -fsS -o /dev/null -c "$work/cookies" -H 'Content-Type: application/json' \
-    -d "{\"email\":\"rafi@company.com\",\"password\":\"$password\"}" "$api/auth/login"
 }
 
 step "build the image, the tests and a next version with one more migration"
@@ -108,28 +86,23 @@ client=$(docker compose exec -T app pg_dump --version | sed 's/.* \([0-9]*\)\..*
 server=$(echo "SHOW server_version" | sql | cut -d. -f1)
 [ "$client" = "$server" ] || fail "the image has the client programs of PostgreSQL $client, the server is $server"
 
-step "tests that dump and restore, inside the image"
-docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" --volume "$work/next:/next:ro" --entrypoint /next/backup.test \
-  -e PACETION_TEST_IN_IMAGE=1 \
+step "tests that dump, restore and upgrade, inside the image and without internet"
+offline=${COMPOSE_PROJECT_NAME}_offline
+docker network create --internal "$offline" >/dev/null
+docker network connect --alias postgres "$offline" "$(docker compose ps -q postgres)"
+docker run --rm --network "$offline" --volume "$work/next:/next:ro" --entrypoint /next/backup.test \
+  --tmpfs /small:size=2m,uid=10001 -e PACETION_TEST_SMALL_DIR=/small -e PACETION_TEST_IN_IMAGE=1 \
   -e PACETION_TEST_DATABASE_URL="postgres://pacetion_owner:$PACETION_DB_OWNER_PASSWORD@postgres:5432/postgres?sslmode=disable" \
   "$PACETION_IMAGE" >"$work/tests" 2>&1 || { cat "$work/tests"; fail "tests in the image"; }
 tail -1 "$work/tests"
+docker network disconnect "$offline" "$(docker compose ps -q postgres)"
+docker network rm "$offline" >/dev/null
 
 step "fill the installation"
-token=$(docker compose logs --no-color --no-log-prefix app | sed -n 's/.*"setup_token":"\([^"]*\)".*/\1/p' | tail -1)
-curl -fsS -o /dev/null -c "$work/cookies" -H 'Content-Type: application/json' \
-  -d "{\"token\":\"$token\",\"name\":\"Rafi\",\"email\":\"rafi@company.com\",\"password\":\"$password\"}" "$api/setup"
+create_account
 cp "$work/cookies" "$work/old-cookies"
-create_workspace() {
-  curl -sS -o /dev/null -w '%{http_code}\n' -b "$work/cookies" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$1\",\"slug\":\"$1\"}" "$api/workspaces"
-}
 [ "$(create_workspace first)" = 201 ] || fail "cannot create a workspace"
-sql <<'SQL'
-INSERT INTO events (id, workspace_id, type, subject_type, subject_id, changes)
-SELECT gen_random_uuid(), w.id, 'test.filled', 'workspace', w.id, jsonb_build_object('text', repeat(md5(n::text), 10))
-FROM workspaces w, generate_series(1, 100000) n;
-SQL
+add_events
 docker compose exec -T app sh -c 'cd /var/lib/pacetion && mkdir -p files/01 files/02 &&
   head -c 3000000 /dev/urandom >files/01/large && printf "" >files/01/empty && printf "a\0b" >files/02/small'
 

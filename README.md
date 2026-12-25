@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people and manage their roles, and back up and restore the installation.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people and manage their roles, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -54,9 +54,79 @@ Copy the file to another server or disk, and keep it private: it is not encrypte
 
 **Every day:** set `COMPOSE_PROFILES=backup` in `.env` and run `docker compose up -d`. This makes a backup every 24 hours, named `pacetion-daily-…`, and keeps the last 7. It never deletes other files in the folder. After a failure it keeps the old backups and tries again after five minutes. `docker compose logs backup` shows the result.
 
+### Upgrade
+
+Pacetion makes a backup of the database before it changes the schema, and puts everything back if that fails. Run these steps in the folder with `compose.yaml`.
+
+1. Keep the version you have, so that you can go back to it:
+
+   ```sh
+   docker tag pacetion:local pacetion:previous
+   ```
+
+2. Get the new version. Pacetion keeps working in the meantime.
+
+   ```sh
+   git pull
+   docker compose build
+   ```
+
+   On a server without internet, load the new image and copy the new `compose.yaml` instead, as in [Restore on another server](#restore-on-another-server).
+
+3. Update the database:
+
+   ```sh
+   docker compose run --rm migrate
+   ```
+
+   If the new version changes the schema, this disconnects Pacetion, writes a file such as `pacetion-before-upgrade-20261225-030000Z.tar.gz` to `backups/`, and then makes the changes. People see errors until it is done. The newest 3 of these files are kept. They have only the database, because an upgrade does not touch local files.
+
+4. If step 3 succeeded, start the new version:
+
+   ```sh
+   docker compose up -d --wait
+   ```
+
+**If step 3 fails,** the database is as it was before, and the version you have works again by itself. The message names the migration that failed and the backup. Until there is a corrected version, make the old one the current one again, so that a later `docker compose up` does not start the new one:
+
+```sh
+docker tag pacetion:previous pacetion:local
+```
+
+| Message | What to do |
+|---|---|
+| Not enough disk space, or the disk is full | Free some space, or set `PACETION_BACKUP_DIR` in `.env` to a folder on another disk. Then repeat step 3 |
+| Pacetion is running or still connected | `docker compose stop app`, then repeat step 3 |
+| An earlier upgrade was interrupted | Nothing if it succeeds now. Otherwise solve the problem and repeat step 3 with the new version, or go back with the backup that the message names |
+| The database could not be put back | Repeat step 3, or go back with the backup that the message names |
+
+**If the server loses power or step 3 is killed,** Pacetion cannot connect to the database until you repeat step 3. It continues safely from where it stopped.
+
+**If you skip step 3,** `docker compose up -d` updates the database too, but Docker removes the old container first. After a failure nothing runs, although the database is as it was. Start the old version again:
+
+```sh
+docker tag pacetion:previous pacetion:local
+docker compose up -d --wait
+```
+
+With your own PostgreSQL, use a database that has only Pacetion in it, and let the owner role see and disconnect the app: `GRANT pg_read_all_stats, pg_signal_backend TO` the owner. Without both rights, stop the app before step 3.
+
+### Go back to the old version
+
+After an upgrade that succeeded, you can still return to the version and the data from before it. **Everything that people entered since the upgrade is lost.** Local files stay.
+
+```sh
+docker compose stop app
+docker tag pacetion:previous pacetion:local
+docker compose run --rm backup restore -replace pacetion-before-upgrade-20261225-030000Z.tar.gz
+docker compose up -d --wait
+```
+
+Use the file that step 3 of the upgrade named. If it named none, the schema did not change: leave out the line with `restore`. Such a file only fits the installation it was made of. To move to another server, use a file from [Back up](#back-up).
+
 ### Restore on another server
 
-A backup can only be restored into an empty installation, by the same or a newer version of Pacetion. Only restore files that you trust: a backup contains database commands.
+A backup can only be restored into an empty installation, by the same or a newer version of Pacetion. With `-replace`, it replaces what an installation has now: its data and, unless the backup has only the database, its local files. Only restore files that you trust: a backup contains database commands.
 
 1. On the new server, get the code and create `.env` as in step 1 of [Install](#install). Set `PACETION_SECRET_KEY` to the key of the old installation. The other secrets can be new.
 
@@ -84,17 +154,21 @@ A backup can only be restored into an empty installation, by the same or a newer
    docker compose up -d --wait
    ```
 
-If the restore is refused or fails, it says why and leaves the installation as it was. If it cannot put the database back after a failure, it says that too: then start again with empty volumes.
+If the restore is refused or fails, it says why and leaves the installation as it was. If it cannot put the database back after a failure, it says that too.
 
 | Message | What to do |
 |---|---|
 | Pacetion is running | `docker compose stop app`, then try again |
-| Already contains data or files | Use a new server, or another folder and `COMPOSE_PROJECT_NAME` |
+| Already contains data or files | Use a new server, or another folder and `COMPOSE_PROJECT_NAME`. To give up what is there now, add `-replace` |
+| Has only the database | The file is from before an upgrade. Use one from [Back up](#back-up) |
 | Damaged | Use another copy of the file |
 | The backup is newer | Install at least the version that the message names |
 | `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again, and open invites and join links end |
 
-If the server loses power or the restore is killed, start again with empty volumes.
+**If the server loses power, the restore is killed, or it cannot put the database back:**
+
+- With `-replace`, run the same command again. Never delete the volumes: they have the local files, and a file from before an upgrade only fits the database that is there.
+- Without `-replace`, the installation was empty before. Start again with empty volumes.
 
 With your own PostgreSQL instead of the one in `compose.yaml`, the owner role needs `BYPASSRLS` to read all workspaces, and the limited role needs the same name on both servers.
 
@@ -113,12 +187,12 @@ The connection to the mail server is always encrypted: `smtp://` uses STARTTLS a
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PACETION_BASE_URL` | app | Public address, for example `https://pacetion.example.com` |
-| `PACETION_SECRET_KEY` | app, backup, restore | Encrypts stored credentials and signs invite links, at least 32 characters. Back it up separately. Changing it ends all open invites and join links |
+| `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs invite links, at least 32 characters. Back it up separately. Changing it ends all open invites and join links |
 | `PACETION_INTERNAL_SECRET` | app | Authenticates internal services, at least 32 characters |
 | `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
 | `PACETION_OWNER_DATABASE_URL` | migrate, backup, restore | PostgreSQL URL of the role that owns the tables |
 | `PACETION_DATA_DIR` | backup, restore | Optional, default `/var/lib/pacetion`: local files |
-| `PACETION_BACKUP_DIR` | backup | Optional, default `/backups`. In `.env`: the folder on the server, default `./backups` |
+| `PACETION_BACKUP_DIR` | migrate, backup | Optional, default `/backups`. In `.env`: the folder on the server, default `./backups` |
 | `PACETION_SMTP_URL` | app, worker | Optional mail server, for example `smtp://user:password@smtp.example.com:587` |
 | `PACETION_MAIL_FROM` | app, worker | Sender of all email, for example `Pacetion <pacetion@example.com>`. Required with `PACETION_SMTP_URL` |
 | `PACETION_LISTEN_ADDR` | app | Optional, default `:8080` |
@@ -130,11 +204,11 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 
 | Command | What it does |
 |---|---|
-| `pacetion migrate` | Updates the database schema and the limited role, then exits |
+| `pacetion migrate` | Updates the database schema and the limited role, then exits. Before it changes an existing schema, it makes a backup, and it puts the database back after a failure |
 | `pacetion serve` | Serves the web app and API, and runs background jobs. `-worker=false` leaves the jobs to `worker` |
 | `pacetion worker` | Runs background jobs only |
 | `pacetion backup` | Writes one backup. `-every 24h -keep 7` repeats it and keeps the newest files |
-| `pacetion restore <file>` | Puts a backup into an empty installation. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
+| `pacetion restore <file>` | Puts a backup into an empty installation. `-replace` gives up what is in the installation now. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
 
 ## Develop
 
@@ -143,9 +217,10 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 | Command | What it does |
 |---|---|
 | `make setup` | Installs the npm packages |
-| `make check` | Runs all checks and tests except the two below. It starts a PostgreSQL container for tests on port 55632 |
+| `make check` | Runs all checks and tests except the three below. It starts a PostgreSQL container for tests on port 55632 |
 | `make e2e` | Builds the image, starts it with empty volumes and walks through the first run and an invite in a browser |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
+| `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make generate` | Updates the SQL code, `openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
 
 For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173` and run `npm run dev` in `web/`.

@@ -51,14 +51,31 @@ func runBackup(ctx context.Context, opts backupOptions, stdout io.Writer) error 
 	return nil
 }
 
-func runRestore(ctx context.Context, file string, acceptOtherKey bool, stdout, stderr io.Writer) error {
+func runMigrate(ctx context.Context, stdout io.Writer) error {
+	cfg, err := config.LoadMigrate()
+	if err != nil {
+		return err
+	}
+	return backup.Upgrade(ctx, backup.Installation{
+		OwnerDatabaseURL: cfg.OwnerDatabaseURL, DatabaseURL: cfg.DatabaseURL, SecretKey: cfg.SecretKey, BackupDir: cfg.BackupDir,
+		Log: newLogger(stdout, cfg.LogLevel),
+	})
+}
+
+type restoreOptions struct {
+	file           string
+	acceptOtherKey bool
+	replace        bool
+}
+
+func runRestore(ctx context.Context, opts restoreOptions, stdout, stderr io.Writer) error {
 	cfg, err := config.LoadRestore()
 	if err != nil {
 		return err
 	}
-	m, err := backup.Restore(ctx, file, backup.Target{
+	m, err := backup.Restore(ctx, opts.file, backup.Target{
 		OwnerDatabaseURL: cfg.OwnerDatabaseURL, DatabaseURL: cfg.DatabaseURL, SecretKey: cfg.SecretKey, DataDir: cfg.DataDir,
-		AcceptOtherKey: acceptOtherKey, Log: newLogger(stderr, cfg.LogLevel),
+		AcceptOtherKey: opts.acceptOtherKey, Replace: opts.replace, Log: newLogger(stderr, cfg.LogLevel),
 	})
 	if errors.Is(err, backup.ErrOtherKey) {
 		return fmt.Errorf("%w. Set the old key, or continue without it by adding -accept-other-key. In that case, %s. Nothing was changed", err, backup.WithoutKey)
@@ -78,8 +95,11 @@ func explainFailure(err error) error {
 }
 
 func restoreSummary(m backup.Manifest, secretKey string) string {
-	text := fmt.Sprintf("Restored the backup from %s (Pacetion %s, schema %d, %d files). You can start Pacetion now.\n",
-		m.CreatedAt.Format(time.RFC3339), m.AppVersion, m.SchemaVersion, m.Files())
+	content := fmt.Sprintf("Pacetion %s, schema %d, %d files", m.AppVersion, m.SchemaVersion, m.Files())
+	if m.DatabaseOnly {
+		content = fmt.Sprintf("schema %d, only the database: the local files stayed", m.SchemaVersion)
+	}
+	text := fmt.Sprintf("Restored the backup from %s (%s). You can start Pacetion now.\n", m.CreatedAt.Format(time.RFC3339), content)
 	if !m.MadeWith(secretKey) {
 		text += "PACETION_SECRET_KEY is not the key from the time of the backup: " + backup.WithoutKey + ".\n"
 	}

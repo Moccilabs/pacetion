@@ -90,36 +90,51 @@ func create(ctx context.Context, s Source, prefix string) (_ Result, err error) 
 		return Result{}, errors.New("the database has no Pacetion schema: run `pacetion migrate` first")
 	}
 
-	removeAbandoned(s.BackupDir)
-	temp, err := os.MkdirTemp(s.BackupDir, tempPrefix) // only readable for this user
+	temp, err := makeTemp(s.BackupDir)
 	if err != nil {
 		return Result{}, err
 	}
 	defer os.RemoveAll(temp)
-	keepOwner := func(path string) {
-		if uid, gid, ok := ownerToKeep(s.BackupDir); ok {
-			_ = os.Chown(path, uid, gid) // Some file systems have no owners. The backup is fine without.
-		}
-	}
-	keepOwner(temp) // so that the admin can delete what a killed backup leaves
-
-	m := Manifest{
+	return writeBackup(ctx, pg.dump, temp, s.DataDir, s.BackupDir, prefix, Manifest{
 		Format: archiveFormat, AppVersion: version.Version, SchemaVersion: schema,
 		CreatedAt: time.Now().UTC().Truncate(time.Second), KeyFingerprint: keyFingerprint(s.SecretKey),
+	})
+}
+
+// makeTemp creates the folder for unfinished files.
+func makeTemp(backupDir string) (string, error) {
+	removeAbandoned(backupDir)
+	temp, err := os.MkdirTemp(backupDir, tempPrefix) // only readable for this user
+	if err != nil {
+		return "", err
 	}
+	keepOwner(temp, backupDir) // so that the admin can delete what a killed backup leaves
+	return temp, nil
+}
+
+func keepOwner(path, backupDir string) {
+	if uid, gid, ok := ownerToKeep(backupDir); ok {
+		_ = os.Chown(path, uid, gid) // Some file systems have no owners. The backup is fine without.
+	}
+}
+
+func fileName(prefix string, at time.Time) string { return prefix + at.Format(timeLayout) + ".tar.gz" }
+
+// writeBackup makes the backup that m describes. The dump stays in temp.
+func writeBackup(ctx context.Context, dumpTo func(ctx context.Context, file string) error, temp, dataDir, backupDir, prefix string, m Manifest) (_ Result, err error) {
 	dump, archive := filepath.Join(temp, dumpName), filepath.Join(temp, "archive")
-	if err := pg.dump(ctx, dump); err != nil {
+	if err := dumpTo(ctx, dump); err != nil {
 		return Result{}, err
 	}
-	if err := writeFile(archive, func(w io.Writer) error { return writeArchive(ctx, w, m, dump, s.DataDir) }); err != nil {
+	if err := writeFile(archive, func(w io.Writer) error { return writeArchive(ctx, w, m, dump, dataDir) }); err != nil {
 		return Result{}, err
 	}
-	res := Result{Path: filepath.Join(s.BackupDir, prefix+m.CreatedAt.Format(timeLayout)+".tar.gz")}
+	res := Result{Path: filepath.Join(backupDir, fileName(prefix, m.CreatedAt))}
 	if res.Manifest, res.Size, err = verify(ctx, archive); err != nil {
 		return Result{}, fmt.Errorf("check the new backup: %w", err)
 	}
 
-	keepOwner(archive)
+	keepOwner(archive, backupDir)
 	if _, err := os.Lstat(res.Path); err == nil {
 		return Result{}, fmt.Errorf("%s already exists", res.Path)
 	}
@@ -244,11 +259,17 @@ func syncDir(dir string) error {
 	return errors.Join(err, d.Close())
 }
 
-// Scheduled backups have their own names, so that retention never deletes a backup that an
-// admin made by hand.
-const scheduledPrefix = "pacetion-daily-"
+// Scheduled backups and those before an upgrade have their own names, so that retention
+// never deletes a backup that an admin made by hand.
+const (
+	scheduledPrefix = "pacetion-daily-"
+	upgradePrefix   = "pacetion-before-upgrade-"
+)
 
-var scheduledName = regexp.MustCompile(`^` + scheduledPrefix + `(\d{8}-\d{6}Z)\.tar\.gz$`)
+var (
+	scheduledName = regexp.MustCompile(`^` + scheduledPrefix + `(\d{8}-\d{6}Z)\.tar\.gz$`)
+	upgradeName   = regexp.MustCompile(`^` + upgradePrefix + `(\d{8}-\d{6}Z)\.tar\.gz$`)
+)
 
 // Schedule makes a backup every interval and keeps the newest ones, until ctx ends. A
 // restart does not cause an extra backup.
@@ -273,7 +294,7 @@ func Schedule(ctx context.Context, s Source, every time.Duration, keep int, log 
 		}
 		log.InfoContext(ctx, "backup written", "file", res.Path, "bytes", res.Size)
 		log.WarnContext(ctx, KeyReminder)
-		if err := prune(s.BackupDir, keep); err != nil {
+		if err := prune(s.BackupDir, scheduledName, keep); err != nil {
 			log.ErrorContext(ctx, "cannot delete old backups", "error", err)
 		}
 		wait = untilNext(s.BackupDir, every, time.Now())
@@ -284,15 +305,15 @@ func Schedule(ctx context.Context, s Source, every time.Duration, keep int, log 
 const KeyReminder = "The backup does not contain PACETION_SECRET_KEY. Keep a copy of the key in another safe place: " +
 	"without it, stored credentials in the backup cannot be read."
 
-// scheduledBackups returns the names of the scheduled backups in dir, oldest first.
-func scheduledBackups(dir string) ([]string, error) {
+// backupsNamed returns the names of the backups in dir that match pattern, oldest first.
+func backupsNamed(dir string, pattern *regexp.Regexp) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
 	for _, e := range entries {
-		if e.Type().IsRegular() && scheduledName.MatchString(e.Name()) {
+		if e.Type().IsRegular() && pattern.MatchString(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -301,7 +322,7 @@ func scheduledBackups(dir string) ([]string, error) {
 }
 
 func untilNext(dir string, every time.Duration, now time.Time) time.Duration {
-	names, err := scheduledBackups(dir)
+	names, err := backupsNamed(dir, scheduledName)
 	if err != nil || len(names) == 0 {
 		return 0
 	}
@@ -312,14 +333,16 @@ func untilNext(dir string, every time.Duration, now time.Time) time.Duration {
 	return min(max(last.Add(every).Sub(now), 0), every)
 }
 
-// prune deletes all but the newest scheduled backups.
-func prune(dir string, keep int) error {
-	names, err := scheduledBackups(dir)
+// prune deletes all but the newest backups that match pattern. It never deletes those in spare.
+func prune(dir string, pattern *regexp.Regexp, keep int, spare ...string) error {
+	names, err := backupsNamed(dir, pattern)
 	if err != nil {
 		return err
 	}
 	for _, name := range names[:max(len(names)-keep, 0)] {
-		err = errors.Join(err, os.Remove(filepath.Join(dir, name)))
+		if !slices.Contains(spare, name) {
+			err = errors.Join(err, os.Remove(filepath.Join(dir, name)))
+		}
 	}
 	return err
 }

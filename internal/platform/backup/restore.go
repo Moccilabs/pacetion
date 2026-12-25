@@ -16,9 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Moccilabs/pacetion/internal/platform/db"
+	"github.com/Moccilabs/pacetion/migrations"
 )
 
-// Target is the empty installation that receives a backup.
+// Target is the installation that receives a backup. It has to be empty unless Replace is set.
 type Target struct {
 	OwnerDatabaseURL string
 	// DatabaseURL names the limited role, which Restore creates like `migrate` does.
@@ -27,14 +28,16 @@ type Target struct {
 	DataDir     string
 	// AcceptOtherKey continues although SecretKey is not the key from the time of the backup.
 	AcceptOtherKey bool
-	Log            *slog.Logger
+	// Replace gives up everything that is in the installation now.
+	Replace bool
+	Log     *slog.Logger
 }
 
 // ErrOtherKey says that PACETION_SECRET_KEY is not the key from the time of the backup.
 var ErrOtherKey = errors.New("PACETION_SECRET_KEY is not the key that this installation had at the time of the backup")
 
 // ErrNotUndone says that a restore failed and the database is not as it was before.
-var ErrNotUndone = errors.New("the database could not be put back either, so start again with an empty one")
+var ErrNotUndone = errors.New("the database could not be put back either")
 
 // WithoutKey says what a restore with another key costs.
 const WithoutKey = "credentials that Pacetion stored encrypted, such as integration tokens, API keys and two-factor secrets, " +
@@ -42,7 +45,10 @@ const WithoutKey = "credentials that Pacetion stored encrypted, such as integrat
 
 const stagingPrefix = ".restore-"
 
-// Restore puts a backup into an empty installation and updates its schema. If it returns
+// ErrDatabaseOnly says that a backup from before an upgrade does not fit the target.
+var ErrDatabaseOnly = errors.New("this backup was made before an upgrade and has only the database, without the local files")
+
+// Restore puts a backup into an installation and updates its schema. If it returns
 // an error other than ErrNotUndone, the installation is as it was before, with one possible
 // exception: a limited role that already existed can have the password from t.DatabaseURL,
 // which the configured app needs anyway.
@@ -79,15 +85,13 @@ func Restore(ctx context.Context, file string, t Target) (_ Manifest, err error)
 		return Manifest{}, err
 	}
 	defer unlock()
-	state, err := inspectTarget(ctx, pool, app, t.DataDir)
+	state, err := inspectTarget(ctx, pool, app, t)
 	if err != nil {
 		return Manifest{}, err
 	}
 
-	// Under the lock, so these are leftovers of a restore that was killed.
-	leftovers, _ := filepath.Glob(filepath.Join(t.DataDir, stagingPrefix+"*"))
-	for _, dir := range leftovers {
-		_ = os.RemoveAll(dir)
+	if err := removeStaging(t.DataDir); err != nil {
+		return Manifest{}, err
 	}
 	staging, err := os.MkdirTemp(t.DataDir, stagingPrefix)
 	if err != nil {
@@ -102,6 +106,11 @@ func Restore(ctx context.Context, file string, t Target) (_ Manifest, err error)
 	if err := checkVersion(m); err != nil {
 		return Manifest{}, err
 	}
+	if m.DatabaseOnly {
+		if err := checkSameDatabase(ctx, pool, m, t.Replace); err != nil {
+			return Manifest{}, err
+		}
+	}
 	if !m.MadeWith(t.SecretKey) {
 		if !t.AcceptOtherKey {
 			return Manifest{}, ErrOtherKey
@@ -113,24 +122,36 @@ func Restore(ctx context.Context, file string, t Target) (_ Manifest, err error)
 	}
 
 	// The migrations have their own transactions. If one fails after the data arrived, this
-	// copy of the empty installation puts the database back.
+	// copy of the installation puts the database back.
 	previous := filepath.Join(staging, "previous.dump")
-	if err := pg.dump(ctx, previous); err != nil {
+	if err := pg.dumpToPutBack(ctx, pool, previous); err != nil {
 		return Manifest{}, fmt.Errorf("save the state before the restore: %w", err)
 	}
-	before := "SET LOCAL lock_timeout = '30s';\n" + refuseData + state.createRole + ";\n"
+	before := "SET LOCAL lock_timeout = '30s';\n"
+	if !t.Replace {
+		before += refuseData
+	}
+	before += state.createRole + ";\n"
 	if state.hasSchema {
 		before += emptySchema
 	}
+	if t.Replace {
+		before += state.refuseApp // when the locks on the tables keep it from adding data
+	}
 	t.Log.InfoContext(ctx, "restoring", "created_at", m.CreatedAt, "app_version", m.AppVersion,
 		"schema", m.SchemaVersion, "files", m.Files())
-	if err := pg.load(ctx, before, filepath.Join(staging, dumpName), ""); err != nil {
+	// The app stays out until finish has run the migrations.
+	if err := pg.load(ctx, before, filepath.Join(staging, dumpName), app.LockOut()); err != nil {
 		return Manifest{}, err
 	}
 
 	if err := finish(ctx, pool, app, m, staging, t); err != nil {
-		if undoErr := pg.load(context.WithoutCancel(ctx), emptySchema, previous, state.dropRole); undoErr != nil {
-			err = fmt.Errorf("%w; %w: %w", err, ErrNotUndone, undoErr)
+		if undoErr := pg.load(context.WithoutCancel(ctx), emptySchema, previous, state.undoRole); undoErr != nil {
+			next := "Start again with empty volumes"
+			if t.Replace {
+				next = "Run the same command again. Do not delete the volumes: they have the local files"
+			}
+			err = fmt.Errorf("%w; %w: %w. %s", err, ErrNotUndone, undoErr, next)
 		}
 		return Manifest{}, err
 	}
@@ -145,11 +166,14 @@ func finish(ctx context.Context, pool *pgxpool.Pool, app db.AppRole, m Manifest,
 	} else if version != m.SchemaVersion {
 		return damaged("the manifest says schema %d but the database has schema %d", m.SchemaVersion, version)
 	}
-	if err := db.MigrateLocked(ctx, pool, app, t.Log); err != nil {
+	if err := db.MigrateLocked(ctx, pool, migrations.FS, app, t.Log); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if m.DatabaseOnly {
+		return nil // the local files stay
 	}
 	return moveFiles(staging, t.DataDir)
 }
@@ -157,8 +181,9 @@ func finish(ctx context.Context, pool *pgxpool.Pool, app db.AppRole, m Manifest,
 // targetState is what Restore has to know about the installation it replaces.
 type targetState struct {
 	hasSchema  bool   // `migrate` ran before
+	refuseApp  string // SQL that fails when the app is connected
 	createRole string // SQL that prepares the limited role
-	dropRole   string // SQL that removes it again, if it is new
+	undoRole   string // SQL that removes it again, or lets it log in only if it could before
 }
 
 // ownTables selects the tables in the schema that no PostgreSQL extension brought along.
@@ -201,10 +226,30 @@ GRANT USAGE ON SCHEMA public TO PUBLIC;
 COMMENT ON SCHEMA public IS 'standard public schema';
 `
 
-const onlyEmpty = "a backup can only be restored into an empty installation"
+const (
+	onlyEmpty = "a backup can only be restored into an empty installation"
+	stopFirst = "Pacetion is running and connected to this database: stop it first"
+)
 
-// inspectTarget refuses an installation that is in use. It changes nothing.
-func inspectTarget(ctx context.Context, pool *pgxpool.Pool, app db.AppRole, dataDir string) (state targetState, err error) {
+// checkSameDatabase refuses a backup without local files, unless it goes back to the
+// database that it came from: elsewhere, the files would be missing.
+func checkSameDatabase(ctx context.Context, pool *pgxpool.Pool, m Manifest, replace bool) error {
+	if !replace {
+		return fmt.Errorf("%w: it can only replace the database it was made of, with -replace", ErrDatabaseOnly)
+	}
+	id, err := databaseID(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if id != m.DatabaseID {
+		return fmt.Errorf("%w: it belongs to another installation. Use a backup made by `pacetion backup`", ErrDatabaseOnly)
+	}
+	return nil
+}
+
+// inspectTarget refuses an installation that is in use or, unless t.Replace is set, not
+// empty. It changes nothing.
+func inspectTarget(ctx context.Context, pool *pgxpool.Pool, app db.AppRole, t Target) (state targetState, err error) {
 	if err := checkOwner(ctx, pool); err != nil {
 		return state, err
 	}
@@ -233,33 +278,60 @@ func inspectTarget(ctx context.Context, pool *pgxpool.Pool, app db.AppRole, data
 		return state, fmt.Errorf("look for a running app: %w", err)
 	}
 	if connections > 0 {
-		return state, fmt.Errorf("Pacetion is running and connected to this database: stop it first; %s", onlyEmpty)
+		return state, errors.New(stopFirst)
 	}
-	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '30s'"); err != nil {
-		return state, err
-	}
-	if _, err := tx.Exec(ctx, refuseData); err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "P0001" { // RAISE EXCEPTION
-			return state, fmt.Errorf("%s: %s", pgErr.Message, onlyEmpty)
+	if !t.Replace {
+		if err := checkEmpty(ctx, tx, t.DataDir); err != nil {
+			return state, err
 		}
-		return state, fmt.Errorf("look for data: %w", err)
+	}
+	err = tx.QueryRow(ctx, `SELECT format('
+		DO $refuse$ BEGIN
+			IF EXISTS (SELECT FROM pg_catalog.pg_stat_activity WHERE datname = current_database() AND usename = %L) THEN
+				RAISE EXCEPTION %L;
+			END IF;
+		END $refuse$;', $1::text, $2::text)`, app.Name, stopFirst).Scan(&state.refuseApp)
+	if err != nil {
+		return state, fmt.Errorf("quote role: %w", err)
 	}
 	var exists bool
 	if state.createRole, exists, err = app.Statement(ctx, tx); err != nil {
 		return state, err
 	}
-	if !exists {
-		state.dropRole = "DROP ROLE " + pgx.Identifier{app.Name}.Sanitize() + ";"
-	}
-
-	hasFiles, err := containsFiles(filepath.Join(dataDir, filesDir))
-	if err != nil {
+	locked, err := app.LockedOut(ctx, pool)
+	switch {
+	case err != nil:
 		return state, err
-	}
-	if hasFiles {
-		return state, fmt.Errorf("the folder %s already contains files: %s", filepath.Join(dataDir, filesDir), onlyEmpty)
+	case !exists:
+		state.undoRole = "DROP ROLE " + pgx.Identifier{app.Name}.Sanitize() + ";"
+	case locked:
+		state.undoRole = app.LockOut()
+	default:
+		state.undoRole = app.LetIn()
 	}
 	return state, nil
+}
+
+// checkEmpty fails when there is data or a file.
+func checkEmpty(ctx context.Context, tx pgx.Tx, dataDir string) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '30s'"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, refuseData); err != nil {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "P0001" { // RAISE EXCEPTION
+			return fmt.Errorf("%s: %s", pgErr.Message, onlyEmpty)
+		}
+		return fmt.Errorf("look for data: %w", err)
+	}
+	files := filepath.Join(dataDir, filesDir)
+	hasFiles, err := containsFiles(files)
+	if err != nil {
+		return err
+	}
+	if hasFiles {
+		return fmt.Errorf("the folder %s already contains files: %s", files, onlyEmpty)
+	}
+	return nil
 }
 
 func containsFiles(dir string) (bool, error) {
@@ -322,26 +394,52 @@ func giveToOwner(files, dataDir string) error {
 	})
 }
 
-// moveFiles puts the unpacked files in their place with one rename, or changes nothing.
-func moveFiles(staging, dataDir string) error {
-	from, to, previous := filepath.Join(staging, filesDir), filepath.Join(dataDir, filesDir), filepath.Join(staging, "previous-files")
-	if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
-		return nil // the backup has no files
+// removeStaging deletes what killed restores left behind. The caller holds the lock, so no
+// restore is running. If the kill was between the two renames of moveFiles, the old files
+// go back first: this restore can fail, or be one that keeps them.
+func removeStaging(dataDir string) error {
+	leftovers, _ := filepath.Glob(filepath.Join(dataDir, stagingPrefix+"*"))
+	for _, dir := range leftovers {
+		to := filepath.Join(dataDir, filesDir)
+		if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
+			if err := os.Rename(filepath.Join(dir, previousFiles), to); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		_ = os.RemoveAll(dir)
 	}
-	hadFolder := true
-	if err := os.Rename(to, previous); errors.Is(err, fs.ErrNotExist) {
-		hadFolder = false
-	} else if err != nil {
+	return nil
+}
+
+// previousFiles is the name of the replaced files in the staging folder.
+const previousFiles = "previous-files"
+
+// moveFiles replaces the local files by the unpacked ones, or changes nothing. A backup
+// without files leaves none.
+func moveFiles(staging, dataDir string) error {
+	from, to, previous := filepath.Join(staging, filesDir), filepath.Join(dataDir, filesDir), filepath.Join(staging, previousFiles)
+	// move tells whether there was something to move.
+	move := func(from, to string) (bool, error) {
+		err := os.Rename(from, to)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	hadOld, err := move(to, previous)
+	if err != nil {
 		return err
 	}
-	err := os.Rename(from, to)
+	hasNew, err := move(from, to)
 	if err == nil {
 		if err = syncDir(dataDir); err == nil {
 			return nil
 		}
+	}
+	if hasNew {
 		err = errors.Join(err, os.Rename(to, from))
 	}
-	if hadFolder {
+	if hadOld {
 		err = errors.Join(err, os.Rename(previous, to))
 	}
 	return err

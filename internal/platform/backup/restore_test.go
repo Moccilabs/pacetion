@@ -128,7 +128,12 @@ func state(t *testing.T, d dbtest.Database, dataDir, appURL string) string {
 		UNION ALL SELECT format('policy %s %s %s', tablename, policyname, qual) FROM pg_policies
 		UNION ALL SELECT format('constraint %s %s', conname, pg_get_constraintdef(oid)) FROM pg_constraint WHERE connamespace = 'public'::regnamespace
 		UNION ALL SELECT format('function %s', oid::regprocedure) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-		UNION ALL SELECT format('role %s %s', rolname, rolbypassrls) FROM pg_roles WHERE rolname = $1
+		UNION ALL SELECT format('index %s', indexdef) FROM pg_indexes WHERE schemaname = 'public'
+		UNION ALL SELECT format('sequence %s %s', sequencename, last_value) FROM pg_sequences WHERE schemaname = 'public'
+		UNION ALL SELECT format('comment %s %s', relname, obj_description(oid, 'pg_class')) FROM pg_class
+			WHERE relnamespace = 'public'::regnamespace AND obj_description(oid, 'pg_class') IS NOT NULL
+		UNION ALL SELECT format('extension %s', extname) FROM pg_extension
+		UNION ALL SELECT format('role %s %s %s', rolname, rolbypassrls, rolcanlogin) FROM pg_roles WHERE rolname = $1
 		ORDER BY 1`, app.Name)
 	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
@@ -217,16 +222,15 @@ func TestRestore(t *testing.T) {
 	}
 }
 
-// The owner in a managed database is often no superuser. BYPASSRLS is enough.
-func TestOwnerWithoutSuperuser(t *testing.T) {
-	t.Parallel()
-	needClient(t)
-	from, to := dbtest.NewEmpty(t), dbtest.NewEmpty(t)
+// limitedOwner makes a role that is no superuser the owner of the databases. The app role
+// does not exist yet; both disappear when the test ends.
+func limitedOwner(t *testing.T, databases ...dbtest.Database) (owner, app string) {
+	t.Helper()
 	suffix := strings.ToLower(rand.Text()[:10])
-	owner, app := "owner_"+suffix, "limited_"+suffix
-	execute(t, from.OwnerURL(), "CREATE ROLE "+owner+" LOGIN CREATEROLE PASSWORD 'x'")
+	owner, app = "owner_"+suffix, "limited_"+suffix
+	execute(t, databases[0].OwnerURL(), "CREATE ROLE "+owner+" LOGIN CREATEROLE PASSWORD 'x'")
 	t.Cleanup(func() {
-		for _, d := range []dbtest.Database{from, to} {
+		for _, d := range databases {
 			conn, err := pgx.Connect(context.Background(), d.OwnerURL())
 			if err != nil {
 				t.Error(err)
@@ -236,7 +240,7 @@ func TestOwnerWithoutSuperuser(t *testing.T) {
 			_, _ = conn.Exec(context.Background(), "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO CURRENT_USER', current_database()); END $$")
 			conn.Close(context.Background())
 		}
-		conn, err := pgx.Connect(context.Background(), from.OwnerURL())
+		conn, err := pgx.Connect(context.Background(), databases[0].OwnerURL())
 		if err != nil {
 			t.Error(err)
 			return
@@ -246,9 +250,18 @@ func TestOwnerWithoutSuperuser(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	for _, d := range []dbtest.Database{from, to} {
+	for _, d := range databases {
 		execute(t, d.OwnerURL(), "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO "+owner+"', current_database()); END $$")
 	}
+	return owner, app
+}
+
+// The owner in a managed database is often no superuser. BYPASSRLS is enough.
+func TestOwnerWithoutSuperuser(t *testing.T) {
+	t.Parallel()
+	needClient(t)
+	from, to := dbtest.NewEmpty(t), dbtest.NewEmpty(t)
+	owner, app := limitedOwner(t, from, to)
 	s := source(t, from)
 	s.OwnerDatabaseURL = from.URLFor(owner, "x")
 	log := slog.New(slog.DiscardHandler)
@@ -474,5 +487,45 @@ func TestMoveFilesPutsTheOldFolderBack(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(data, "files/empty")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestMoveFilesWithoutNewFiles(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	staging := filepath.Join(data, stagingPrefix+"x")
+	write(t, filepath.Join(staging, "previous-files/blocks"), "the rename")
+	write(t, filepath.Join(data, "files/old"), "x")
+	if err := moveFiles(staging, data); err == nil {
+		t.Fatal("moved")
+	}
+	if _, err := os.Stat(filepath.Join(data, "files/old")); err != nil {
+		t.Error(err)
+	}
+	if err := os.RemoveAll(filepath.Join(staging, "previous-files")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second time, there is nothing to move
+		if err := moveFiles(staging, data); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(data, "files")); !os.IsNotExist(err) {
+			t.Errorf("the old files are still there: %v", err)
+		}
+	}
+}
+
+// A restore was killed between the two renames, when the old files are only in its folder.
+func TestRemoveStagingPutsTheOldFilesBack(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	write(t, filepath.Join(data, stagingPrefix+"x/files/new"), "x")
+	write(t, filepath.Join(data, stagingPrefix+"x/previous-files/old"), "x")
+	write(t, filepath.Join(data, stagingPrefix+"y/files/new"), "x")
+	if err := removeStaging(data); err != nil {
+		t.Fatal(err)
+	}
+	if got := append(names(t, data), names(t, filepath.Join(data, "files"))...); strings.Join(got, " ") != "files old" {
+		t.Errorf("left %v", got)
 	}
 }

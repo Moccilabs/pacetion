@@ -11,6 +11,9 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // client runs the PostgreSQL client programs as the owner of the tables.
@@ -84,11 +87,27 @@ func (c client) explain(name string, err error, stderr *bytes.Buffer) error {
 }
 
 // dump writes a consistent copy of the database to a new file.
-func (c client) dump(ctx context.Context, file string) error {
+func (c client) dump(ctx context.Context, file string) error { return c.dumpWith(ctx, file) }
+
+// dumpToPutBack is dump for loading into the same database after emptySchema. It leaves out
+// what emptySchema does not delete: what other programs keep outside the schema public.
+func (c client) dumpToPutBack(ctx context.Context, pool *pgxpool.Pool, file string) error {
+	rows, _ := pool.Query(ctx, `SELECT nspname::text FROM pg_namespace WHERE nspname NOT IN ('public', 'information_schema') AND nspname NOT LIKE 'pg\_%'`)
+	others, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list the schemas: %w", err)
+	}
+	options := []string{"--no-publications", "--no-subscriptions", "--no-large-objects"}
+	for _, name := range others {
+		options = append(options, "--exclude-schema="+pgx.Identifier{name}.Sanitize())
+	}
+	return c.dumpWith(ctx, file, options...)
+}
+
+func (c client) dumpWith(ctx context.Context, file string, options ...string) error {
 	var stderr bytes.Buffer
-	cmd := c.command(ctx, &stderr, "pg_dump", "--format=custom", "--no-password",
-		"--lock-wait-timeout=5min", "--file="+file, "--dbname="+c.dbname)
-	return c.explain("pg_dump", cmd.Run(), &stderr)
+	args := append([]string{"--format=custom", "--no-password", "--lock-wait-timeout=5min", "--file=" + file, "--dbname=" + c.dbname}, options...)
+	return c.explain("pg_dump", c.command(ctx, &stderr, "pg_dump", args...).Run(), &stderr)
 }
 
 // load runs the SQL in before, everything in the dump, and the SQL in after, as one

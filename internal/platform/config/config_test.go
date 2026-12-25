@@ -64,7 +64,7 @@ func TestLoadAppAcceptsValidConfiguration(t *testing.T) {
 
 func TestLoadMigrateNamesEveryMissingVariable(t *testing.T) {
 	_, err := loadMigrate(env(nil))
-	for _, name := range []string{"PACETION_OWNER_DATABASE_URL", "PACETION_DATABASE_URL"} {
+	for _, name := range []string{"PACETION_OWNER_DATABASE_URL", "PACETION_DATABASE_URL", "PACETION_SECRET_KEY"} {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not name %s: %v", name, err)
 		}
@@ -95,6 +95,10 @@ func TestBackupFoldersHaveDefaults(t *testing.T) {
 	m["PACETION_BACKUP_DIR"] = "/mnt/disk"
 	if cfg, _ := loadBackup(env(m)); cfg.BackupDir != "/mnt/disk" {
 		t.Errorf("backup folder = %q", cfg.BackupDir)
+	}
+	m["PACETION_DATABASE_URL"] = "postgres://app@db/pacetion"
+	if cfg, err := loadMigrate(env(m)); err != nil || cfg.BackupDir != "/mnt/disk" {
+		t.Errorf("migrate got %+v, %v", cfg, err)
 	}
 }
 

@@ -12,7 +12,8 @@ RUN go mod download
 COPY . .
 COPY --from=web /src/web/dist web/dist
 ARG TARGETOS TARGETARCH VERSION=0.1.0
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags ee \
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags ee \
     -ldflags "-s -w -X github.com/Moccilabs/pacetion/internal/platform/version.Version=$VERSION" \
     -o /out/pacetion ./cmd/pacetion
 

@@ -1,0 +1,48 @@
+# Functions that the scripts for backups and upgrades share. They need $work, a folder for
+# temporary files, and $api and $password of the installation.
+
+step() { printf '\n== %s\n' "$*"; }
+fail() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }
+same() { diff "$1" "$2" >&2 || fail "$3"; }
+
+remove_all() { docker compose --profile backup down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1; }
+
+sql() { docker compose exec -T postgres psql -U pacetion_owner -d pacetion -v ON_ERROR_STOP=1 -At; }
+in_data() { docker compose run --rm -T --no-deps --entrypoint sh backup -c "cd /var/lib/pacetion && $1"; }
+
+# state prints the rows and a checksum of every table, and every local file with its owner.
+state() {
+  sql <<'SQL'
+SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(t::text, E''\n'' ORDER BY t::text), '''')) FROM public.%I t', relname, relname)
+FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') ORDER BY relname \gexec
+SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1;
+SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname LIKE 'pacetion%' ORDER BY 1;
+SQL
+  in_data 'find . -mindepth 1 -exec stat -c "%F %u %n" {} \; | sort; find . -type f -exec sha256sum {} \; | sort'
+}
+
+# create_account signs up the first user with the token from the log of the app.
+create_account() {
+  token=$(docker compose logs --no-color --no-log-prefix app | sed -n 's/.*"setup_token":"\([^"]*\)".*/\1/p' | tail -1)
+  curl -fsS -o /dev/null -c "$work/cookies" -H 'Content-Type: application/json' \
+    -d "{\"token\":\"$token\",\"name\":\"Rafi\",\"email\":\"rafi@company.com\",\"password\":\"$password\"}" "$api/setup"
+}
+
+sign_in() {
+  curl -fsS -o /dev/null -c "$work/cookies" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"rafi@company.com\",\"password\":\"$password\"}" "$api/auth/login"
+}
+
+# create_workspace prints the HTTP status, 000 when nobody answers.
+create_workspace() {
+  curl -sS -o /dev/null -w '%{http_code}\n' -b "$work/cookies" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$1\",\"slug\":\"$1\"}" "$api/workspaces"
+}
+
+add_events() {
+  sql <<'SQL'
+INSERT INTO events (id, workspace_id, type, subject_type, subject_id, changes)
+SELECT gen_random_uuid(), w.id, 'test.filled', 'workspace', w.id, jsonb_build_object('text', repeat(md5(n::text), 10))
+FROM workspaces w, generate_series(1, 100000) n;
+SQL
+}

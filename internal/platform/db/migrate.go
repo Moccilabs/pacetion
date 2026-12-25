@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"path"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,7 +27,8 @@ const schemaLockID = 7_223_849_110
 var ErrSchemaLocked = errors.New("another migration, backup or restore is running")
 
 // Migrate brings the schema up to date as the owner role and prepares the limited
-// role that `serve` and `worker` use. Running it again is safe.
+// role that `serve` and `worker` use. Running it again is safe. It makes no backup: the
+// command `migrate` uses backup.Upgrade, which does.
 func Migrate(ctx context.Context, ownerURL, appURL string, log *slog.Logger) error {
 	app, err := ParseAppRole(appURL)
 	if err != nil {
@@ -36,18 +39,24 @@ func Migrate(ctx context.Context, ownerURL, appURL string, log *slog.Logger) err
 		return err
 	}
 	defer pool.Close()
-	unlock, err := lockSchema(ctx, pool, "SELECT true FROM pg_advisory_lock($1)")
+	unlock, err := LockSchema(ctx, pool)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return MigrateLocked(ctx, pool, app, log)
+	return MigrateLocked(ctx, pool, migrations.FS, app, log)
 }
 
 // OpenOwner connects as the role that owns the tables. Only `migrate`, `backup` and
 // `restore` may do this (AD-2).
 func OpenOwner(ctx context.Context, ownerURL string) (*pgxpool.Pool, error) {
 	return open(ctx, ownerURL)
+}
+
+// LockSchema waits for running migrations, backups and restores, and keeps the next ones
+// waiting until unlock is called.
+func LockSchema(ctx context.Context, pool *pgxpool.Pool) (unlock func(), err error) {
+	return lockSchema(ctx, pool, "SELECT true FROM pg_advisory_lock($1)")
 }
 
 // ShareSchema waits for a running migration or restore, and keeps the next one waiting
@@ -81,11 +90,12 @@ func lockSchema(ctx context.Context, pool *pgxpool.Pool, query string) (func(), 
 	}, nil
 }
 
-// MigrateLocked is Migrate for a caller that already holds the lock.
-func MigrateLocked(ctx context.Context, pool *pgxpool.Pool, app AppRole, log *slog.Logger) error {
+// MigrateLocked is Migrate for a caller that already holds the lock. files has the
+// migrations of the schema.
+func MigrateLocked(ctx context.Context, pool *pgxpool.Pool, files fs.FS, app AppRole, log *slog.Logger) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
-	if err := migrateSchema(ctx, sqlDB, log); err != nil {
+	if err := migrateSchema(ctx, sqlDB, files, log); err != nil {
 		return err
 	}
 	if err := migrateRiver(ctx, pool, log); err != nil {
@@ -98,17 +108,24 @@ func MigrateLocked(ctx context.Context, pool *pgxpool.Pool, app AppRole, log *sl
 	return nil
 }
 
-func migrateSchema(ctx context.Context, sqlDB *sql.DB, log *slog.Logger) error {
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+func migrateSchema(ctx context.Context, sqlDB *sql.DB, files fs.FS, log *slog.Logger) error {
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, files)
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
 	results, err := provider.Up(ctx)
-	if err != nil {
-		return fmt.Errorf("migrate schema: %w", err)
+	partial, failed := errors.AsType[*goose.PartialError](err)
+	if failed {
+		results = partial.Applied
 	}
 	for _, r := range results {
 		log.InfoContext(ctx, "applied migration", "version", r.Source.Version, "duration", r.Duration.Round(time.Millisecond).String())
+	}
+	if failed {
+		return fmt.Errorf("migration %s failed: %w", path.Base(partial.Failed.Source.Path), partial.Err)
+	}
+	if err != nil {
+		return fmt.Errorf("migrate schema: %w", err)
 	}
 	return nil
 }
@@ -195,6 +212,10 @@ func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, app AppRole) error {
 			if _, err := tx.Exec(ctx, fmt.Sprintf(grant, quoted)); err != nil {
 				return fmt.Errorf("grant access to role %s: %w", role, err)
 			}
+		}
+		// In the same transaction that lets the app in: the upgrade is over (MarkUpgrade).
+		if _, err := tx.Exec(ctx, "COMMENT ON TABLE goose_db_version IS NULL"); err != nil {
+			return fmt.Errorf("note the end of the upgrade: %w", err)
 		}
 		return nil
 	})

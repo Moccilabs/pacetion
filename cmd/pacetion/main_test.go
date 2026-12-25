@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Moccilabs/pacetion/internal/platform/backup"
+	"github.com/Moccilabs/pacetion/internal/platform/dbtest"
+	"github.com/Moccilabs/pacetion/internal/platform/version"
 )
 
 func TestBackupAndRestoreArguments(t *testing.T) {
@@ -31,6 +35,10 @@ func TestBackupAndRestoreArguments(t *testing.T) {
 		{"restore a.tar.gz", ""},
 		{"restore --accept-other-key a.tar.gz", ""},
 		{"restore a.tar.gz --accept-other-key", ""},
+		{"restore -replace a.tar.gz", ""},
+		{"restore a.tar.gz -replace -accept-other-key", ""},
+		{"migrate", ""},
+		{"migrate now", "unexpected argument"},
 		{"restore a.tar.gz b.tar.gz", "unexpected argument"},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -45,10 +53,41 @@ func TestBackupAndRestoreArguments(t *testing.T) {
 	}
 }
 
+// E05-REQ-10: an app that is too old for the schema does not start.
+func TestOldAppRefusesNewSchema(t *testing.T) {
+	d := dbtest.New(t)
+	if _, err := dbtest.Pool(t, d.OwnerURL()).Exec(t.Context(), "UPDATE schema_info SET min_app_version = '99.1.2'"); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"PACETION_BASE_URL": "http://localhost:8080", "PACETION_DATABASE_URL": d.AppURL(), "PACETION_LISTEN_ADDR": "127.0.0.1:0",
+		"PACETION_SECRET_KEY": secretKey, "PACETION_INTERNAL_SECRET": secretKey,
+	} {
+		t.Setenv(name, value)
+	}
+	for _, command := range []string{"serve", "worker"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		var stdout, stderr bytes.Buffer
+		err := run(ctx, []string{command}, &stdout, &stderr)
+		cancel()
+		if err == nil {
+			t.Fatalf("%s started", command)
+		}
+		for _, want := range []string{version.Version, "99.1.2", "start that version", "restore -replace"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the error does not mention %q: %v", command, want, err)
+			}
+		}
+	}
+}
+
 func TestRestoreMessages(t *testing.T) {
 	t.Parallel()
 	if text := restoreSummary(backup.Manifest{KeyFingerprint: "of another key"}, "key"); !strings.Contains(text, backup.WithoutKey) {
 		t.Errorf("the summary does not say what stops working: %s", text)
+	}
+	if text := restoreSummary(backup.Manifest{DatabaseOnly: true}, "key"); !strings.Contains(text, "local files stayed") {
+		t.Errorf("the summary does not mention the local files: %s", text)
 	}
 	const suffix = "Nothing was restored"
 	if err := explainFailure(errors.New("damaged")); !strings.Contains(err.Error(), suffix) {

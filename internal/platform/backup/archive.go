@@ -39,12 +39,18 @@ const maxManifestBytes = 512 << 20
 
 // Manifest describes a backup.
 type Manifest struct {
-	Format         int       `json:"format"`
+	Format int `json:"format"`
+	// AppVersion is the oldest Pacetion that surely understands the backup: the one that
+	// made it or, before an upgrade, the minimum of the schema that the old version used.
 	AppVersion     string    `json:"app_version"`
 	SchemaVersion  int64     `json:"schema_version"`
 	CreatedAt      time.Time `json:"created_at"`
 	KeyFingerprint string    `json:"key_fingerprint"`
-	Entries        []Entry   `json:"entries"`
+	// DatabaseOnly says that the local files are not included, because an upgrade does not
+	// touch them. Such a backup only fits the database that DatabaseID names.
+	DatabaseOnly bool    `json:"database_only,omitempty"`
+	DatabaseID   string  `json:"database_id,omitempty"`
+	Entries      []Entry `json:"entries"`
 }
 
 // Entry is one file in the archive.
@@ -69,7 +75,8 @@ func keyFingerprint(secretKey string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// writeArchive packs the dump and everything in dataDir/files. It fills in m.Entries.
+// writeArchive packs the dump and, unless m.DatabaseOnly is set, everything in
+// dataDir/files. It fills in m.Entries.
 func writeArchive(ctx context.Context, w io.Writer, m Manifest, dumpPath, dataDir string) error {
 	zw, err := gzip.NewWriterLevel(w, gzip.BestSpeed) // the dump is already compressed
 	if err != nil {
@@ -100,12 +107,33 @@ func writeArchive(ctx context.Context, w io.Writer, m Manifest, dumpPath, dataDi
 	if err := add(dumpName, dump); err != nil {
 		return err
 	}
+	if !m.DatabaseOnly {
+		if err := eachFile(dataDir, add); err != nil {
+			return err
+		}
+	}
+
+	manifest, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := tw.WriteHeader(header(manifestName, int64(len(manifest)), m.CreatedAt)); err != nil {
+		return err
+	}
+	if _, err := tw.Write(manifest); err != nil {
+		return err
+	}
+	return errors.Join(tw.Close(), zw.Close())
+}
+
+// eachFile calls add for every local file.
+func eachFile(dataDir string, add func(name string, f fs.File) error) error {
 	root, err := os.OpenRoot(dataDir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	err = fs.WalkDir(root.FS(), filesDir, func(name string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(root.FS(), filesDir, func(name string, d fs.DirEntry, err error) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			return nil // no files yet, or deleted since the dump
@@ -125,21 +153,6 @@ func writeArchive(ctx context.Context, w io.Writer, m Manifest, dumpPath, dataDi
 		}
 		return add(name, f)
 	})
-	if err != nil {
-		return err
-	}
-
-	manifest, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := tw.WriteHeader(header(manifestName, int64(len(manifest)), m.CreatedAt)); err != nil {
-		return err
-	}
-	if _, err := tw.Write(manifest); err != nil {
-		return err
-	}
-	return errors.Join(tw.Close(), zw.Close())
 }
 
 func header(name string, size int64, at time.Time) *tar.Header {

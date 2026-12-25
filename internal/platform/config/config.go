@@ -39,7 +39,10 @@ type Migrate struct {
 	OwnerDatabaseURL string
 	// DatabaseURL names the limited role that `migrate` creates for the app.
 	DatabaseURL string
-	LogLevel    slog.Level
+	// SecretKey marks the backup before an upgrade, and BackupDir receives it.
+	SecretKey string
+	BackupDir string
+	LogLevel  slog.Level
 }
 
 // Backup configures `backup`.
@@ -54,9 +57,11 @@ type Backup struct {
 
 // Restore configures `restore`.
 type Restore struct {
-	Migrate
-	SecretKey string
-	DataDir   string
+	OwnerDatabaseURL string
+	DatabaseURL      string
+	SecretKey        string
+	DataDir          string
+	LogLevel         slog.Level
 }
 
 // reader collects every problem, so an admin fixes the configuration in one round.
@@ -89,7 +94,8 @@ func (r *reader) optional(name, fallback string) string {
 	return fallback
 }
 
-func (r *reader) dataDir() string { return r.optional("PACETION_DATA_DIR", "/var/lib/pacetion") }
+func (r *reader) dataDir() string   { return r.optional("PACETION_DATA_DIR", "/var/lib/pacetion") }
+func (r *reader) backupDir() string { return r.optional("PACETION_BACKUP_DIR", "/backups") }
 
 func (r *reader) logLevel() slog.Level {
 	level := slog.LevelInfo
@@ -173,16 +179,14 @@ func LoadMigrate() (Migrate, error) { return loadMigrate(os.Getenv) }
 
 func loadMigrate(getenv func(string) string) (Migrate, error) {
 	r := &reader{getenv: getenv}
-	cfg := r.migrate()
-	return cfg, r.err()
-}
-
-func (r *reader) migrate() Migrate {
-	return Migrate{
+	cfg := Migrate{
 		OwnerDatabaseURL: r.required("PACETION_OWNER_DATABASE_URL"),
 		DatabaseURL:      r.required("PACETION_DATABASE_URL"),
+		SecretKey:        r.secret("PACETION_SECRET_KEY"),
+		BackupDir:        r.backupDir(),
 		LogLevel:         r.logLevel(),
 	}
+	return cfg, r.err()
 }
 
 // LoadBackup reads the configuration of `backup`.
@@ -194,7 +198,7 @@ func loadBackup(getenv func(string) string) (Backup, error) {
 		OwnerDatabaseURL: r.required("PACETION_OWNER_DATABASE_URL"),
 		SecretKey:        r.secret("PACETION_SECRET_KEY"),
 		DataDir:          r.dataDir(),
-		BackupDir:        r.optional("PACETION_BACKUP_DIR", "/backups"),
+		BackupDir:        r.backupDir(),
 		LogLevel:         r.logLevel(),
 	}
 	return cfg, r.err()
@@ -205,6 +209,12 @@ func LoadRestore() (Restore, error) { return loadRestore(os.Getenv) }
 
 func loadRestore(getenv func(string) string) (Restore, error) {
 	r := &reader{getenv: getenv}
-	cfg := Restore{Migrate: r.migrate(), SecretKey: r.secret("PACETION_SECRET_KEY"), DataDir: r.dataDir()}
+	cfg := Restore{
+		OwnerDatabaseURL: r.required("PACETION_OWNER_DATABASE_URL"),
+		DatabaseURL:      r.required("PACETION_DATABASE_URL"),
+		SecretKey:        r.secret("PACETION_SECRET_KEY"),
+		DataDir:          r.dataDir(),
+		LogLevel:         r.logLevel(),
+	}
 	return cfg, r.err()
 }

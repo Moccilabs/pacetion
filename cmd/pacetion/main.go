@@ -15,7 +15,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Moccilabs/pacetion/internal/platform/config"
-	"github.com/Moccilabs/pacetion/internal/platform/db"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/version"
 )
@@ -25,11 +24,12 @@ const usage = `Usage: pacetion <command>
 Commands:
   serve [-worker=false]  serve the web app and API, and run background jobs
   worker                 run background jobs only
-  migrate                prepare the database, then exit
+  migrate                prepare the database, then exit. Before an upgrade it makes a
+                         backup, and it puts the database back if the upgrade fails
   backup [-every 24h] [-keep 7]
                          write one backup, or one per interval and keep the newest
-  restore [-accept-other-key] <file>
-                         put a backup into an empty installation
+  restore [-replace] [-accept-other-key] <file>
+                         put a backup into an empty installation, or replace this one
   openapi                print the API description, then exit
   version                print the version, then exit
 `
@@ -61,8 +61,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
 	withWorker := true
 	var backupOpts backupOptions
-	var restoreFile string
-	var acceptOtherKey bool
+	var restoreOpts restoreOptions
 	switch args[0] {
 	case "serve":
 		flags.BoolVar(&withWorker, "worker", true, "also run background jobs")
@@ -70,13 +69,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		flags.DurationVar(&backupOpts.every, "every", 0, "repeat after this time")
 		flags.IntVar(&backupOpts.keep, "keep", 7, "number of repeated backups to keep")
 	case "restore":
-		flags.BoolVar(&acceptOtherKey, "accept-other-key", false, "continue with another PACETION_SECRET_KEY")
+		flags.BoolVar(&restoreOpts.acceptOtherKey, "accept-other-key", false, "continue with another PACETION_SECRET_KEY")
+		flags.BoolVar(&restoreOpts.replace, "replace", false, "give up what is in the installation now")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return errUsage
 	}
 	if args[0] == "restore" {
-		if restoreFile = flags.Arg(0); restoreFile == "" {
+		if restoreOpts.file = flags.Arg(0); restoreOpts.file == "" {
 			fmt.Fprintf(stderr, "restore needs the backup file\n\n%s", usage)
 			return errUsage
 		}
@@ -113,15 +113,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		return a.serve(ctx)
 	case "migrate":
-		cfg, err := config.LoadMigrate()
-		if err != nil {
-			return err
-		}
-		return db.Migrate(ctx, cfg.OwnerDatabaseURL, cfg.DatabaseURL, newLogger(stdout, cfg.LogLevel))
+		return runMigrate(ctx, stdout)
 	case "backup":
 		return runBackup(ctx, backupOpts, stdout)
 	case "restore":
-		return runRestore(ctx, restoreFile, acceptOtherKey, stdout, stderr)
+		return runRestore(ctx, restoreOpts, stdout, stderr)
 	case "openapi":
 		return printOpenAPI(stdout)
 	case "version":

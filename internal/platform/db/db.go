@@ -121,7 +121,8 @@ func checkSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("the database schema is at version %d but this build needs %d: %s", applied, needed, hint)
 	}
 	if semver.Compare("v"+version.Version, "v"+minVersion) < 0 {
-		return fmt.Errorf("this is Pacetion %s but the database needs %s or newer", version.Version, minVersion)
+		return fmt.Errorf("this is Pacetion %s but the database needs %s or newer: start that version, or go back "+
+			"with `pacetion restore -replace` and the backup from before the upgrade", version.Version, minVersion)
 	}
 
 	river, err := rivermigrate.New(riverpgxv5.New(pool), nil)
@@ -151,8 +152,11 @@ func SchemaVersion(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 }
 
 // LatestSchema returns the schema version that this build needs.
-func LatestSchema() (int64, error) {
-	files, err := fs.Glob(migrations.FS, "*.sql")
+func LatestSchema() (int64, error) { return LatestIn(migrations.FS) }
+
+// LatestIn returns the newest version among migration files.
+func LatestIn(migrations fs.FS) (int64, error) {
+	files, err := fs.Glob(migrations, "*.sql")
 	if err != nil {
 		return 0, err
 	}
