@@ -224,7 +224,8 @@ test("the page works without a pointer, and keeps what is not saved", async ({ p
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Style: Text" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Heading 2" })).toBeVisible();
+  // The menu takes the focus a moment after it appears.
+  await expect(page.getByRole("button", { name: "Text", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
