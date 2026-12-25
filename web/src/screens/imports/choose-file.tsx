@@ -3,17 +3,17 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type DragEvent, type FormEvent, useId, useRef, useState } from "react";
 import { api, type User, type Workspace } from "../../api/client";
+import { fileBody } from "../../api/files";
 import { importQuery, useOwnProjects } from "../../api/queries";
 import { Button, buttonClass } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { SelectField } from "../../components/field";
 import { Icon } from "../../components/icon";
+import { fileSize } from "../../file-size";
 import { useAccessCheck } from "../members/table-parts";
 import { panel, Wizard } from "./wizard";
 
 const maxSize = 10 << 20;
-
-const sizeOf = ({ size }: File) => (size < 1024 ? `${size} B` : size < 1 << 20 ? `${Math.round(size / 1024)} KB` : `${(size / (1 << 20)).toFixed(1)} MB`);
 
 type ScreenProps = { user: User; workspace: Workspace; project: string | undefined };
 
@@ -36,10 +36,7 @@ export function ChooseFileScreen({ user, workspace, project }: ScreenProps) {
       (
         await api.POST("/api/v1/workspaces/{slug}/projects/{project}/imports", {
           params: { path: { slug, project: into }, query: { file_name: chosen.name } },
-          headers: { "Content-Type": "text/csv" },
-          // The generated type of a file is a text.
-          body: (await chosen.arrayBuffer()) as unknown as string,
-          bodySerializer: (body) => body as unknown as ArrayBuffer,
+          ...(await fileBody(chosen, "text/csv")),
         })
       ).data!,
     onSuccess: async (created) => {
@@ -133,7 +130,7 @@ function DropZone({ file, error, onChoose }: DropZoneProps) {
     >
       <Icon icon={file ? FileSpreadsheetIcon : FileAddIcon} size={28} className="text-muted-foreground" />
       <p className="max-w-full text-[15px] font-semibold break-words">{file ? file.name : "Drop a CSV file here"}</p>
-      <p className="text-[13px] text-muted-foreground">{file ? sizeOf(file) : "Up to 10,000 rows and 10 MB. The first row holds the column names."}</p>
+      <p className="text-[13px] text-muted-foreground">{file ? fileSize(file.size) : "Up to 10,000 rows and 10 MB. The first row holds the column names."}</p>
       <input
         ref={input}
         type="file"

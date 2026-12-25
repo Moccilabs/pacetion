@@ -417,6 +417,40 @@ FROM work_item_comment_mentions m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id AND m.comment_id = ANY (sqlc.arg(comment_ids)::uuid[])
 ORDER BY m.comment_id, u.id;
 
+-- name: ListAttachments :many
+-- Those of the work item itself. Files in comments come with the comments.
+SELECT f.id, f.name, f.size, f.content_type, f.created_by, COALESCE(u.name, '') AS uploader_name, f.created_at
+FROM work_item_attachments a
+JOIN files f ON f.workspace_id = a.workspace_id AND f.id = a.file_id
+LEFT JOIN users u ON u.id = f.created_by
+WHERE a.workspace_id = @workspace_id AND a.work_item_id = @work_item_id AND a.comment_id IS NULL AND a.file_id > sqlc.arg(after)::uuid
+ORDER BY a.file_id
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListCommentAttachments :many
+SELECT a.comment_id::uuid AS comment_id, f.id, f.name, f.size, f.content_type, f.created_by, COALESCE(u.name, '') AS uploader_name, f.created_at
+FROM work_item_attachments a
+JOIN files f ON f.workspace_id = a.workspace_id AND f.id = a.file_id
+LEFT JOIN users u ON u.id = f.created_by
+WHERE a.workspace_id = @workspace_id AND a.comment_id = ANY (sqlc.arg(comment_ids)::uuid[])
+ORDER BY a.file_id;
+
+-- name: ListPictures :many
+-- The people in the workspace who have a picture. Those who may not see all members find only
+-- themselves and the people of the projects that they see, with the same rules as ListProjectPeople.
+SELECT u.id AS user_id, u.picture_id::uuid AS picture_id
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = @workspace_id AND u.picture_id IS NOT NULL AND u.id > sqlc.arg(after)::uuid
+  AND (sqlc.narg(only)::uuid IS NULL OR u.picture_id = sqlc.narg(only)::uuid)
+  AND (sqlc.arg(everyone)::boolean OR u.id = sqlc.arg(self)::uuid OR EXISTS (
+    SELECT FROM projects p
+    WHERE p.workspace_id = m.workspace_id AND p.archived_at IS NULL AND p.id = ANY (sqlc.arg(projects)::uuid[])
+      AND (m.role = ANY (sqlc.arg(all_roles)::text[]) OR p.visibility = 'workspace' AND m.role = ANY (sqlc.arg(open_roles)::text[])
+        OR p.lead_id = u.id OR EXISTS (
+          SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = u.id))))
+ORDER BY u.id
+LIMIT sqlc.arg(max_rows)::int;
+
 -- name: ListNames :many
 -- The present names of statuses, labels, people and cycles. Events from before names were stored in them
 -- need these.

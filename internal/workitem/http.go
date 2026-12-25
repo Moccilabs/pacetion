@@ -239,6 +239,7 @@ func (s *Service) Register(members huma.API) {
 
 	s.registerLinks(members)
 	s.registerComments(members)
+	s.registerAttachments(members)
 
 	huma.Register(members, huma.Operation{
 		OperationID: "update-work-items", Method: http.MethodPatch, Path: "/work-items", Tags: tags,

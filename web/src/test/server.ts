@@ -76,8 +76,8 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
-/** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; pages?: Record<string, Page> } = {}) {
+/** An in-memory Pacetion. `pictures` are those of other people, by their ID. Tests replace single operations with `on`. */
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; pages?: Record<string, Page>; pictures?: Record<string, string> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -93,16 +93,26 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     pages: initial.pages ?? {},
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];
+  let pictures = 0;
   const signedIn = (answer: () => Answer) => () => (state.user ? answer() : problem(401, "unauthenticated"));
 
   const handlers: Record<string, Handler> = {
     "GET /api/v1/instance": () => {
-      const body: Instance = { version: "0.1.0", edition: "core", features: initial.sendsEmail ? ["email"] : [], setup_required: state.setupRequired };
+      const body: Instance = { version: "0.1.0", edition: "core", features: initial.sendsEmail ? ["email"] : [], setup_required: state.setupRequired, max_file_bytes: 50 << 20 };
       return { body };
     },
     "GET /api/v1/me": signedIn(() => ({ body: state.user })),
     "PATCH /api/v1/me": ({ body }) => {
       state.user = { ...state.user!, ...(body as Partial<User>) };
+      return { body: state.user };
+    },
+    "PUT /api/v1/me/picture": () => {
+      state.user = { ...state.user!, picture_id: `picture-${++pictures}` };
+      return { body: state.user };
+    },
+    "DELETE /api/v1/me/picture": () => {
+      const { picture_id: _, ...user } = state.user!;
+      state.user = user;
       return { body: state.user };
     },
     "POST /api/v1/me/password": () => ({ status: 204 }),
@@ -147,6 +157,20 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
   const inWorkspace = (operation: string, { url, body }: { url: URL; body: unknown }): Answer | undefined => {
     const [, id] = /\/(?:members|invites)\/([^/]+)$/.exec(operation) ?? [];
     switch (id ? operation.replace(id, "{id}") : operation) {
+      case "GET /pictures": {
+        const { id: user, picture_id: own } = state.user!;
+        const others = Object.entries(initial.pictures ?? {}).map(([user_id, picture_id]) => ({ user_id, picture_id }));
+        return { body: { items: own ? [...others, { user_id: user, picture_id: own }] : others } };
+      }
+      case "PUT /logo":
+      case "DELETE /logo": {
+        const found = state.workspaces.find((w) => url.pathname.startsWith(`/api/v1/workspaces/${w.slug}/`))!;
+        if (Number(url.searchParams.get("version")) !== found.version) return problem(409, "version_conflict", "Someone else changed these settings in the meantime.");
+        const { logo_id: _, ...rest } = found;
+        const next = { ...rest, version: found.version + 1, ...(operation.startsWith("PUT") && { logo_id: `logo-${++pictures}` }) };
+        state.workspaces = state.workspaces.map((w) => (w === found ? next : w));
+        return { body: next };
+      }
       case "GET /members": {
         const search = url.searchParams.get("search") ?? "";
         const role = url.searchParams.get("role");

@@ -18,6 +18,7 @@ import { useAccessCheck } from "../members/table-parts";
 import { useArchive, useItemChange, useRestore } from "../work-items/changes";
 import { filtersOf, type ListSearch, priorities, viewOf } from "../work-items/view";
 import { Activity } from "./activity";
+import { Attachments } from "./attachments";
 import { Description } from "./description";
 import { ItemLink, useListState } from "./item-link";
 import { ItemSearch } from "./item-search";
@@ -200,6 +201,7 @@ function Content({ user, slug, details }: { user: User; slug: string; details: W
             <Description slug={slug} id={item.id} readOnly={readOnly} />
           </div>
           <SubTasks place={place} item={item} statuses={statuses} readOnly={readOnly} />
+          <Attachments slug={slug} id={item.id} readOnly={readOnly} />
           <Activity place={place} id={item.id} timezone={user.timezone} readOnly={readOnly} />
         </div>
       </div>

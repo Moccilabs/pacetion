@@ -1,6 +1,7 @@
 import {
   Add01Icon,
   Archive02Icon,
+  Attachment01Icon,
   Calendar03Icon,
   CalendarSyncIcon,
   Delete02Icon,
@@ -25,7 +26,7 @@ import { ItemLink } from "./item-link";
 type Entry = { icon: IconSvgElement; text: ReactNode };
 
 /** What an entry of the history says, after the name of whoever did it. An event can have changed several fields. */
-export function entriesOf({ type, imported, changes, work_item: other }: Activity, slug: string): Entry[] {
+export function entriesOf({ type, imported, changes, work_item: other, file_name: file }: Activity, slug: string): Entry[] {
   const named = other && (
     <ItemLink slug={slug} code={other.code} className="rounded-[2px] font-medium text-foreground hover:underline">
       {other.code} {other.title}
@@ -52,6 +53,10 @@ export function entriesOf({ type, imported, changes, work_item: other }: Activit
       return [{ icon: PencilEdit02Icon, text: "changed the description" }];
     case "comment.deleted":
       return [{ icon: Delete02Icon, text: "deleted a comment" }];
+    case "attachment.added":
+      return [{ icon: Attachment01Icon, text: `attached ${file ?? "a file"}` }];
+    case "attachment.removed":
+      return [{ icon: Delete02Icon, text: `deleted the file ${file ?? ""}` }];
     default:
       return []; // from a newer version
   }

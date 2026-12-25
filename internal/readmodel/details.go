@@ -342,14 +342,15 @@ type activityInput struct {
 
 // activityCommentBody has the same fields as the answers of the module workitem.
 type activityCommentBody struct {
-	ID        uuid.UUID    `json:"id"`
-	Body      string       `json:"body" doc:"Plain text. <@ID of a person> stands for someone in mentions."`
-	Mentions  []personBody `json:"mentions" nullable:"false" doc:"The people in the text, with the names that they have now."`
-	Author    *personBody  `json:"author,omitempty" doc:"Missing when the account is gone."`
-	CanEdit   bool         `json:"can_edit" doc:"Whether the signed-in user may change and delete it."`
-	Version   int32        `json:"version" doc:"Send it along when you change the comment."`
-	CreatedAt time.Time    `json:"created_at"`
-	EditedAt  *time.Time   `json:"edited_at,omitempty" doc:"Missing when it is as it was sent."`
+	ID          uuid.UUID              `json:"id"`
+	Body        string                 `json:"body" doc:"Plain text. <@ID of a person> stands for someone in mentions."`
+	Mentions    []personBody           `json:"mentions" nullable:"false" doc:"The people in the text, with the names that they have now."`
+	Attachments []listedAttachmentBody `json:"attachments" nullable:"false"`
+	Author      *personBody            `json:"author,omitempty" doc:"Missing when the account is gone."`
+	CanEdit     bool                   `json:"can_edit" doc:"Whether the signed-in user may change and delete it."`
+	Version     int32                  `json:"version" doc:"Send it along when you change the comment."`
+	CreatedAt   time.Time              `json:"created_at"`
+	EditedAt    *time.Time             `json:"edited_at,omitempty" doc:"Missing when it is as it was sent."`
 }
 
 type fieldChangeBody struct {
@@ -373,6 +374,7 @@ type activityBody struct {
 	Comment  *activityCommentBody `json:"comment,omitempty" doc:"Only for the type comment."`
 	Changes  []fieldChangeBody    `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
 	WorkItem *namedWorkItemBody   `json:"work_item,omitempty" doc:"The sub-task or the linked work item that it is about."`
+	FileName string               `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
 }
 
 type activityListBody struct {
@@ -389,7 +391,7 @@ type activityOutput struct {
 var history = []string{
 	string(event.WorkItemCreated), string(event.WorkItemUpdated), string(event.WorkItemArchived), string(event.WorkItemRestored),
 	string(event.WorkItemSubTaskAdded), string(event.WorkItemSubTaskRemoved), string(event.WorkItemLinked), string(event.WorkItemUnlinked),
-	string(event.DocumentUpdated), string(event.CommentDeleted),
+	string(event.DocumentUpdated), string(event.CommentDeleted), string(event.AttachmentAdded), string(event.AttachmentRemoved),
 }
 
 const activitySort = "activity"
@@ -464,6 +466,10 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 	for _, person := range people {
 		mentions[person.CommentID] = append(mentions[person.CommentID], personBody{UserID: person.UserID, Name: person.Name})
 	}
+	files, err := listCommentFiles(ctx, q, actor, item, comments)
+	if err != nil {
+		return nil, err
+	}
 	found, err := q.ListNames(ctx, store.ListNamesParams{WorkspaceID: actor.WorkspaceID, Ids: filled(named)})
 	if err != nil {
 		return nil, err
@@ -486,8 +492,14 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 		switch row.Type {
 		case "comment":
 			entry.Comment = toActivityComment(actor, item, row, entry.Actor, filled(mentions[row.ID]))
+			entry.Comment.Attachments = filled(files[row.ID])
 		case string(event.WorkItemUpdated):
 			entry.Changes = fieldChanges(changes[n], names, refs)
+		case string(event.AttachmentAdded), string(event.AttachmentRemoved):
+			change := changes[n]["file_name"]
+			for _, name := range append(texts(change.Old), texts(change.New)...) {
+				entry.FileName = name
+			}
 		default:
 			change := changes[n]["work_item_id"]
 			for _, id := range append(ids(change.Old), ids(change.New)...) {

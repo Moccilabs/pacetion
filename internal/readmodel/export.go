@@ -27,7 +27,8 @@ func RegisterExport(r *export.Registry) {
 				UNION SELECT created_by FROM work_items WHERE workspace_id = $1 UNION SELECT invited_by FROM invites WHERE workspace_id = $1
 				UNION SELECT created_by FROM imports WHERE workspace_id = $1 UNION SELECT started_by FROM imports WHERE workspace_id = $1
 				UNION SELECT created_by FROM work_item_links WHERE workspace_id = $1 UNION SELECT created_by FROM work_item_comments WHERE workspace_id = $1
-				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1)
+				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1
+				UNION SELECT created_by FROM files WHERE workspace_id = $1)
 			ORDER BY u.id`,
 	})
 	r.AddSheet(export.Sheet{

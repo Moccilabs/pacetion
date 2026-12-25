@@ -4,7 +4,8 @@
 // contains everything but PACETION_SECRET_KEY and files in an S3 bucket.
 //
 // Local files live in the folder "files" of PACETION_DATA_DIR. They never change after
-// they are written there, so a copy made after the dump has every file the dump mentions.
+// they are written there, and the server deletes none while a backup is made. So a copy made
+// after the dump has every file the dump mentions.
 package backup
 
 import (
@@ -90,6 +91,16 @@ func create(ctx context.Context, s Source, prefix string) (_ Result, err error) 
 		return Result{}, errors.New("the database has no Pacetion schema: run `pacetion migrate` first")
 	}
 
+	keep, err := db.ShareFiles(ctx, pool)
+	if err != nil {
+		return Result{}, err
+	}
+	defer keep()
+	inS3, err := countS3(ctx, pool)
+	if err != nil {
+		return Result{}, err
+	}
+
 	temp, err := makeTemp(s.BackupDir)
 	if err != nil {
 		return Result{}, err
@@ -97,8 +108,18 @@ func create(ctx context.Context, s Source, prefix string) (_ Result, err error) 
 	defer os.RemoveAll(temp)
 	return writeBackup(ctx, pg.dump, temp, s.DataDir, s.BackupDir, prefix, Manifest{
 		Format: archiveFormat, AppVersion: version.Version, SchemaVersion: schema,
-		CreatedAt: time.Now().UTC().Truncate(time.Second), KeyFingerprint: keyFingerprint(s.SecretKey),
+		CreatedAt: time.Now().UTC().Truncate(time.Second), KeyFingerprint: keyFingerprint(s.SecretKey), S3Files: inS3,
 	})
+}
+
+// countS3 returns how many files the backup only mentions. A schema from before files has none.
+func countS3(ctx context.Context, pool *pgxpool.Pool) (count int64, err error) {
+	var known bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('public.files') IS NOT NULL").Scan(&known); err != nil || !known {
+		return 0, err
+	}
+	err = pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM files WHERE location = 's3') + (SELECT count(*) FROM user_files WHERE location = 's3')").Scan(&count)
+	return count, err
 }
 
 // makeTemp creates the folder for unfinished files.
@@ -294,6 +315,9 @@ func Schedule(ctx context.Context, s Source, every time.Duration, keep int, log 
 		}
 		log.InfoContext(ctx, "backup written", "file", res.Path, "bytes", res.Size)
 		log.WarnContext(ctx, KeyReminder)
+		if reminder := res.Manifest.S3Reminder(); reminder != "" {
+			log.WarnContext(ctx, reminder)
+		}
 		if err := prune(s.BackupDir, scheduledName, keep); err != nil {
 			log.ErrorContext(ctx, "cannot delete old backups", "error", err)
 		}
@@ -304,6 +328,14 @@ func Schedule(ctx context.Context, s Source, every time.Duration, keep int, log 
 // KeyReminder follows every backup.
 const KeyReminder = "The backup does not contain PACETION_SECRET_KEY. Keep a copy of the key in another safe place: " +
 	"without it, stored credentials in the backup cannot be read."
+
+// S3Reminder returns what to do about files that are in S3, or nothing if there are none.
+func (m Manifest) S3Reminder() string {
+	if m.S3Files == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The backup does not contain the %d files that are in S3, only their names. Back up the bucket itself, for example with its versioning.", m.S3Files)
+}
 
 // backupsNamed returns the names of the backups in dir that match pattern, oldest first.
 func backupsNamed(dir string, pattern *regexp.Regexp) ([]string, error) {

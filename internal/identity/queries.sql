@@ -20,7 +20,7 @@ INSERT INTO users (id, name, email, password_hash, is_instance_admin)
 VALUES (@id, @name, @email, @password_hash, @is_instance_admin);
 
 -- name: GetUser :one
-SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, (password_hash <> '')::boolean AS has_password
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id, (password_hash <> '')::boolean AS has_password
 FROM users WHERE id = @id;
 
 -- name: UpdateUser :execrows
@@ -28,6 +28,15 @@ FROM users WHERE id = @id;
 UPDATE users SET name = coalesce(sqlc.narg(name), name), title = coalesce(sqlc.narg(title), title),
     timezone = coalesce(sqlc.narg(timezone), timezone), theme = coalesce(sqlc.narg(theme), theme), updated_at = now()
 WHERE id = @id;
+
+-- name: LockPicture :one
+SELECT picture_id FROM users WHERE id = @id FOR NO KEY UPDATE;
+
+-- name: SetPicture :exec
+UPDATE users SET picture_id = @picture_id, updated_at = now() WHERE id = @id;
+
+-- name: ListNeededPictures :many
+SELECT picture_id::uuid FROM users WHERE picture_id = ANY (sqlc.arg(ids)::uuid[]);
 
 -- name: SetPassword :exec
 UPDATE users SET password_hash = @password_hash, password_changed_at = now(), updated_at = now() WHERE id = @id;

@@ -131,7 +131,7 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
 `
 
 type CreateWorkspaceParams struct {
@@ -166,6 +166,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.WeekStart,
 		&i.Version,
 		&i.ArchivedAt,
+		&i.LogoID,
 	)
 	return i, err
 }
@@ -385,6 +386,17 @@ func (q *Queries) GetJoinLink(ctx context.Context, workspaceID uuid.UUID) (GetJo
 	return i, err
 }
 
+const getLogo = `-- name: GetLogo :one
+SELECT logo_id FROM workspaces WHERE id = $1
+`
+
+func (q *Queries) GetLogo(ctx context.Context, id uuid.UUID) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getLogo, id)
+	var logo_id *uuid.UUID
+	err := row.Scan(&logo_id)
+	return logo_id, err
+}
+
 const getMember = `-- name: GetMember :one
 SELECT role, version FROM memberships WHERE workspace_id = $1 AND user_id = $2
 `
@@ -407,7 +419,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMember
 }
 
 const getMemberWorkspace = `-- name: GetMemberWorkspace :one
-SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, m.role
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, m.role
 FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
 WHERE w.slug = $1 AND m.user_id = $2 AND w.archived_at IS NULL
 `
@@ -438,6 +450,7 @@ func (q *Queries) GetMemberWorkspace(ctx context.Context, arg GetMemberWorkspace
 		&i.Workspace.WeekStart,
 		&i.Workspace.Version,
 		&i.Workspace.ArchivedAt,
+		&i.Workspace.LogoID,
 		&i.Role,
 	)
 	return i, err
@@ -473,7 +486,7 @@ func (q *Queries) GetToday(ctx context.Context, id uuid.UUID) (pgtype.Date, erro
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at FROM workspaces WHERE id = $1 AND archived_at IS NULL
+SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id FROM workspaces WHERE id = $1 AND archived_at IS NULL
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, error) {
@@ -492,6 +505,7 @@ func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, er
 		&i.WeekStart,
 		&i.Version,
 		&i.ArchivedAt,
+		&i.LogoID,
 	)
 	return i, err
 }
@@ -589,7 +603,7 @@ func (q *Queries) ListMemberIDs(ctx context.Context, arg ListMemberIDsParams) ([
 }
 
 const listMemberWorkspaces = `-- name: ListMemberWorkspaces :many
-SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, m.role, m.id AS membership_id
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, m.role, m.id AS membership_id
 FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
 WHERE m.user_id = $1 AND m.id > $2::uuid AND w.archived_at IS NULL
 ORDER BY m.id
@@ -630,6 +644,7 @@ func (q *Queries) ListMemberWorkspaces(ctx context.Context, arg ListMemberWorksp
 			&i.Workspace.WeekStart,
 			&i.Workspace.Version,
 			&i.Workspace.ArchivedAt,
+			&i.Workspace.LogoID,
 			&i.Role,
 			&i.MembershipID,
 		); err != nil {
@@ -841,6 +856,36 @@ func (q *Queries) SetJoinLink(ctx context.Context, arg SetJoinLinkParams) (time.
 	return expires_at, err
 }
 
+const setLogo = `-- name: SetLogo :one
+UPDATE workspaces SET logo_id = $1, version = version + 1, updated_at = now() WHERE id = $2 RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
+`
+
+type SetLogoParams struct {
+	LogoID *uuid.UUID
+	ID     uuid.UUID
+}
+
+func (q *Queries) SetLogo(ctx context.Context, arg SetLogoParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, setLogo, arg.LogoID, arg.ID)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.TeamSize,
+		&i.UseCases,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.Timezone,
+		&i.WeekStart,
+		&i.Version,
+		&i.ArchivedAt,
+		&i.LogoID,
+	)
+	return i, err
+}
+
 const setMemberRole = `-- name: SetMemberRole :exec
 UPDATE memberships SET role = $1, version = version + 1 WHERE workspace_id = $2 AND user_id = $3
 `
@@ -908,7 +953,7 @@ const updateWorkspace = `-- name: UpdateWorkspace :one
 UPDATE workspaces SET name = $1, slug = $2, description = $3, timezone = $4,
     week_start = $5, version = version + 1, updated_at = now()
 WHERE id = $6
-RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
 `
 
 type UpdateWorkspaceParams struct {
@@ -943,6 +988,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.WeekStart,
 		&i.Version,
 		&i.ArchivedAt,
+		&i.LogoID,
 	)
 	return i, err
 }

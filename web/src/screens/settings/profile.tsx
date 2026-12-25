@@ -2,10 +2,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { api, type User, type Workspace } from "../../api/client";
+import { fileBody } from "../../api/files";
 import { Avatar } from "../../components/avatar";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { SelectField, TextField } from "../../components/field";
+import { PictureControls, pictureHint, PictureProblem } from "../../components/picture-controls";
 import { TimezoneOptions } from "../../components/timezone-select";
 import { required, useFieldErrors } from "../../form";
 import { cityOf } from "../../timezone";
@@ -65,6 +67,7 @@ export function ProfileScreen({ user, workspace }: { user: User; workspace: Work
       description="How you appear to teammates across Pacetion."
       aside={<PublicProfile user={user} />}
     >
+      <PhotoCard user={user} slug={workspace.slug} />
       <form noValidate onSubmit={submit} className="flex flex-col gap-6">
         <Card title="Personal details" description="Your name and email are visible to everyone in the workspace." divided>
           <div className="flex flex-col gap-4 p-5">
@@ -93,6 +96,43 @@ export function ProfileScreen({ user, workspace }: { user: User; workspace: Work
         </div>
       </form>
     </SettingsPage>
+  );
+}
+
+/** The picture is saved as soon as it is chosen, apart from the texts below it. */
+function PhotoCard({ user, slug }: { user: User; slug: string }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [refused, setRefused] = useState<string>();
+  const save = useMutation({
+    mutationFn: async (file: File | undefined) => (file ? api.PUT("/api/v1/me/picture", await fileBody(file)) : api.DELETE("/api/v1/me/picture")),
+    onSuccess: () => Promise.all([router.invalidate(), queryClient.invalidateQueries({ queryKey: ["workspaces", "pictures", slug] })]),
+  });
+  const start = (file?: File) => {
+    setRefused(undefined);
+    save.mutate(file);
+  };
+  return (
+    <Card title="Photo" divided>
+      <div className="flex flex-col gap-4 p-5">
+        <div className="flex items-center gap-4">
+          <Avatar id={user.id} name={user.name} size={64} />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <p className="text-[14px] font-semibold break-words">{user.name}</p>
+            <p className="text-[13px] text-muted-foreground">{pictureHint}</p>
+          </div>
+          <PictureControls
+            of="photo"
+            hasPicture={user.picture_id !== undefined}
+            pending={save.isPending ? (save.variables ? "upload" : "remove") : undefined}
+            onUpload={start}
+            onRemove={start}
+            onRefuse={setRefused}
+          />
+        </div>
+        <PictureProblem message={refused ?? save.error?.message} />
+      </div>
+    </Card>
   );
 }
 

@@ -1,4 +1,4 @@
-import type { Activity, Comment, StoredDocument, WorkItemRef } from "../api/client";
+import type { Activity, Attachment, Comment, StoredDocument, WorkItemRef } from "../api/client";
 import type { FakeProject, State } from "./projects";
 import { notFound } from "./projects";
 import { type Answer, problem } from "./server";
@@ -11,6 +11,10 @@ export type Page = {
   links?: string[];
   /** The oldest first. */
   activity?: Activity[];
+  /** Files that are not in a comment, the oldest first. */
+  attachments?: Attachment[];
+  /** Files that wait for a comment. */
+  drafts?: Attachment[];
   archived_at?: string;
 };
 
@@ -23,12 +27,23 @@ export const paragraph = (text: string, id = `p-${text.length}`) => ({
   children: [],
 });
 
+export const attachment = (id: string, name: string, change: Partial<Attachment> = {}): Attachment => ({
+  id,
+  name,
+  size: 2.4 * (1 << 20),
+  is_image: false,
+  uploaded_by: { user_id: "u1", name: "Rafi Pratama" },
+  created_at: "2026-12-25T01:00:00Z",
+  can_delete: true,
+  ...change,
+});
+
 export const comment = (id: string, author: { user_id: string; name: string }, body: string, change: Partial<Comment> = {}): Activity => ({
   id,
   type: "comment",
   at: "2026-12-25T01:00:00Z",
   actor: author,
-  comment: { id, body, mentions: [], author, can_edit: true, version: 1, created_at: "2026-12-25T01:00:00Z", ...change },
+  comment: { id, body, mentions: [], attachments: [], author, can_edit: true, version: 1, created_at: "2026-12-25T01:00:00Z", ...change },
 });
 
 const statusOf = (state: State, item: FakeWorkItem) => state.projects.find((p) => p.id === item.project)?.statuses.find((s) => s.id === item.status_id);
@@ -82,6 +97,15 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
     entry.comment = { ...entry.comment!, body: text, mentions: mentionsIn(state, text), version: entry.comment!.version + 1, edited_at: "2026-12-25T02:00:00Z" };
     return { body: entry.comment };
   }
+  if (area === "attachments" && method === "DELETE") {
+    const isOther = (file: Attachment) => file.id !== id;
+    for (const page of Object.values(state.pages)) {
+      page.attachments = page.attachments?.filter(isOther) ?? [];
+      page.drafts = page.drafts?.filter(isOther) ?? [];
+      for (const entry of page.activity ?? []) if (entry.comment) entry.comment = { ...entry.comment, attachments: entry.comment.attachments.filter(isOther) };
+    }
+    return { status: 204 };
+  }
   if (area !== "work-items") return undefined;
   if (id === "search") {
     const search = url.searchParams.get("search")!.toLowerCase();
@@ -90,7 +114,7 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
     return { body: { items: found.map((item) => ref(state, item)) } };
   }
   const item = find(id);
-  if (!part || !["details", "links", "neighbors", "activity", "comments"].includes(part)) return undefined;
+  if (!part || !["details", "links", "neighbors", "activity", "comments", "attachments"].includes(part)) return undefined;
   if (!item) return notFound();
   const page = pageOf(state, item);
   switch (`${method} ${part}`) {
@@ -128,9 +152,13 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
       const to = from + Number(url.searchParams.get("limit"));
       return { body: { items: entries.slice(from, to), ...(to < entries.length && { next_cursor: String(to) }) } };
     }
+    case "GET attachments":
+      return { body: { items: page.attachments ?? [] } };
     case "POST comments": {
-      const { body: text } = body as { body: string };
-      const entry = comment(`comment-${(page.activity ?? []).length + 1}`, me, text, { mentions: mentionsIn(state, text) });
+      const { body: text, attachment_ids: ids = [] } = body as { body: string; attachment_ids?: string[] };
+      const attachments = (page.drafts ?? []).filter((file) => ids.includes(file.id));
+      page.drafts = (page.drafts ?? []).filter((file) => !ids.includes(file.id));
+      const entry = comment(`comment-${(page.activity ?? []).length + 1}`, me, text, { mentions: mentionsIn(state, text), attachments });
       page.activity = [...(page.activity ?? []), entry];
       return { status: 201, body: entry.comment };
     }

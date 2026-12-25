@@ -20,7 +20,9 @@ type userBody struct {
 	Timezone          string    `json:"timezone" example:"Asia/Jakarta" doc:"An IANA name, or empty while the user has not chosen one."`
 	Theme             string    `json:"theme" enum:"light,dark,system" doc:"The appearance of the web app. system follows the device."`
 	PasswordChangedAt time.Time `json:"password_changed_at"`
-	HasPassword       bool      `json:"has_password" doc:"False for a user who has only signed in with an identity provider."`
+	// The picture itself comes from a workspace, because that decides who may see it.
+	PictureID   *uuid.UUID `json:"picture_id,omitempty" doc:"Of the picture, for get-picture. Missing when the user has none."`
+	HasPassword bool       `json:"has_password" doc:"False for a user who has only signed in with an identity provider."`
 }
 
 func toBody(u User) userBody {

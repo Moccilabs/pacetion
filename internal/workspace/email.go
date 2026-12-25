@@ -21,6 +21,11 @@ type Mailer interface {
 	Send(ctx context.Context, m mail.Message) error
 }
 
+// Files deletes what people have uploaded to a workspace.
+type Files interface {
+	RemoveWorkspace(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) error
+}
+
 // inviteEmailArgs has no link: jobs stay in the database after they ran.
 type inviteEmailArgs struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -39,7 +44,7 @@ type inviteEmailWorker struct {
 
 // AddJobs registers the job that sends invites, and the daily one that deletes workspaces
 // which were archived long enough ago. mailer is nil when the installation sends no email.
-func AddJobs(cfg *river.Config, db *tenancy.DB, users Users, links *Links, mailer Mailer) error {
+func AddJobs(cfg *river.Config, db *tenancy.DB, users Users, links *Links, mailer Mailer, files Files) error {
 	// Without the check at the start, an installation that restarts every day would never purge.
 	cfg.PeriodicJobs = append(cfg.PeriodicJobs, river.NewPeriodicJob(river.PeriodicInterval(24*time.Hour),
 		func() (river.JobArgs, *river.InsertOpts) { return findPurgeableArgs{}, nil },
@@ -47,7 +52,7 @@ func AddJobs(cfg *river.Config, db *tenancy.DB, users Users, links *Links, maile
 	return errors.Join(
 		river.AddWorkerSafely(cfg.Workers, &inviteEmailWorker{db: db, users: users, links: links, mailer: mailer}),
 		river.AddWorkerSafely(cfg.Workers, &findPurgeableWorker{db: db}),
-		river.AddWorkerSafely(cfg.Workers, &purgeWorker{db: db}),
+		river.AddWorkerSafely(cfg.Workers, &purgeWorker{db: db, files: files}),
 	)
 }
 

@@ -25,6 +25,7 @@ type workspaceBody struct {
 	Description string             `json:"description" doc:"Shown on the invite page. Can be empty."`
 	Timezone    string             `json:"timezone" example:"Asia/Jakarta" doc:"An IANA name. Applies to due dates and cycles."`
 	WeekStart   string             `json:"week_start" enum:"monday,sunday,saturday"`
+	LogoID      *uuid.UUID         `json:"logo_id,omitempty" doc:"Of its logo, for get-workspace-logo. Missing when it has none."`
 	Version     int32              `json:"version" doc:"Send it along when you change the settings."`
 	CreatedAt   time.Time          `json:"created_at"`
 }
@@ -32,7 +33,7 @@ type workspaceBody struct {
 func toBody(w Workspace) workspaceBody {
 	return workspaceBody{
 		ID: w.ID, Name: w.Name, Slug: w.Slug, Role: string(w.Role), Permissions: authz.Grants(w.Role),
-		Description: w.Description, Timezone: w.Timezone, WeekStart: w.WeekStart, Version: w.Version, CreatedAt: w.CreatedAt.UTC(),
+		Description: w.Description, Timezone: w.Timezone, WeekStart: w.WeekStart, LogoID: w.LogoID, Version: w.Version, CreatedAt: w.CreatedAt.UTC(),
 	}
 }
 

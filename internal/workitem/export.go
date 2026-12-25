@@ -17,6 +17,9 @@ func RegisterExport(r *export.Registry) {
 		Name: "work_item_comments", About: "What people wrote about work items. <@ID of a person> in body stands for a mention.",
 		Columns: "id work_item_id body created_by version created_at edited_at",
 	}, export.Table{
+		Name: "work_item_attachments", About: "Which file is on which work item. comment_id is set for a file in a comment.",
+		Columns: "file_id work_item_id comment_id created_at", Order: "file_id",
+	}, export.Table{
 		Name: "work_item_comment_mentions", About: "Which comment mentions whom.",
 		Columns: "comment_id user_id", Order: "comment_id, user_id",
 	})

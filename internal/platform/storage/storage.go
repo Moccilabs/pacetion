@@ -1,6 +1,10 @@
-// Package storage keeps files (AD-11). Until there is a driver for S3, they are in the data
-// folder of the server. Nothing is served from there directly: whoever sends a file to a
-// browser checks the permission first.
+// Package storage keeps files (AD-11).
+//
+// A Store has the files that people upload. It writes their contents to the disk of the server or
+// to S3, and knows in the database what they are. Every file has an owner, such as a work item.
+// The module of the owner decides who may read it: nothing here asks for a permission.
+//
+// Files that the server makes for itself, such as exports, are on a Disk without a Store.
 package storage
 
 import (
@@ -40,7 +44,7 @@ func (d *Disk) Create(ctx context.Context, name string, write func(w io.Writer) 
 	if err != nil {
 		return 0, err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+	if err := makeDir(filepath.Dir(target)); err != nil {
 		return 0, err
 	}
 	f, err := os.OpenFile(target+unfinished, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -137,13 +141,33 @@ func (d *Disk) List(folder, prefix string) (names []string, err error) {
 }
 
 // IsFull reports whether an error means that there is no space left for a file.
-func IsFull(err error) bool { return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) }
+func IsFull(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) || errors.Is(err, errFull)
+}
 
 func ignoreMissing(err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err
+}
+
+// makeDir creates a folder that survives a power failure together with the files in it.
+func makeDir(dir string) error {
+	if _, err := os.Stat(dir); err == nil {
+		return nil
+	}
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return nil
+	}
+	if err := makeDir(parent); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return syncDir(parent)
 }
 
 // syncDir makes a new name survive a power failure, if the file system can do that.

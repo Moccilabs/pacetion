@@ -10,7 +10,7 @@ import (
 )
 
 // writeReadme explains the files to whoever opens the ZIP file.
-func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file) error {
+func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file, missing []string) error {
 	line := func(format string, args ...any) { fmt.Fprintf(w, format+"\r\n", args...) } // some editors on Windows need both
 	line("PACETION WORKSPACE EXPORT")
 	line("")
@@ -57,6 +57,13 @@ func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file) erro
 	line("is the id of a project. Values are exactly as they are stored, and times are in UTC.")
 	line("")
 	line("")
+	for _, f := range r.files {
+		line("%s/ - WHAT PEOPLE HAVE UPLOADED", f.Folder)
+		line("")
+		line("%s", f.About)
+		line("")
+		line("")
+	}
 	line("NOT IN THE EXPORT")
 	line("")
 	line("Passwords, sessions and anything else that lets someone sign in.")
@@ -68,9 +75,12 @@ func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file) erro
 			line("%s in %s: %s", column, name, r.tables[name].LeftOut[column])
 		}
 	}
+	for _, text := range missing {
+		line("%s", text)
+	}
 	line("")
 	line("")
-	line("ROWS IN EACH FILE")
+	line("ROWS IN EACH FILE, AND FILES IN EACH FOLDER")
 	line("")
 	for _, f := range files {
 		line("%s%s %d", f.name, strings.Repeat(" ", max(0, 40-len(f.name))), f.rows)

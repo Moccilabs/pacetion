@@ -46,6 +46,7 @@ const (
 	shutdownTimeout = 15 * time.Second
 	cancelTimeout   = 10 * time.Second
 	jobTimeout      = time.Minute
+	storageTimeout  = 30 * time.Second // of the check at the start
 	// rescueAfter is when a job runs again whose process was killed, unless it has more time than
 	// jobTimeout.
 	rescueAfter = 2 * time.Minute
@@ -74,6 +75,7 @@ type app struct {
 	documents  *document.Service
 	imports    *integration.Service
 	readmodel  *readmodel.Service
+	files      *storage.Store
 }
 
 // featureEmail is listed by GET /instance when this installation can send email.
@@ -99,24 +101,27 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 			return nil, err
 		}
 	}
+	if a.files, err = a.newStore(); err != nil {
+		return nil, err
+	}
 	links, resetLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL)
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
 	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
 	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{})
-	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{})
+	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
 	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep)
 	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
-	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil)
-	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, a.passwordRule(), resetLinks, cfg.SMTP != nil); err != nil {
+	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files)
+	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, a.passwordRule(), resetLinks, cfg.SMTP != nil, a.files); err != nil {
 		return nil, err
 	}
-	a.readmodel = readmodel.New(a.db)
+	a.readmodel = readmodel.New(a.db, a.files)
 	a.imports = integration.New(a.db, a.jobs, integration.Modules{
 		Workspaces: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{},
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
-		ProjectItems: a.readmodel, Files: storage.NewDisk(cfg.DataDir), Data: exportedData(),
+		ProjectItems: a.readmodel, Files: a.files.Disk, Data: exportedData(a.files),
 	})
 	a.live = live.New(a.pool.Config().ConnConfig, a.db, log)
 	if a.paid != nil {
@@ -125,12 +130,28 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	return a, nil
 }
 
+// newStore returns the files that people upload. Every module that owns things with files is here.
+func (a *app) newStore() (*storage.Store, error) {
+	cfg := storage.Config{
+		DB: a.db, Disk: storage.NewDisk(a.cfg.DataDir), MaxBytes: a.cfg.MaxFileBytes, Jobs: func() *river.Client[pgx.Tx] { return a.jobs },
+		Workspaces: workspace.Directory{}.IDs,
+		Owners: map[string]storage.Owner{
+			storage.Person: identity.NeededFiles, workspace.FileOwner: workspace.NeededFiles, workitem.FileOwner: workitem.NeededFiles,
+		},
+	}
+	if s3 := a.cfg.S3; s3 != nil {
+		bucket := storage.S3Config(*s3)
+		cfg.S3 = &bucket
+	}
+	return storage.New(cfg)
+}
+
 // exportedData lists what an export of a workspace has. Every module that owns tables is here.
-func exportedData() *export.Registry {
+func exportedData(files *storage.Store) *export.Registry {
 	r := export.NewRegistry()
 	for _, register := range []func(*export.Registry){
 		workspace.RegisterExport, project.RegisterExport, planning.RegisterExport, workitem.RegisterExport, document.RegisterExport,
-		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport,
+		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport,
 	} {
 		register(r)
 	}
@@ -185,7 +206,8 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 	if err := errors.Join(
 		event.AddWorkers(cfg.Workers, a.db, consumers),
 		identity.AddJobs(cfg, a.db, a.passwordRule(), resetLinks, resetMailer),
-		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer),
+		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer, a.files),
+		a.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return a.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
 	); err != nil {
@@ -197,7 +219,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 		}
 	}
 	if a.withWorker {
-		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}}
+		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}}
 	} else {
 		cfg.PeriodicJobs = nil
 	}
@@ -244,6 +266,7 @@ type instanceBody struct {
 	Edition       string   `json:"edition" enum:"core,enterprise"`
 	Features      []string `json:"features" nullable:"false" doc:"Optional features that are on. Clients ignore names they do not know."`
 	SetupRequired bool     `json:"setup_required" doc:"Whether the first account still has to be created."`
+	MaxFileBytes  int64    `json:"max_file_bytes" example:"52428800" doc:"The size of the largest file that people can attach."`
 }
 
 func (a *app) registerInstance(api huma.API) {
@@ -265,7 +288,7 @@ func (a *app) registerInstance(api huma.API) {
 		}
 		features = append(features, signIn...)
 		return &instanceOutput{Body: instanceBody{
-			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired,
+			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired, MaxFileBytes: a.cfg.MaxFileBytes,
 		}}, nil
 	})
 }
@@ -299,6 +322,7 @@ func (a *app) serve(ctx context.Context) error {
 		}
 	}
 	a.live.Start()
+	go a.checkStorage(ctx)
 	go func() { failed <- server.ListenAndServe() }()
 	a.log.InfoContext(ctx, "serving", "address", a.cfg.ListenAddr, "url", a.cfg.BaseURL.String(),
 		"version", version.Version, "edition", edition, "worker", a.withWorker)
@@ -317,6 +341,16 @@ func (a *app) serve(ctx context.Context) error {
 	defer cancel()
 	a.live.Close() // open pages would keep the server waiting
 	return errors.Join(err, server.Shutdown(stopCtx), a.stopJobs(stopCtx))
+}
+
+// checkStorage tells whoever runs the server when files cannot be stored. Everything else works
+// without them, so it is no reason to stop.
+func (a *app) checkStorage(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, storageTimeout)
+	defer cancel()
+	if err := a.files.Check(ctx); err != nil {
+		a.log.ErrorContext(ctx, "the bucket for files cannot be used: check the PACETION_S3_ variables", "error", err)
+	}
 }
 
 // work runs background jobs until ctx ends.

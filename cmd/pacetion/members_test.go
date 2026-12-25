@@ -25,6 +25,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/project"
 	"github.com/Moccilabs/pacetion/internal/workspace"
 )
@@ -355,11 +356,12 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 	}
 	cfg := &river.Config{
 		Workers: river.NewWorkers(), Logger: slog.New(slog.DiscardHandler), TestOnly: true,
-		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, integration.Queue: {MaxWorkers: 1}, integration.ExportQueue: {MaxWorkers: 1}},
+		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, integration.Queue: {MaxWorkers: 1}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}},
 	}
 	if err := errors.Join(
 		identity.AddJobs(cfg, i.app.db, i.app.passwordRule(), identity.NewLinks(signer, i.app.cfg.BaseURL), mailer),
-		workspace.AddJobs(cfg, i.app.db, identity.Directory{}, workspace.NewLinks(signer, i.app.cfg.BaseURL), mailer),
+		workspace.AddJobs(cfg, i.app.db, identity.Directory{}, workspace.NewLinks(signer, i.app.cfg.BaseURL), mailer, i.app.files),
+		i.app.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return i.app.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return i.app.imports }),
 		event.AddWorkers(cfg.Workers, i.app.db, nil),

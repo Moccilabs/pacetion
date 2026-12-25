@@ -46,6 +46,7 @@ func goodArchive(t *testing.T) []byte {
 	write(t, filepath.Join(data, "dump"), strings.Repeat("database ", 1000))
 	write(t, filepath.Join(data, "files/ab/one"), "first file")
 	write(t, filepath.Join(data, "files/two"), "")
+	write(t, filepath.Join(data, "files/ab/three.part"), "Half of a file that somebody is uploading.")
 	write(t, filepath.Join(data, "exports/copy.zip"), "Only what is in files/ belongs to a backup.")
 	var out bytes.Buffer
 	if err := writeArchive(t.Context(), &out, testManifest(t), filepath.Join(data, "dump"), data); err != nil {

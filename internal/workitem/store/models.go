@@ -33,6 +33,14 @@ type WorkItem struct {
 	CycleID      *uuid.UUID
 }
 
+type WorkItemAttachment struct {
+	FileID      uuid.UUID
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	CommentID   *uuid.UUID
+	CreatedAt   time.Time
+}
+
 type WorkItemComment struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID

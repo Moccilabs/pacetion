@@ -3,6 +3,7 @@ import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet
 import { ApiError, type Project, type WorkItemDetails } from "./api/client";
 import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
+import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
 import { installationParts, ssoOf, ssoPage } from "./paid";
@@ -190,11 +191,12 @@ const workspaceRoute = createRoute({
     return { user, workspace };
   },
   component: function InWorkspace() {
+    const { user, workspace } = workspaceRoute.useRouteContext();
     return (
-      <>
-        <LiveUpdates {...workspaceRoute.useRouteContext()} />
+      <PicturesProvider slug={workspace.slug}>
+        <LiveUpdates user={user} workspace={workspace} />
         <Outlet />
-      </>
+      </PicturesProvider>
     );
   },
 });

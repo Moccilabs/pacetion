@@ -27,6 +27,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "cycle":
       // Work items say which one they belong to, also in their history, and lose one that is deleted.
       return { queries: [cyclesKey(slug, project), workItemsKey(slug, project), workItemKey(slug)] };
+    case "attachment":
+      return { queries: [workItemKey(slug)] };
     case "document":
       return { queries: [about("documents"), workItemKey(slug)] };
     case "project_status":
@@ -43,7 +45,7 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "export":
       return { queries: [about("exports")] };
     case "member":
-      return { queries: [about("members"), about("project"), overviewKey(slug), archiveKey(slug), cyclesKey(slug)] };
+      return { queries: [about("members"), about("project"), about("pictures"), overviewKey(slug), archiveKey(slug), cyclesKey(slug)] };
     case "invite":
       return { queries: [about("invites")] };
     case "join_link":

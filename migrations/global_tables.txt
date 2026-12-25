@@ -5,6 +5,7 @@
 
 # identify users
 users
+user_files
 sessions
 login_attempts
 password_resets

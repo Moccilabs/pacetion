@@ -27,9 +27,10 @@ import { installationParts, type PaidParts } from "../paid";
 import { can } from "../roles";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { useSignOut } from "../session";
-import { initials } from "./avatar";
-import { BrandMark } from "./brand";
+import { initials, Picture } from "./avatar";
+import { WorkspaceLogo } from "./brand";
 import { Icon, type IconSvgElement } from "./icon";
+import { usePicture } from "./pictures";
 
 const accountMenuId = "account-menu";
 
@@ -77,10 +78,11 @@ const railItem = (active: boolean) =>
   `flex size-10 items-center justify-center rounded-[10px] ${active ? "border border-border bg-background text-info" : "text-muted-foreground"}`;
 
 function IconRail({ user, workspace, section }: { user: User; workspace: Workspace; section: Section }) {
+  const picture = usePicture(user.id);
   return (
     <nav aria-label="Main" className="hidden w-12 shrink-0 flex-col items-center gap-1.5 py-1 md:flex">
       <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} aria-label="Pacetion home" className="mb-4 rounded-[10px]">
-        <BrandMark size={40} radius={10} />
+        <WorkspaceLogo workspace={workspace} size={40} radius={10} />
       </Link>
       <Link
         to="/$slug"
@@ -97,9 +99,13 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         aria-label={`Account of ${user.name}`}
         className="flex size-10 items-center justify-center rounded-[10px]"
       >
-        <span className="flex size-[26px] items-center justify-center rounded-full border border-border bg-background text-[10px] font-semibold text-muted-foreground">
-          {initials(user.name)}
-        </span>
+        {picture ? (
+          <Picture key={picture} url={picture} className="size-[26px] border border-border text-[10px]" fallback={initials(user.name)} />
+        ) : (
+          <span className="flex size-[26px] items-center justify-center rounded-full border border-border bg-background text-[10px] font-semibold text-muted-foreground">
+            {initials(user.name)}
+          </span>
+        )}
       </button>
       <span className="h-px w-4 bg-border" />
       <Link to="/$slug/archive" params={{ slug: workspace.slug }} aria-label="Archive" className={railItem(section === "archive")}>
@@ -199,7 +205,9 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
         </>
       ) : (
         <>
-          <p className="flex h-8 items-center px-1 text-[16px] font-semibold">
+          <p className="flex h-8 items-center gap-2 px-1 text-[16px] font-semibold">
+            {/* On larger screens the rail shows it. */}
+            {withRail && workspace.logo_id && <WorkspaceLogo workspace={workspace} size={24} radius={6} />}
             <span className="truncate">{workspace.name}</span>
           </p>
           <NewWorkItemButton />

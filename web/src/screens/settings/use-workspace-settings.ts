@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-q
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { api, ApiError, type Workspace } from "../../api/client";
+import { fileBody } from "../../api/files";
 import { findWorkspace } from "../../api/find-workspace";
 import { workspaceQuery } from "../../api/queries";
 import { can } from "../../roles";
@@ -73,15 +74,25 @@ export function useWorkspaceSettings(workspace: Workspace) {
     else await navigate({ to: "/$slug/settings/general", params: { slug: next.slug }, replace: true });
   };
 
+  /** Where the next change goes, and the version that it is based on. */
+  const target = () => {
+    const base = newest();
+    // Someone else may have changed the URL meanwhile. The server still has to refuse the old version.
+    const { slug } = workspace.version > base.version ? workspace : base;
+    return { path: { slug }, version: base.version };
+  };
+  // One after the other: two at once would be a conflict with oneself.
+  const scope = { id: `settings-${workspace.id}` };
+  const onError = async (error: Error) => {
+    if (codeOf(error) === "version_conflict") setConflict(true);
+    else if (isDenied(error)) await recheckAccess();
+  };
+
   const save = {
-    // One after the other: two at once would be a conflict with oneself.
-    scope: { id: `settings-${workspace.id}` },
+    scope,
     mutationFn: async (change: Partial<Draft>) => {
-      const base = newest();
-      // Someone else may have changed the URL meanwhile. The server still has to refuse the old version.
-      const { slug } = workspace.version > base.version ? workspace : base;
-      const params = { path: { slug } };
-      return (await api.PATCH("/api/v1/workspaces/{slug}", { params, body: { ...change, version: base.version } })).data!;
+      const { path, version } = target();
+      return (await api.PATCH("/api/v1/workspaces/{slug}", { params: { path }, body: { ...change, version } })).data!;
     },
     onSuccess: async (next: Workspace, change: Partial<Draft>) => {
       adopt(next);
@@ -92,10 +103,7 @@ export function useWorkspaceSettings(workspace: Workspace) {
       });
       await show(next);
     },
-    onError: async (error: Error) => {
-      if (codeOf(error) === "version_conflict") setConflict(true);
-      else if (isDenied(error)) await recheckAccess();
-    },
+    onError,
   };
   const profile = useMutation(save);
   const preferences = useMutation({
@@ -110,6 +118,21 @@ export function useWorkspaceSettings(workspace: Workspace) {
     },
   });
 
+  /** Sets the logo, or removes it without a file. */
+  const logo = useMutation({
+    scope,
+    mutationFn: async (file: File | undefined) => {
+      const { path, version } = target();
+      const params = { path, query: { version } };
+      return (await (file ? api.PUT("/api/v1/workspaces/{slug}/logo", { params, ...(await fileBody(file)) }) : api.DELETE("/api/v1/workspaces/{slug}/logo", { params }))).data!;
+    },
+    onSuccess: async (next) => {
+      adopt(next);
+      await show(next);
+    },
+    onError,
+  });
+
   const loadLatest = useMutation({
     mutationFn: () => findLatest(queryClient, saved),
     onSuccess: async (next) => {
@@ -119,6 +142,7 @@ export function useWorkspaceSettings(workspace: Workspace) {
       setConflict(false);
       profile.reset();
       preferences.reset();
+      logo.reset();
       await show(next);
     },
   });
@@ -129,6 +153,7 @@ export function useWorkspaceSettings(workspace: Workspace) {
     conflict,
     profile,
     preferences,
+    logo,
     loadLatest,
     recheckAccess,
     edit: (change: Partial<Draft>) => setDraft((current) => ({ ...current, ...change })),

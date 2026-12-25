@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -122,11 +124,54 @@ func rejectCrossOrigin(baseURL *url.URL, except string) func(http.Handler) http.
 	return protection.Handler
 }
 
+// bodyKey finds the body of a request without the limit that most operations have.
+type bodyKey struct{}
+
 func limitBody(maxBytes int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(context.WithValue(r.Context(), bodyKey{}, r.Body))
 			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// patience is how long an upload may stand still.
+const patience = time.Minute
+
+// OpenBody returns the body of a request that may have up to maxBytes, whatever the limit of other
+// requests is. It may take up to maxTime, as long as something arrives. Reading more gives an
+// *http.MaxBytesError.
+func OpenBody(w http.ResponseWriter, r *http.Request, maxBytes int64, maxTime time.Duration) io.Reader {
+	body, ok := r.Context().Value(bodyKey{}).(io.ReadCloser)
+	if !ok {
+		body = r.Body
+	}
+	return &patientReader{r: http.MaxBytesReader(w, body, maxBytes), connection: http.NewResponseController(w), end: time.Now().Add(maxTime)}
+}
+
+type patientReader struct {
+	r          io.Reader
+	connection *http.ResponseController
+	end        time.Time
+}
+
+func (p *patientReader) Read(b []byte) (int, error) {
+	deadline := time.Now().Add(patience)
+	if deadline.After(p.end) {
+		deadline = p.end
+	}
+	if err := p.connection.SetReadDeadline(deadline); err != nil {
+		return 0, err
+	}
+	n, err := p.r.Read(b)
+	if errors.Is(err, io.EOF) {
+		// What the server does with the body now may take longer than that. The end of a deadline
+		// would also end the request.
+		if err := p.connection.SetReadDeadline(time.Time{}); err != nil {
+			return n, err
+		}
+	}
+	return n, err
 }
