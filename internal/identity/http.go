@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -11,10 +12,19 @@ import (
 )
 
 type userBody struct {
-	ID              uuid.UUID `json:"id"`
-	Name            string    `json:"name"`
-	Email           string    `json:"email"`
-	IsInstanceAdmin bool      `json:"is_instance_admin" doc:"Whether the user manages this installation."`
+	ID                uuid.UUID `json:"id"`
+	Name              string    `json:"name"`
+	Email             string    `json:"email"`
+	IsInstanceAdmin   bool      `json:"is_instance_admin" doc:"Whether the user manages this installation."`
+	Title             string    `json:"title" doc:"A job title, or empty."`
+	Timezone          string    `json:"timezone" example:"Asia/Jakarta" doc:"An IANA name, or empty while the user has not chosen one."`
+	Theme             string    `json:"theme" enum:"light,dark,system" doc:"The appearance of the web app. system follows the device."`
+	PasswordChangedAt time.Time `json:"password_changed_at"`
+}
+
+func toBody(u User) userBody {
+	u.PasswordChangedAt = u.PasswordChangedAt.UTC()
+	return userBody(u)
 }
 
 type userOutput struct {
@@ -79,7 +89,7 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 		if err != nil {
 			return nil, err
 		}
-		return &sessionOutput{SetCookie: cookie.Set(session.Token, 0), Body: userBody(session.User)}, nil
+		return &sessionOutput{SetCookie: cookie.Set(session.Token, 0), Body: toBody(session.User)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -99,7 +109,7 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 		if in.Body.Remember {
 			maxAge = int(session.Lifetime.Seconds())
 		}
-		return &sessionOutput{SetCookie: cookie.Set(session.Token, maxAge), Body: userBody(session.User)}, nil
+		return &sessionOutput{SetCookie: cookie.Set(session.Token, maxAge), Body: toBody(session.User)}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -116,7 +126,7 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 		if err != nil {
 			return nil, err
 		}
-		return &sessionOutput{SetCookie: cookie.Set(session.Token, 0), Body: userBody(session.User)}, nil
+		return &sessionOutput{SetCookie: cookie.Set(session.Token, 0), Body: toBody(session.User)}, nil
 	})
 
 	huma.Register(authed, huma.Operation{
@@ -124,7 +134,8 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 		Summary: "Sign out", Description: "Revokes the session on the server.",
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, _ *struct{}) (*logoutOutput, error) {
-		if err := s.Logout(ctx, httpapi.CurrentUser(ctx).SessionID); err != nil {
+		user := httpapi.CurrentUser(ctx)
+		if err := s.Logout(ctx, user.ID, user.SessionID); err != nil {
 			return nil, err
 		}
 		return &logoutOutput{SetCookie: cookie.Clear()}, nil
@@ -138,6 +149,9 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 		if err != nil {
 			return nil, err
 		}
-		return &userOutput{Body: userBody(user)}, nil
+		return &userOutput{Body: toBody(user)}, nil
 	})
+
+	s.registerAccount(authed)
+	s.registerReset(api)
 }

@@ -69,12 +69,12 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if err != nil {
 		return nil, fmt.Errorf("derive the key for links: %w", err)
 	}
-	links := workspace.NewLinks(signer, cfg.BaseURL)
-	if a.jobs, err = a.newJobClient(links); err != nil {
+	links, resetLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL)
+	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, links, cfg.SMTP != nil)
-	if a.identity, err = identity.New(a.db, a.workspaces); err != nil {
+	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, resetLinks, cfg.SMTP != nil); err != nil {
 		return nil, err
 	}
 	a.readmodel = readmodel.New(a.db)
@@ -84,7 +84,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 func (a *app) close() { a.pool.Close() }
 
 // newJobClient returns a client that can queue jobs, and run them if this process works.
-func (a *app) newJobClient(links *workspace.Links) (*river.Client[pgx.Tx], error) {
+func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (*river.Client[pgx.Tx], error) {
 	cfg := &river.Config{
 		// River logs every maintenance pass; only problems matter here.
 		Logger:     slog.New(minLevel{a.log.Handler(), slog.LevelWarn}),
@@ -93,14 +93,17 @@ func (a *app) newJobClient(links *workspace.Links) (*river.Client[pgx.Tx], error
 		// Rebuilding indexes needs the table owner, which the app is not.
 		ReindexerSchedule: river.NeverSchedule(),
 	}
-	var mailer workspace.Mailer // stays nil without SMTP
+	// These stay nil without SMTP. A nil *mail.Sender in an interface would not be nil.
+	var inviteMailer workspace.Mailer
+	var resetMailer identity.Mailer
 	if a.cfg.SMTP != nil {
-		mailer = mail.NewSender(a.cfg.SMTP.URL, a.cfg.SMTP.From)
+		sender := mail.NewSender(a.cfg.SMTP.URL, a.cfg.SMTP.From)
+		inviteMailer, resetMailer = sender, sender
 	}
 	if err := errors.Join(
 		event.AddWorkers(cfg.Workers, a.db, consumers),
-		identity.AddJobs(cfg, a.db),
-		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, mailer),
+		identity.AddJobs(cfg, a.db, resetLinks, resetMailer),
+		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer),
 	); err != nil {
 		return nil, err
 	}

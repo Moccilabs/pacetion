@@ -14,6 +14,7 @@ const variants = {
   default: "bg-primary text-primary-foreground enabled:hover:[background-image:linear-gradient(var(--hover-overlay),var(--hover-overlay))]",
   outline: "border border-border bg-background text-foreground shadow-control enabled:hover:bg-accent",
   destructive: "bg-destructive text-on-destructive enabled:hover:[background-image:linear-gradient(var(--hover-overlay),var(--hover-overlay))]",
+  destructiveOutline: "border border-border bg-background text-destructive shadow-control enabled:hover:bg-destructive-muted",
   ghost: "text-foreground enabled:hover:bg-accent",
   destructiveGhost: "text-destructive enabled:hover:bg-destructive-muted",
 };

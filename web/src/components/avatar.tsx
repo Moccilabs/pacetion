@@ -6,11 +6,13 @@ const tones = [
   "bg-destructive-muted text-destructive",
 ];
 
+const sizes = { 32: "size-8 text-[11px]", 34: "size-[34px] text-[12px]", 40: "size-10 text-[14px]" };
+
 /** Decoration next to a name. The color belongs to the ID, so it stays when the name changes. */
-export function Avatar({ id, name }: { id: string; name: string }) {
+export function Avatar({ id, name, size = 34 }: { id: string; name: string; size?: keyof typeof sizes }) {
   const tone = Array.from(id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % tones.length;
   return (
-    <span aria-hidden className={`flex size-[34px] shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${tones[tone]}`}>
+    <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${sizes[size]} ${tones[tone]}`}>
       {initials(name)}
     </span>
   );

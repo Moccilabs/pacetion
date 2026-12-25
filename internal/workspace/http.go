@@ -19,12 +19,17 @@ type workspaceBody struct {
 	Role string    `json:"role" enum:"owner,admin,member,guest" doc:"The role of the signed-in user."`
 	// Clients choose by these names what to show, so they need no table of roles.
 	Permissions []authz.Permission `json:"permissions" nullable:"false" doc:"What the signed-in user may do in the whole workspace. Clients ignore names they do not know."`
+	Description string             `json:"description" doc:"Shown on the invite page. Can be empty."`
+	Timezone    string             `json:"timezone" example:"Asia/Jakarta" doc:"An IANA name. Applies to due dates and cycles."`
+	WeekStart   string             `json:"week_start" enum:"monday,sunday,saturday"`
+	Version     int32              `json:"version" doc:"Send it along when you change the settings."`
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
 func toBody(w Workspace) workspaceBody {
 	return workspaceBody{
-		ID: w.ID, Name: w.Name, Slug: w.Slug, Role: string(w.Role), Permissions: authz.Grants(w.Role), CreatedAt: w.CreatedAt.UTC(),
+		ID: w.ID, Name: w.Name, Slug: w.Slug, Role: string(w.Role), Permissions: authz.Grants(w.Role),
+		Description: w.Description, Timezone: w.Timezone, WeekStart: w.WeekStart, Version: w.Version, CreatedAt: w.CreatedAt.UTC(),
 	}
 }
 
@@ -37,6 +42,7 @@ type newWorkspaceBody struct {
 	Slug     string   `json:"slug" maxLength:"48"`
 	TeamSize string   `json:"team_size,omitempty" enum:"1-5,6-20,21-50,51-200,201+"`
 	UseCases []string `json:"use_cases,omitempty" nullable:"false" enum:"product,engineering,design,marketing" maxItems:"4" uniqueItems:"true"`
+	Timezone string   `json:"timezone,omitempty" maxLength:"64" example:"Asia/Jakarta" doc:"An IANA name. UTC without it, and when the server does not know it."`
 }
 
 type createInput struct {
@@ -94,7 +100,7 @@ func (s *Service) Register(api, authed huma.API) {
 		DefaultStatus: http.StatusCreated, Errors: []int{http.StatusConflict, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *createInput) (*workspaceOutput, error) {
 		w, err := s.Create(ctx, httpapi.CurrentUser(ctx).ID, CreateInput{
-			Name: in.Body.Name, Slug: in.Body.Slug, TeamSize: in.Body.TeamSize, UseCases: in.Body.UseCases,
+			Name: in.Body.Name, Slug: in.Body.Slug, TeamSize: in.Body.TeamSize, UseCases: in.Body.UseCases, Timezone: in.Body.Timezone,
 		})
 		if err != nil {
 			return nil, err
@@ -125,6 +131,7 @@ func (s *Service) Register(api, authed huma.API) {
 		return &workspaceOutput{Body: toBody(w)}, nil
 	})
 
+	s.registerSettings(members)
 	s.registerMembers(members)
 	s.registerInvites(members)
 	s.registerJoin(api, authed)

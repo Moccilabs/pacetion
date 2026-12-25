@@ -42,3 +42,9 @@ export function useFieldErrors(serverError: Error | null, extra?: FieldErrors) {
     },
   };
 }
+
+/** Checks a password that was typed twice. Returns the message for each of the two fields. */
+export function checkNewPassword(values: Record<string, string>, password: string, confirmation: string): FieldErrors {
+  if (Array.from(values[password] ?? "").length < minPasswordLength) return { [password]: `Use at least ${minPasswordLength} characters.` };
+  return values[password] === values[confirmation] ? {} : { [confirmation]: "The two passwords are not the same." };
+}

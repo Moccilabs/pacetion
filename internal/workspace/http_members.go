@@ -247,13 +247,14 @@ type inviteTokenBody struct {
 }
 
 type invitationBody struct {
-	Kind          string    `json:"kind" enum:"invite,join" doc:"An invite is for one address and works once. A join link is for anyone."`
-	WorkspaceName string    `json:"workspace_name"`
-	WorkspaceSlug string    `json:"workspace_slug"`
-	Role          string    `json:"role" enum:"owner,admin,member,guest"`
-	Email         string    `json:"email,omitempty" doc:"The invited address. Missing for a join link."`
-	InvitedBy     string    `json:"invited_by,omitempty" doc:"The name of the person who sent the invite."`
-	ExpiresAt     time.Time `json:"expires_at"`
+	Kind                 string    `json:"kind" enum:"invite,join" doc:"An invite is for one address and works once. A join link is for anyone."`
+	WorkspaceName        string    `json:"workspace_name"`
+	WorkspaceDescription string    `json:"workspace_description" doc:"Can be empty."`
+	WorkspaceSlug        string    `json:"workspace_slug"`
+	Role                 string    `json:"role" enum:"owner,admin,member,guest"`
+	Email                string    `json:"email,omitempty" doc:"The invited address. Missing for a join link."`
+	InvitedBy            string    `json:"invited_by,omitempty" doc:"The name of the person who sent the invite."`
+	ExpiresAt            time.Time `json:"expires_at"`
 }
 
 type invitationOutput struct {
@@ -274,7 +275,7 @@ func (s *Service) registerJoin(api, authed huma.API) {
 			return nil, err
 		}
 		return &invitationOutput{Body: invitationBody{
-			Kind: string(found.target.kind), WorkspaceName: found.Name, WorkspaceSlug: found.Slug, Role: string(found.Role),
+			Kind: string(found.target.kind), WorkspaceName: found.Workspace.Name, WorkspaceDescription: found.Workspace.Description, WorkspaceSlug: found.Workspace.Slug, Role: string(found.Role),
 			Email: found.Email, InvitedBy: found.InvitedBy, ExpiresAt: found.ExpiresAt.UTC(),
 		}}, nil
 	})

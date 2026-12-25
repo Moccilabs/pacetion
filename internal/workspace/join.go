@@ -19,8 +19,7 @@ const joinLinkRole = authz.Member
 // invitation is what someone who holds a link may know before they join.
 type invitation struct {
 	target    linkTarget
-	Name      string // of the workspace
-	Slug      string
+	Workspace store.Workspace
 	Role      authz.Role
 	Email     string // the invited address, or "" for the join link
 	InvitedBy string // or "" for the join link
@@ -62,8 +61,8 @@ func (s *Service) lookUp(ctx context.Context, token string) (invitation, error) 
 				found.InvitedBy = names[*row.InvitedBy]
 			}
 		}
-		w, err := q.GetWorkspace(ctx, target.workspaceID)
-		found.Name, found.Slug = w.Name, w.Slug
+		var err error
+		found.Workspace, err = q.GetWorkspace(ctx, target.workspaceID)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -93,9 +92,13 @@ func (s *Service) accept(ctx context.Context, userID uuid.UUID, token string) (w
 			return err
 		}
 		member, err := q.GetMember(ctx, store.GetMemberParams{WorkspaceID: target.workspaceID, UserID: userID})
-		w = Workspace{ID: row.ID, Name: row.Name, Slug: row.Slug, CreatedAt: row.CreatedAt, Role: authz.Role(member.Role)}
+		w = fromRow(row, authz.Role(member.Role))
 		return err
 	})
+	// The workspace was archived, or the member removed, while this was going on.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Workspace{}, errInviteInvalid
+	}
 	return w, err
 }
 
@@ -103,6 +106,12 @@ func (s *Service) accept(ctx context.Context, userID uuid.UUID, token string) (w
 func (s *Service) join(ctx context.Context, tx pgx.Tx, target linkTarget, userID uuid.UUID, email string) error {
 	q := store.New(tx)
 	actor := authz.Actor{UserID: userID, WorkspaceID: target.workspaceID}
+	// Links to an archived workspace do not work, and nobody can revoke them meanwhile.
+	if _, err := q.GetWorkspace(ctx, target.workspaceID); errors.Is(err, pgx.ErrNoRows) {
+		return errInviteInvalid
+	} else if err != nil {
+		return err
+	}
 	role := joinLinkRole
 	if target.kind == joinLink {
 		locked, err := q.LockJoinLink(ctx, store.LockJoinLinkParams{WorkspaceID: target.workspaceID, ID: target.id})

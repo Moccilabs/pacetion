@@ -7,6 +7,7 @@ export type Instance = components["schemas"]["InstanceBody"];
 export type SlugAvailability = components["schemas"]["SlugAvailabilityBody"];
 export type Member = components["schemas"]["MemberBody"];
 export type Invite = components["schemas"]["InviteBody"];
+export type Session = components["schemas"]["SessionBody"];
 export type Invitation = components["schemas"]["InvitationBody"];
 type Problem = components["schemas"]["Problem"];
 

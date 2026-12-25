@@ -38,7 +38,7 @@ test("a new installation leads from setup to the first workspace", async () => {
   await heading("Welcome to Acme Café");
   expect(app.path()).toBe("/acme-cafe");
   expect(server.sent("POST /api/v1/workspaces")).toEqual([
-    { name: "Acme Café", slug: "acme-cafe", team_size: "6-20", use_cases: ["design"] },
+    { name: "Acme Café", slug: "acme-cafe", team_size: "6-20", use_cases: ["design"], timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
   ]);
 });
 

@@ -96,6 +96,31 @@ export const invitationQuery = (token: string) =>
     },
   });
 
+/** Where the user is signed in: this session first, then the newest. */
+export const sessionsQuery = infiniteQueryOptions({
+  queryKey: ["sessions"],
+  queryFn: async ({ signal, pageParam }) =>
+    (await api.GET("/api/v1/me/sessions", { params: { query: pageParam ? { cursor: pageParam } : {} }, signal })).data!,
+  initialPageParam: "",
+  getNextPageParam: (page) => page.next_cursor,
+});
+
+/** Whether a link for a new password still works. */
+export const resetLinkQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["reset-link", token],
+    queryFn: async ({ signal }) => {
+      try {
+        await api.POST("/api/v1/auth/reset-password/check", { body: { token }, signal });
+        return true;
+      } catch (error) {
+        // 422: longer than any token.
+        if (error instanceof ApiError && (error.status === 410 || error.status === 422)) return false;
+        throw error;
+      }
+    },
+  });
+
 /** Whether this installation sends invites by email. Without it, people pass the links on. */
 export function useSendsEmail(): boolean {
   return useQuery({ ...instanceQuery, staleTime: 60_000 }).data?.features.includes("email") ?? false;

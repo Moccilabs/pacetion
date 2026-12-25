@@ -3,8 +3,14 @@ import type { ReactNode } from "react";
 const tones = {
   neutral: "bg-muted text-foreground",
   warning: "bg-warning-muted text-warning",
+  success: "bg-success-muted text-success",
 };
 
-export function Badge({ tone = "neutral", children }: { tone?: keyof typeof tones; children: ReactNode }) {
-  return <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium ${tones[tone]}`}>{children}</span>;
+export function Badge({ tone = "neutral", dot = false, children }: { tone?: keyof typeof tones; dot?: boolean; children: ReactNode }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium ${tones[tone]}`}>
+      {dot && <span className="size-1.5 rounded-full bg-current" />}
+      {children}
+    </span>
+  );
 }

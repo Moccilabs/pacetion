@@ -1,73 +1,48 @@
 @import "tailwindcss";
 
-/* Tokens from design/Dashboard.pen. Components use these names, never raw colors. */
-:root,
+/* The device decides, unless theme.js or the settings put a data-theme on the page. */
+:root {
+  color-scheme: light dark;
+}
 [data-theme="light"] {
   color-scheme: light;
-  --background: #ffffff;
-  --foreground: #09090b;
-  --card: #ffffff;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --border: #e4e4e7;
-  --input: #e4e4e7;
-  --primary: #18181b;
-  --primary-foreground: #fafafa;
-  --accent: #f4f4f5;
-  --accent-foreground: #18181b;
-  --sidebar: #fafafa;
-  --canvas: #f4f4f5;
-  --ring: #a1a1aa;
-  --ring-glow: #a1a1aa80;
-  --destructive: #dc2626;
-  --destructive-muted: #fef2f2;
-  --destructive-glow: #dc262650;
-  --on-destructive: #ffffff;
-  --success: #16a34a;
-  --success-muted: #f0fdf4;
-  --warning: #d97706;
-  --info: #2563eb;
-  --info-muted: #eff6ff;
-  --violet: #8b5cf6;
-  --warning-muted: #fffbeb;
-  --glow: #c7d2fee6;
-  --hover-overlay: #ffffff1a;
-  --overlay: #0000004d;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --background: #0a0a0a;
-    --foreground: #fafafa;
-    --card: #171717;
-    --muted: #262626;
-    --muted-foreground: #a1a1aa;
-    --border: #ffffff1a;
-    --input: #ffffff26;
-    --primary: #e5e5e5;
-    --primary-foreground: #171717;
-    --accent: #262626;
-    --accent-foreground: #fafafa;
-    --sidebar: #171717;
-    --canvas: #000000;
-    --ring: #737373;
-    --ring-glow: #73737399;
-    --destructive: #f87171;
-    --destructive-muted: #ef44441f;
-    --destructive-glow: #f8717160;
-    --on-destructive: #171717;
-    --success: #4ade80;
-    --success-muted: #22c55e1f;
-    --warning: #fbbf24;
-    --info: #60a5fa;
-    --info-muted: #3b82f61f;
-    --violet: #a78bfa;
-    --warning-muted: #f59e0b1f;
-    --glow: #6366f140;
-    --hover-overlay: #0000001f;
-    --overlay: #000000a6;
-  }
+/* Tokens from design/Dashboard.pen. Components use these names, never raw colors. */
+:root,
+[data-theme] {
+  --background: light-dark(#ffffff, #0a0a0a);
+  --foreground: light-dark(#09090b, #fafafa);
+  --card: light-dark(#ffffff, #171717);
+  --muted: light-dark(#f4f4f5, #262626);
+  --muted-foreground: light-dark(#71717a, #a1a1aa);
+  --border: light-dark(#e4e4e7, #ffffff1a);
+  --input: light-dark(#e4e4e7, #ffffff26);
+  --primary: light-dark(#18181b, #e5e5e5);
+  --primary-foreground: light-dark(#fafafa, #171717);
+  --accent: light-dark(#f4f4f5, #262626);
+  --accent-foreground: light-dark(#18181b, #fafafa);
+  --sidebar: light-dark(#fafafa, #171717);
+  --canvas: light-dark(#f4f4f5, #000000);
+  --ring: light-dark(#a1a1aa, #737373);
+  --ring-glow: light-dark(#a1a1aa80, #73737399);
+  --destructive: light-dark(#dc2626, #f87171);
+  --destructive-muted: light-dark(#fef2f2, #ef44441f);
+  --destructive-glow: light-dark(#dc262650, #f8717160);
+  --on-destructive: light-dark(#ffffff, #171717);
+  --success: light-dark(#16a34a, #4ade80);
+  --success-muted: light-dark(#f0fdf4, #22c55e1f);
+  --warning: light-dark(#d97706, #fbbf24);
+  --info: light-dark(#2563eb, #60a5fa);
+  --info-muted: light-dark(#eff6ff, #3b82f61f);
+  --violet: light-dark(#8b5cf6, #a78bfa);
+  --warning-muted: light-dark(#fffbeb, #f59e0b1f);
+  --glow: light-dark(#c7d2fee6, #6366f140);
+  --hover-overlay: light-dark(#ffffff1a, #0000001f);
+  --overlay: light-dark(#0000004d, #000000a6);
 }
 
 /* The same in light and dark. */
@@ -77,6 +52,14 @@
   --on-brand: #ffffff;
   --violet-muted: #8b5cf61f;
   --destructive-border: #ef444433;
+  --danger-border: #ef444466;
+  --warning-border: #f59e0b4d;
+  --preview-light: #ffffff;
+  --preview-light-line: #d4d4d8;
+  --preview-dark: #18181b;
+  --preview-dark-line: #52525b;
+  --preview-system: #f4f4f5;
+  --preview-system-line: #a1a1aa;
   --showcase: #0b1020;
   --showcase-pink: #ec489966;
   --showcase-indigo: #6366f1aa;
@@ -109,6 +92,8 @@
   --color-destructive: var(--destructive);
   --color-destructive-muted: var(--destructive-muted);
   --color-destructive-border: var(--destructive-border);
+  --color-danger-border: var(--danger-border);
+  --color-warning-border: var(--warning-border);
   --color-on-destructive: var(--on-destructive);
   --color-success: var(--success);
   --color-success-muted: var(--success-muted);
@@ -120,6 +105,12 @@
   --color-violet-muted: var(--violet-muted);
   --color-on-brand: var(--on-brand);
   --color-overlay: var(--overlay);
+  --color-preview-light: var(--preview-light);
+  --color-preview-light-line: var(--preview-light-line);
+  --color-preview-dark: var(--preview-dark);
+  --color-preview-dark-line: var(--preview-dark-line);
+  --color-preview-system: var(--preview-system);
+  --color-preview-system-line: var(--preview-system-line);
 
   --font-sans: "Inter Variable", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
@@ -144,6 +135,11 @@
   :where(a, button, [tabindex]):focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    main {
+      scroll-behavior: smooth;
+    }
   }
   button:not(:disabled),
   select:not(:disabled) {

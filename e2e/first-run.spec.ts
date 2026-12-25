@@ -1,45 +1,13 @@
-import { execFileSync } from "node:child_process";
-import { expect, type Locator, type Page, test } from "@playwright/test";
-
-const password = "correct horse battery";
-const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
+import { expect, type Locator, test } from "@playwright/test";
+import { capture, heading, password, runInOrder, serverLog, signIn } from "./helpers";
 
 function setupToken(): string {
-  const log = execFileSync("docker", ["compose", "logs", "--no-color", "--no-log-prefix", "app"], { cwd: "..", encoding: "utf8" });
-  const token = [...log.matchAll(/"setup_token":"([^"]+)"/g)].at(-1)?.[1];
+  const token = [...serverLog().matchAll(/"setup_token":"([^"]+)"/g)].at(-1)?.[1];
   if (!token) throw new Error("the server log has no setup token");
   return token;
 }
 
-/** Saves the page at the three supported widths, and checks that nothing sticks out sideways. */
-async function capture(page: Page, name: string) {
-  for (const width of [1440, 768, 390]) {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      const moving = await page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition).length);
-      expect(moving, `${name} still fades between themes with reduced motion`).toBe(0);
-      await page.screenshot({ path: `test-results/screens/${name}-${width}-${colorScheme}.png` });
-    }
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow, `${name} scrolls sideways at ${width}px`).toBe(0);
-    const cut = await page.evaluate(() => [...document.querySelectorAll("main, dialog[open]")].some((box) => box.scrollWidth > box.clientWidth));
-    expect(cut, `${name} cuts something off at ${width}px`).toBe(false);
-  }
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.setViewportSize({ width: 1440, height: 900 });
-}
-
-test.describe.configure({ mode: "serial" });
-
-test.beforeEach(({ page, baseURL }) => {
-  // INV-3: the app never contacts another server, and nothing breaks its own security policy.
-  page.on("request", (request) => expect.soft(request.url().startsWith(baseURL!), request.url()).toBe(true));
-  page.on("console", (message) => {
-    expect.soft(message.text()).not.toContain("Content Security Policy");
-  });
-  page.on("pageerror", (error) => expect.soft(String(error)).toBe(""));
-});
+runInOrder();
 
 test("from an empty installation to the first workspace, out and in again", async ({ page, context }) => {
   await page.goto("/");
@@ -111,8 +79,7 @@ test("from an empty installation to the first workspace, out and in again", asyn
 });
 
 test("the phone layout has its own navigation, and errors have their own pages", async ({ page }) => {
-  const signIn = await page.request.post("/api/v1/auth/login", { data: { email: "rafi@company.com", password } });
-  expect(signIn.status()).toBe(200);
+  await signIn(page, "rafi@company.com");
 
   await page.goto("/no-such-workspace");
   await expect(heading(page, "This page wandered off")).toBeVisible();
@@ -151,10 +118,10 @@ test("the phone layout has its own navigation, and errors have their own pages",
 
 test("someone joins with an invite link, gets another role and is removed", async ({ page, context, browser, baseURL }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const signIn = await page.request.post("/api/v1/auth/login", { data: { email: "rafi@company.com", password } });
-  expect(signIn.status()).toBe(200);
+  await signIn(page, "rafi@company.com");
   await page.goto("/acme");
   await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Members" }).click();
   await expect(heading(page, "Members & roles")).toBeVisible();
 
   // This installation has no mail server: it hands out links, and says nothing about sending.
@@ -205,6 +172,9 @@ test("someone joins with an invite link, gets another role and is removed", asyn
 
   // As a member she sees the others, but cannot change anything.
   await dina.getByRole("link", { name: "Settings" }).click();
+  await expect(heading(dina, "Profile")).toBeVisible();
+  await expect(dina.getByRole("link", { name: "General" })).toHaveCount(0);
+  await dina.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Members" }).click();
   await expect(dina.getByRole("row", { name: /Rafi Pratama/ })).toBeVisible();
   await expect(dina.getByRole("button", { name: /Invite/ })).toHaveCount(0);
   await expect(dina.getByRole("checkbox")).toHaveCount(0);
@@ -226,7 +196,10 @@ test("someone joins with an invite link, gets another role and is removed", asyn
   await expect(heading(dina, "This page wandered off")).toBeVisible();
   await dina.goto("/acme");
   await expect(heading(dina, "Welcome to Acme")).toBeVisible();
-  await expect(dina.getByRole("link", { name: "Settings" })).toHaveCount(0);
+  // A guest only has settings for the own account.
+  await dina.getByRole("link", { name: "Settings" }).click();
+  await expect(dina.getByRole("link", { name: "Security" })).toBeVisible();
+  await expect(dina.getByRole("link", { name: "Members" })).toHaveCount(0);
 
   await row.getByRole("button", { name: "Actions for Dina Kusuma" }).click();
   await page.screenshot({ path: "test-results/screens/member-menu-1440-light.png" });
@@ -242,6 +215,5 @@ test("someone joins with an invite link, gets another role and is removed", asyn
   await other.close();
 
   // No token of a link reached the log.
-  const log = execFileSync("docker", ["compose", "logs", "--no-color", "app"], { cwd: "..", encoding: "utf8" });
-  expect(log).not.toContain(link.split("/").at(-1)!);
+  expect(serverLog()).not.toContain(link.split("/").at(-1)!);
 });

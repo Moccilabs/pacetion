@@ -43,13 +43,16 @@ func requireToManage(actor authz.Actor, role authz.Role) error {
 	return nil
 }
 
-// change runs fn in the transaction of a change to members or invites. Such changes
-// take turns within a workspace. The role of the actor is read again after waiting,
+// change runs fn in the transaction of a change to settings, members or invites. Such
+// changes take turns within a workspace. The role of the actor is read again after waiting,
 // because the change before may have been about them.
 func (s *Service) change(ctx context.Context, actor authz.Actor, fn func(tx pgx.Tx, q *store.Queries, actor authz.Actor) error) error {
 	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := q.LockWorkspace(ctx, actor.WorkspaceID); err != nil {
+		// The workspace may have been archived since the request started.
+		if _, err := q.LockWorkspace(ctx, actor.WorkspaceID); errors.Is(err, pgx.ErrNoRows) {
+			return httpapi.NotFound()
+		} else if err != nil {
 			return err
 		}
 		self, err := q.GetMember(ctx, store.GetMemberParams{WorkspaceID: actor.WorkspaceID, UserID: actor.UserID})

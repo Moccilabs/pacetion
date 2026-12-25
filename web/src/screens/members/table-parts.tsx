@@ -1,6 +1,6 @@
 import { Search01Icon } from "@hugeicons/core-free-icons";
 import { useRouter } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { ListFilter } from "../../api/queries";
 import { Button } from "../../components/button";
@@ -11,13 +11,14 @@ import { type Role, roles } from "../../roles";
 
 export const isDenied = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404);
 
-/** Loads the page again when the user got another role, or was removed, while it was open. */
-export function useAccessCheck(error: Error | null) {
+/** Loads the page again when the user got another role, or was removed, while it was open. A page with a form passes its own `onDenied`. */
+export function useAccessCheck(error: Error | null, onDenied?: () => Promise<void>) {
   const router = useRouter();
   const denied = isDenied(error);
+  const check = useEffectEvent(() => void (onDenied ? onDenied() : router.invalidate()));
   useEffect(() => {
-    if (denied) void router.invalidate();
-  }, [denied, router]);
+    if (denied) check();
+  }, [denied]);
 }
 
 /** The search and role filter of one list. The search follows once the typing pauses. */

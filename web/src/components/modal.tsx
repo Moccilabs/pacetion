@@ -5,20 +5,22 @@ import { Icon } from "./icon";
 type ModalProps = {
   title: string;
   description?: ReactNode;
+  /** Asks for one decision: narrower, and closed with its own buttons. */
+  compact?: boolean;
   /** Called for Escape, the close button and nothing else: a click outside must not lose what was typed. */
   onClose: () => void;
   children: ReactNode;
 };
 
 /** A dialog over the page. It is open while it is rendered. */
-export function Modal({ title, description, onClose, children }: ModalProps) {
+export function Modal({ title, description, compact = false, onClose, children }: ModalProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
     // The browser would also choose a field that is only there to be copied.
-    element.querySelector<HTMLElement>("input:not([readonly]), button")?.focus();
+    element.querySelector<HTMLElement>("input:not([readonly]), select, button")?.focus();
     return () => element.close();
   }, []);
   return (
@@ -30,10 +32,12 @@ export function Modal({ title, description, onClose, children }: ModalProps) {
         event.preventDefault();
         onClose();
       }}
-      className="open:animate-modal mx-auto mt-[24.5dvh] mb-4 max-h-[calc(75.5dvh-16px)] w-[520px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-[16px] border border-border bg-card px-6 py-5 text-foreground shadow-card backdrop:bg-overlay"
+      className={`open:animate-modal mx-auto mt-[24.5dvh] mb-4 max-h-[calc(75.5dvh-16px)] max-w-[calc(100vw-32px)] overflow-y-auto border border-border bg-card text-foreground shadow-card backdrop:bg-overlay ${
+        compact ? "w-[460px] rounded-lg p-6" : "w-[520px] rounded-[16px] px-6 py-5"
+      }`}
     >
       <div className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1.5 pr-12">
+        <div className={`flex flex-col gap-1.5 ${compact ? "" : "pr-12"}`}>
           <h2 id={`${id}-title`} className="text-[18px] font-semibold tracking-[-0.2px]">
             {title}
           </h2>
@@ -46,14 +50,16 @@ export function Modal({ title, description, onClose, children }: ModalProps) {
         {children}
       </div>
       {/* Last, so that something in the content gets the focus. */}
-      <button
-        type="button"
-        aria-label="Close"
-        onClick={onClose}
-        className="absolute top-[18px] right-[15px] flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
-      >
-        <Icon icon={Cancel01Icon} size={18} />
-      </button>
+      {!compact && (
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="absolute top-[18px] right-[15px] flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+        >
+          <Icon icon={Cancel01Icon} size={18} />
+        </button>
+      )}
     </dialog>
   );
 }

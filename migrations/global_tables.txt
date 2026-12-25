@@ -6,6 +6,7 @@
 users
 sessions
 login_attempts
+password_resets
 instance_setup
 
 # locate a workspace

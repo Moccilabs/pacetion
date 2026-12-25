@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { Button } from "../components/button";
@@ -49,7 +49,12 @@ export function SignInScreen({ next }: { next: string | undefined }) {
         )}
         <TextField label="Email" type="email" autoComplete="username" maxLength={254} {...field("email")} />
         <PasswordField label="Password" autoComplete="current-password" maxLength={200} {...field("password")} />
-        <Checkbox label="Remember me" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+        <div className="flex items-center justify-between gap-3">
+          <Checkbox label="Remember me" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+          <Link to="/forgot-password" className="rounded-sm text-[13px] font-medium text-info">
+            Forgot password?
+          </Link>
+        </div>
         <Button type="submit" size="large" loading={signIn.isPending}>
           Sign in
         </Button>

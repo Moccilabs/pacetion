@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/auth/forgot-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email a link for a new password
+         * @description The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`.
+         */
+        post: operations["forgot-password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -58,6 +78,46 @@ export interface paths {
          * @description The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead.
          */
         post: operations["register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose a new password with a reset link
+         * @description Ends all sessions of the account and clears its failed sign-ins. It does not sign in.
+         */
+        post: operations["reset-password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/reset-password/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check whether a reset link still works
+         * @description An expired, used, replaced or unknown link gets 410, always with the same code.
+         */
+        post: operations["check-reset-link"];
         delete?: never;
         options?: never;
         head?: never;
@@ -135,6 +195,84 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /**
+         * Change the signed-in user
+         * @description Fields that are missing stay as they are.
+         */
+        patch: operations["update-me"];
+        trace?: never;
+    };
+    "/api/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the password
+         * @description Ends all other sessions of the user. A wrong current password gets 403 with the code `wrong_password` and counts as a failed sign-in. After 10 of those within 15 minutes, the answer is 429 with a Retry-After header.
+         */
+        post: operations["change-password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List where the user is signed in
+         * @description The current session first, then the newest.
+         */
+        get: operations["list-sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions/end-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign out all sessions but this one */
+        post: operations["end-other-sessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign out one of the user's sessions */
+        delete: operations["end-session"];
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -207,6 +345,30 @@ export interface paths {
         get: operations["get-workspace"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the settings of a workspace
+         * @description Fields that are missing stay as they are. A URL that is taken gets 409 with the code `slug_taken`, an outdated version 409 with the code `version_conflict`.
+         */
+        patch: operations["update-workspace"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a workspace
+         * @description For owners. Everyone gets 404 from now on. For 90 days, the person who manages the installation can bring the workspace back. After that, it is deleted with all of its data. Its URL stays taken until then.
+         */
+        post: operations["archive-workspace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -375,10 +537,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make another member the owner
+         * @description For owners. The signed-in user becomes an admin in the same step.
+         */
+        post: operations["transfer-workspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountChangeBody: {
+            name?: string;
+            /** @enum {string} */
+            theme?: "light" | "dark" | "system";
+            /**
+             * @description An IANA name. Empty removes it.
+             * @example Asia/Jakarta
+             */
+            timezone?: string;
+            /** @description A job title. Empty removes it. */
+            title?: string;
+        };
+        ArchiveBody: {
+            /** @description The name of the workspace, as confirmation. */
+            name: string;
+        };
         CreatedInvitesBody: {
             /** @description In the order of the request. */
             items: components["schemas"]["InviteBody"][];
@@ -387,6 +585,9 @@ export interface components {
             /** @example body.email */
             location: string;
             message: string;
+        };
+        ForgotPasswordBody: {
+            email: string;
         };
         InstanceBody: {
             /** @enum {string} */
@@ -412,6 +613,8 @@ export interface components {
             kind: "invite" | "join";
             /** @enum {string} */
             role: "owner" | "admin" | "member" | "guest";
+            /** @description Can be empty. */
+            workspace_description: string;
             workspace_name: string;
             workspace_slug: string;
         };
@@ -467,6 +670,10 @@ export interface components {
             name: string;
             /** @enum {string} */
             role: "owner" | "admin" | "member" | "guest";
+            /** @description An IANA name, or empty. */
+            timezone: string;
+            /** @description A job title, or empty. */
+            title: string;
             user_id: string;
             /**
              * Format: int32
@@ -506,7 +713,16 @@ export interface components {
             slug: string;
             /** @enum {string} */
             team_size?: "1-5" | "6-20" | "21-50" | "51-200" | "201+";
+            /**
+             * @description An IANA name. UTC without it, and when the server does not know it.
+             * @example Asia/Jakarta
+             */
+            timezone?: string;
             use_cases?: ("product" | "engineering" | "design" | "marketing")[];
+        };
+        PasswordChangeBody: {
+            current_password: string;
+            new_password: string;
         };
         Problem: {
             /**
@@ -544,6 +760,15 @@ export interface components {
             /** @description The last part of an invite or join link. Without it, sign-up is closed. */
             token?: string;
         };
+        ResetPasswordBody: {
+            password: string;
+            /** @description The last part of a reset link. */
+            token: string;
+        };
+        ResetTokenBody: {
+            /** @description The last part of a reset link. */
+            token: string;
+        };
         RoleBody: {
             /** @description Clients ignore names they do not know. */
             permissions: string[];
@@ -553,6 +778,44 @@ export interface components {
         RoleListBody: {
             /** @description The most powerful role first. */
             items: components["schemas"]["RoleBody"][];
+        };
+        SessionBody: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Whether this request used the session. */
+            current: boolean;
+            id: string;
+            /**
+             * Format: date-time
+             * @description Accurate to 5 minutes.
+             */
+            last_used_at: string;
+            /** @description What the browser said about itself when the user signed in. Can be empty. */
+            user_agent: string;
+        };
+        SessionListBody: {
+            items: components["schemas"]["SessionBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        SettingsChangeBody: {
+            /** @description Empty removes it. */
+            description?: string;
+            name?: string;
+            /** @description The old URL stops working. */
+            slug?: string;
+            /**
+             * @description An IANA name.
+             * @example Asia/Jakarta
+             */
+            timezone?: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the settings have changed since then, the answer is 409.
+             */
+            version: number;
+            /** @enum {string} */
+            week_start?: "monday" | "sunday" | "saturday";
         };
         SetupBody: {
             email: string;
@@ -570,16 +833,36 @@ export interface components {
             reason?: "invalid" | "reserved" | "taken";
             slug: string;
         };
+        TransferBody: {
+            /** @description The member who becomes the owner. */
+            user_id: string;
+        };
         UserBody: {
             email: string;
             id: string;
             /** @description Whether the user manages this installation. */
             is_instance_admin: boolean;
             name: string;
+            /** Format: date-time */
+            password_changed_at: string;
+            /**
+             * @description The appearance of the web app. system follows the device.
+             * @enum {string}
+             */
+            theme: "light" | "dark" | "system";
+            /**
+             * @description An IANA name, or empty while the user has not chosen one.
+             * @example Asia/Jakarta
+             */
+            timezone: string;
+            /** @description A job title, or empty. */
+            title: string;
         };
         WorkspaceBody: {
             /** Format: date-time */
             created_at: string;
+            /** @description Shown on the invite page. Can be empty. */
+            description: string;
             id: string;
             name: string;
             /** @description What the signed-in user may do in the whole workspace. Clients ignore names they do not know. */
@@ -591,6 +874,18 @@ export interface components {
             role: "owner" | "admin" | "member" | "guest";
             /** @description The workspace's part of the URL. */
             slug: string;
+            /**
+             * @description An IANA name. Applies to due dates and cycles.
+             * @example Asia/Jakarta
+             */
+            timezone: string;
+            /**
+             * Format: int32
+             * @description Send it along when you change the settings.
+             */
+            version: number;
+            /** @enum {string} */
+            week_start: "monday" | "sunday" | "saturday";
         };
         WorkspaceListBody: {
             items: components["schemas"]["WorkspaceBody"][];
@@ -606,6 +901,55 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "forgot-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgotPasswordBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     login: {
         parameters: {
             query?: never;
@@ -735,6 +1079,104 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPasswordBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "check-reset-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetTokenBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Gone */
             410: {
@@ -925,6 +1367,231 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-sessions": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "end-other-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "end-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1151,6 +1818,121 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "archive-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1695,6 +2477,58 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RoleListBody"];
                 };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "transfer-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Forbidden */
             403: {

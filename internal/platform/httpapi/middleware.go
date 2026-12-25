@@ -78,10 +78,10 @@ func logRequests(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// loggedPath hides the token in the address of an invite or a join link: whoever has
-// it can join the workspace.
+// loggedPath hides the token in the address of an invite, a join link or a reset link:
+// whoever has it can join the workspace or take over the account.
 func loggedPath(path string) string {
-	for _, prefix := range []string{"/invite/", "/join/"} {
+	for _, prefix := range []string{"/invite/", "/join/", "/reset-password/"} {
 		if strings.HasPrefix(path, prefix) {
 			return prefix + "[hidden]"
 		}
@@ -98,7 +98,7 @@ func securityHeaders(next http.Handler) http.Handler {
 			"base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		// Addresses of invites contain a token, and proxies like to log the Referer.
+		// Addresses of invites and reset links contain a token, and proxies like to log the Referer.
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})

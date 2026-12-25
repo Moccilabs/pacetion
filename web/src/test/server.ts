@@ -1,13 +1,22 @@
 import { vi } from "vitest";
-import type { Instance, Invite, Member, User, Workspace } from "../api/client";
+import type { Instance, Invite, Member, Session, User, Workspace } from "../api/client";
 
 type Answer = { status?: number; body?: unknown };
-type Handler = (request: { url: URL; body: unknown }) => Answer;
+type Handler = (request: { url: URL; body: unknown }) => Answer | Promise<Answer>;
 
-export const rafi: User = { id: "u1", name: "Rafi Pratama", email: "rafi@company.com", is_instance_admin: true };
+export const rafi: User = {
+  id: "u1",
+  name: "Rafi Pratama",
+  email: "rafi@company.com",
+  is_instance_admin: true,
+  title: "",
+  timezone: "",
+  theme: "system",
+  password_changed_at: "2026-12-25T00:00:00Z",
+};
 export const permissions = {
-  owner: ["workspace.view", "member.view", "member.manage", "owner.manage"],
-  admin: ["workspace.view", "member.view", "member.manage"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "member.view", "member.manage", "owner.manage"],
+  admin: ["workspace.view", "workspace.manage", "member.view", "member.manage"],
   member: ["workspace.view", "member.view"],
   guest: ["workspace.view"],
 };
@@ -17,6 +26,10 @@ export const acme: Workspace = {
   slug: "acme",
   role: "owner",
   permissions: permissions.owner,
+  description: "",
+  timezone: "UTC",
+  week_start: "monday",
+  version: 1,
   created_at: "2026-12-25T00:00:00Z",
 };
 /** Acme as someone with another role sees it. */
@@ -27,8 +40,18 @@ export const member = (user: { id: string; name: string; email: string }, role: 
   name: user.name,
   email: user.email,
   role,
+  title: "",
+  timezone: "",
   version: 1,
   joined_at: "2026-12-25T00:00:00Z",
+});
+export const session = (id: string, change: Partial<Session> = {}): Session => ({
+  id,
+  user_agent: "",
+  created_at: "2026-12-25T00:00:00Z",
+  last_used_at: "2026-12-25T00:00:00Z",
+  current: false,
+  ...change,
 });
 export const invite = (email: string, role: Invite["role"] = "member"): Invite => ({
   id: `invite-${email.split("@")[0]}`,
@@ -45,14 +68,17 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
   body: { type: "about:blank", title: "", status, code, detail, request_id: "req_1", ...extra },
 });
 
+const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
+
 /** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[] } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[] } = {}) {
   const state = {
     user: initial.user ?? null,
-    workspaces: initial.workspaces ?? [],
+    workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
     setupRequired: initial.setupRequired ?? false,
     members: initial.members ?? [member(rafi, "owner")],
     invites: initial.invites ?? [],
+    sessions: initial.sessions ?? [session("s1", { current: true })],
     joinToken: "team-token",
   };
   const calls: { operation: string; body: unknown }[] = [];
@@ -64,6 +90,22 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
       return { body };
     },
     "GET /api/v1/me": signedIn(() => ({ body: state.user })),
+    "PATCH /api/v1/me": ({ body }) => {
+      state.user = { ...state.user!, ...(body as Partial<User>) };
+      return { body: state.user };
+    },
+    "POST /api/v1/me/password": () => ({ status: 204 }),
+    "GET /api/v1/me/sessions": () => ({ body: { items: state.sessions } }),
+    "POST /api/v1/me/sessions/end-others": () => {
+      state.sessions = state.sessions.filter((s) => s.current);
+      return { status: 204 };
+    },
+    "POST /api/v1/auth/forgot-password": () => ({ status: 204 }),
+    "POST /api/v1/auth/reset-password/check": () => ({ status: 204 }),
+    "POST /api/v1/auth/reset-password": () => {
+      state.user = null;
+      return { status: 204 };
+    },
     "GET /api/v1/workspaces": signedIn(() => ({ body: { items: state.workspaces } })),
     "POST /api/v1/setup": () => {
       state.user = rafi;
@@ -108,6 +150,12 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
       case "DELETE /members/{id}":
         state.members = state.members.filter((m) => m.user_id !== id);
         return { status: 204 };
+      case "POST /transfer":
+        state.workspaces = state.workspaces.map((w) => ({ ...w, role: "admin", permissions: permissions.admin }));
+        return { status: 204 };
+      case "POST /archive":
+        state.workspaces = [];
+        return { status: 204 };
       case "GET /roles":
         return { body: { items: Object.entries(permissions).map(([role, granted]) => ({ role, permissions: granted })) } };
       case "GET /invites": {
@@ -142,8 +190,14 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     const found = state.workspaces.find((w) => url.pathname === `/api/v1/workspaces/${w.slug}`);
     const outer = state.workspaces.find((w) => url.pathname.startsWith(`/api/v1/workspaces/${w.slug}/`));
     const inner = !handler && outer && inWorkspace(operation.replace(`/api/v1/workspaces/${outer.slug}`, ""), { url, body });
-    const answer = handler ? handler({ url, body }) : (inner || (found ? { body: found } : problem(404, "not_found", "Not found.")));
-    return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status ?? 200 });
+    if (!handler && found && request.method === "PATCH") {
+      const { version, ...change } = body as Partial<Workspace>;
+      if (version !== found.version) return respond(problem(409, "version_conflict", "Someone else changed these settings in the meantime."));
+      Object.assign(found, change, { version: found.version + 1 });
+      return respond({ body: found });
+    }
+    const answer = handler ? await handler({ url, body }) : (inner || (found ? { body: found } : problem(404, "not_found", "Not found.")));
+    return respond(answer);
   });
 
   return {

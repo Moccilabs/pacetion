@@ -1,0 +1,51 @@
+import { execFileSync } from "node:child_process";
+import { expect, type Page, test } from "@playwright/test";
+
+export const password = "correct horse battery";
+export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
+
+const compose = (...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8" });
+
+export const serverLog = () => compose("logs", "--no-color", "--no-log-prefix", "app");
+
+/** Runs a command the way the admin of the installation does. */
+export const pacetion = (...args: string[]) => compose("exec", "-T", "app", "pacetion", ...args).trim();
+
+/** Saves the page at the three supported widths, and checks that nothing sticks out sideways. A long page needs its own height. */
+export async function capture(page: Page, name: string, fullHeight?: number) {
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: fullHeight ?? (width === 390 ? 844 : 900) });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      const moving = await page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition).length);
+      expect(moving, `${name} still fades between themes with reduced motion`).toBe(0);
+      await page.screenshot({ path: `test-results/screens/${name}-${width}-${colorScheme}.png` });
+    }
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `${name} scrolls sideways at ${width}px`).toBe(0);
+    const cut = await page.evaluate(() => [...document.querySelectorAll("main, dialog[open]")].some((box) => box.scrollWidth > box.clientWidth));
+    expect(cut, `${name} cuts something off at ${width}px`).toBe(false);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+/** INV-3: the app never contacts another server, and nothing breaks its own security policy. */
+export function watch(page: Page, baseURL: string) {
+  page.on("request", (request) => expect.soft(request.url().startsWith(baseURL), request.url()).toBe(true));
+  page.on("console", (message) => {
+    expect.soft(message.text()).not.toContain("Content Security Policy");
+  });
+  page.on("pageerror", (error) => expect.soft(String(error)).toBe(""));
+}
+
+/** Every page of a test file is watched. The tests build on each other. */
+export function runInOrder() {
+  test.describe.configure({ mode: "serial" });
+  test.beforeEach(({ page, baseURL }) => watch(page, baseURL!));
+}
+
+export async function signIn(page: Page, email: string, secret = password) {
+  const answer = await page.request.post("/api/v1/auth/login", { data: { email, password: secret } });
+  expect(answer.status()).toBe(200);
+}

@@ -19,6 +19,17 @@ export function lastActive(at: string | undefined, now = Date.now()): string {
   return `${Math.floor(ago / (7 * day))}w ago`;
 }
 
+/** For a time in the past: "2 hours ago". */
+export function timeAgo(at: string, now = Date.now()): string {
+  const ago = now - Date.parse(at);
+  if (ago < minute) return "just now";
+  if (ago < hour) return `${count(Math.floor(ago / minute), "minute")} ago`;
+  if (ago < day) return `${count(Math.floor(ago / hour), "hour")} ago`;
+  if (ago < 30 * day) return `${count(Math.floor(ago / day), "day")} ago`;
+  if (ago < 365 * day) return `${count(Math.floor(ago / (30 * day)), "month")} ago`;
+  return `${count(Math.floor(ago / (365 * day)), "year")} ago`;
+}
+
 export const isPast = (at: string, now = Date.now()) => Date.parse(at) <= now;
 
 /** For a time in the future: "in 6 days". */

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { lastActive, timeLeft } from "./time";
+import { lastActive, timeAgo, timeLeft } from "./time";
 
 const now = Date.parse("2026-12-25T12:00:00Z");
 const minutes = (n: number) => new Date(now + n * 60_000).toISOString();
@@ -25,4 +25,15 @@ test.each([
   [59, "in less than an hour"],
 ])("%i minutes from now is %s", (left, text) => {
   expect(timeLeft(minutes(left), now)).toBe(text);
+});
+
+test.each([
+  [1, "just now"], // the clocks of browser and server differ a little
+  [-1, "1 minute ago"],
+  [-125, "2 hours ago"],
+  [-12 * 24 * 60, "12 days ago"],
+  [-95 * 24 * 60, "3 months ago"],
+  [-800 * 24 * 60, "2 years ago"],
+])("%i minutes from now was %s", (ago, text) => {
+  expect(timeAgo(minutes(ago), now)).toBe(text);
 });

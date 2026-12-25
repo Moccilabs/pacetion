@@ -24,6 +24,12 @@ type Type string
 const (
 	// WorkspaceCreated is published once per workspace.
 	WorkspaceCreated Type = "workspace.created"
+	// WorkspaceUpdated is about the settings, and lists the ones that changed.
+	WorkspaceUpdated Type = "workspace.updated"
+	// WorkspaceArchived hides the workspace from everyone. WorkspaceRestored brings it back,
+	// and has no actor, because it is a command on the server.
+	WorkspaceArchived Type = "workspace.archived"
+	WorkspaceRestored Type = "workspace.restored"
 
 	// InviteCreated and InviteRevoked are about one address. An invite that is replaced
 	// by a newer one counts as revoked; one that is accepted leads to MemberJoined.

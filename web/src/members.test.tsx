@@ -280,6 +280,7 @@ describe("joining", () => {
   const invitation: Invitation = {
     kind: "invite",
     workspace_name: "Acme",
+    workspace_description: "",
     workspace_slug: "acme",
     role: "member",
     invited_by: "Rafi Pratama",
@@ -291,7 +292,7 @@ describe("joining", () => {
     const server = fakeServer();
     server.on("POST /api/v1/invites/lookup", () => ({ body: invitation }));
     server.on("POST /api/v1/auth/register", () => {
-      server.state.user = { id: "u2", name: "Dina", email: "dina@company.com", is_instance_admin: false };
+      server.state.user = { ...rafi, id: "u2", name: "Dina", email: "dina@company.com", is_instance_admin: false };
       server.state.workspaces = [{ ...acme, role: "member", permissions: permissions.member }];
       return { status: 201, body: server.state.user };
     });

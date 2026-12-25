@@ -17,9 +17,9 @@ type Person = { id: number; email: string; role: Role };
 const emptyRow = (id: number): Person => ({ id, email: "", role: "member" });
 
 /** The state of a form that invites people. Rows without an address are left out. */
-export function useInviteForm(workspace: Workspace, onCreated: (invites: Invite[]) => void) {
+export function useInviteForm(workspace: Workspace, onCreated: (invites: Invite[]) => void, rows = 3) {
   const queryClient = useQueryClient();
-  const [people, setPeople] = useState([0, 1, 2].map(emptyRow));
+  const [people, setPeople] = useState(() => Array.from({ length: rows }, (_, id) => emptyRow(id)));
   const [errors, setErrors] = useState<Record<number, string | undefined>>({});
   const filled = people.filter((person) => person.email.trim());
 
