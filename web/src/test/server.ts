@@ -188,7 +188,8 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
   vi.stubGlobal("fetch", async (request: Request) => {
     const url = new URL(request.url);
     const text = await request.text();
-    const body: unknown = text ? JSON.parse(text) : undefined;
+    // Files are sent as they are.
+    const body: unknown = request.headers.get("content-type")?.includes("json") && text ? JSON.parse(text) : text || undefined;
     const operation = `${request.method} ${url.pathname}`;
     calls.push({ operation, query: decodeURIComponent(url.search), body });
     const handler = handlers[operation];

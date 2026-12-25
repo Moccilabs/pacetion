@@ -18,6 +18,12 @@ function bodyOf(change: Change) {
   };
 }
 
+/** The item with the new values. Any decision about the assignee replaces the name of someone without an account. */
+function changed(item: WorkItem, change: Change): WorkItem {
+  const { assignee_text: text, ...others } = item;
+  return { ...others, ...change, ...(text && !("assignee" in change) && { assignee_text: text }) };
+}
+
 type Place = { slug: string; project: string };
 type Pages = InfiniteData<{ items: WorkItem[] }>;
 
@@ -47,9 +53,10 @@ export const isOutdated = (error: Error) => isDenied(error) || (error instanceof
 
 /** Whether two states of a work item are the same apart from the fields in `change`. */
 function sameExcept(change: Change, a: WorkItem, b: WorkItem): boolean {
-  const [one, other] = [a, b].map(({ status_id, priority, assignee, label_ids, due_date }) =>
-    JSON.stringify(bodyOf({ status_id, priority, assignee, label_ids, due_date, ...change })),
-  );
+  const [one, other] = [a, b].map((item) => {
+    const { status_id, priority, assignee, assignee_text, label_ids, due_date } = changed(item, change);
+    return JSON.stringify({ ...bodyOf({ status_id, priority, assignee, label_ids, due_date }), assignee_text });
+  });
   return one === other;
 }
 
@@ -75,7 +82,7 @@ export function useItemChange(place: Place, id: string) {
     onMutate: ({ item, change }) => {
       // A newer version means that the list was loaded again while others waited.
       if (!known.current || isLast() || item.version > known.current.version) known.current = item;
-      edit(queryClient, place, (other) => (other.id === id ? { ...other, ...change } : other));
+      edit(queryClient, place, (other) => (other.id === id ? changed(other, change) : other));
     },
     onSuccess: (answer, { item, change }) => {
       // Otherwise someone else came in between, and the changes that wait must not hide that from the server.

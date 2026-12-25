@@ -33,3 +33,8 @@ func (Directory) HoldRoles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID
 	}
 	return roles, err
 }
+
+// IDs returns all workspaces, also archived ones, which can come back. It works outside of them.
+func (Directory) IDs(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+	return store.New(tx).ListWorkspaceIDs(ctx)
+}

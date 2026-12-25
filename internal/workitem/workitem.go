@@ -44,7 +44,7 @@ type Projects interface {
 	Find(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ref string) (uuid.UUID, error)
 	Identifier(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (string, error)
 	Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
-	TakeNumber(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (number int32, identifier string, err error)
+	TakeNumbers(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, count int) (first int32, identifier string, err error)
 	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 	Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error)
 	LabelGroups(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)

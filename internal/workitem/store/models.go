@@ -11,21 +11,22 @@ import (
 )
 
 type WorkItem struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	ProjectID   uuid.UUID
-	Number      int32
-	Title       string
-	StatusID    uuid.UUID
-	Priority    string
-	AssigneeID  *uuid.UUID
-	DueDate     *time.Time
-	Estimate    *int32
-	DocumentID  *uuid.UUID
-	Rank        string
-	CreatedBy   *uuid.UUID
-	Version     int32
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	ArchivedAt  *time.Time
+	ID           uuid.UUID
+	WorkspaceID  uuid.UUID
+	ProjectID    uuid.UUID
+	Number       int32
+	Title        string
+	StatusID     uuid.UUID
+	Priority     string
+	AssigneeID   *uuid.UUID
+	DueDate      *time.Time
+	Estimate     *int32
+	DocumentID   *uuid.UUID
+	Rank         string
+	CreatedBy    *uuid.UUID
+	Version      int32
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ArchivedAt   *time.Time
+	AssigneeText *string
 }

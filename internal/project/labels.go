@@ -3,9 +3,11 @@ package project
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
@@ -107,6 +109,41 @@ func (s *Service) deleteLabel(ctx context.Context, actor authz.Actor, id uuid.UU
 			"group": {Old: label.LabelGroup}, "name": {Old: label.Name}, "description": {Old: label.Description}, "color": {Old: label.Color},
 		})
 	})
+}
+
+// labelColors are the ones that AddLabels gives, one after the other.
+var labelColors = []string{"chart-1", "chart-2", "chart-3", "chart-5"}
+
+// AddLabels creates the labels that do not exist yet in the group area, and returns how many
+// it created. importID is the import that needs them. The caller has checked that the actor may do this: whoever imports into a
+// project brings its labels along, also a lead who may not manage labels otherwise.
+func (s *Service) AddLabels(ctx context.Context, tx pgx.Tx, actor authz.Actor, importID uuid.UUID, names []string) (created int, err error) {
+	// In the same order everywhere, so that two imports never wait for each other. The case
+	// does not count, as in the unique index.
+	names = slices.SortedFunc(slices.Values(names), func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	for n, name := range names {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return created, err
+		}
+		const group = "area"
+		color := labelColors[n%len(labelColors)]
+		added, err := store.New(tx).AddLabel(ctx, store.AddLabelParams{ID: id, WorkspaceID: actor.WorkspaceID, LabelGroup: group, Name: name, Color: color})
+		if err != nil {
+			return created, err
+		}
+		if added == 0 {
+			continue
+		}
+		created++
+		if err := s.events.Publish(ctx, tx, event.Event{
+			WorkspaceID: actor.WorkspaceID, Type: event.LabelCreated, ActorID: actor.UserID, SubjectType: "label", SubjectID: id, ImportID: importID,
+			Changes: map[string]event.Change{"group": {New: group}, "name": {New: name}, "description": {New: ""}, "color": {New: color}},
+		}); err != nil {
+			return created, err
+		}
+	}
+	return created, nil
 }
 
 func (s *Service) publishLabel(ctx context.Context, c change, t event.Type, id uuid.UUID, changes map[string]event.Change) error {

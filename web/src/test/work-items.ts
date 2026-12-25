@@ -32,6 +32,7 @@ function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_d
   if (assignee !== undefined) {
     const person = state.members.find((m) => m.user_id === assignee);
     delete item.assignee;
+    delete item.assignee_text;
     if (person) item.assignee = { user_id: person.user_id, name: person.name };
   }
   if (due !== undefined) {

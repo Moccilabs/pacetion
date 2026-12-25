@@ -67,6 +67,8 @@
   --tile-orange-to: #ea580c;
   --tile-pink-from: #f472b6;
   --tile-pink-to: #db2777;
+  --tile-gray-from: #71717a;
+  --tile-gray-to: #3f3f46;
   --destructive-border: #ef444433;
   --danger-border: #ef444466;
   --warning-border: #f59e0b4d;
@@ -189,6 +191,11 @@
   background-image: linear-gradient(180deg, var(--brand-from), var(--brand-to));
 }
 
+/* Files, which belong to no brand. */
+@utility bg-tile-gray {
+  background-image: linear-gradient(180deg, var(--tile-gray-from), var(--tile-gray-to));
+}
+
 /* The colors of projects. */
 @utility bg-tile-sky {
   background-image: linear-gradient(180deg, var(--tile-sky-from), var(--tile-sky-to));
@@ -222,6 +229,24 @@
 
 @utility bg-onboarding {
   background: radial-gradient(ellipse 60% 45% at 50% 0%, var(--glow), transparent) var(--sidebar);
+}
+
+/* The bar of a <progress>. */
+@utility progress {
+  appearance: none;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--muted);
+  &::-webkit-progress-bar {
+    background: var(--muted);
+  }
+  &::-webkit-progress-value {
+    background: var(--primary);
+    transition: width 400ms var(--motion-ease);
+  }
+  &::-moz-progress-bar {
+    background: var(--primary);
+  }
 }
 
 /* Lines every 48 px that fade out towards the edges. */

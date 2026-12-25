@@ -12,6 +12,37 @@ import (
 	"github.com/google/uuid"
 )
 
+const addLabel = `-- name: AddLabel :execrows
+
+INSERT INTO labels (id, workspace_id, label_group, name, color)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (workspace_id, label_group, lower(name)) DO NOTHING
+`
+
+type AddLabelParams struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	LabelGroup  string
+	Name        string
+	Color       string
+}
+
+// area after type
+// Someone else may create the same one at the same moment.
+func (q *Queries) AddLabel(ctx context.Context, arg AddLabelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addLabel,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.LabelGroup,
+		arg.Name,
+		arg.Color,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addProjectMember = `-- name: AddProjectMember :execrows
 INSERT INTO project_members (id, workspace_id, project_id, user_id)
 VALUES ($1, $2, $3, $4)
@@ -341,6 +372,45 @@ func (q *Queries) ListAccess(ctx context.Context, arg ListAccessParams) ([]ListA
 	return items, nil
 }
 
+const listLabelsByName = `-- name: ListLabelsByName :many
+SELECT n.name::text AS wanted, l.id, l.label_group
+FROM unnest($1::text[]) AS n (name) JOIN labels l ON lower(l.name) = lower(n.name)
+WHERE l.workspace_id = $2
+ORDER BY l.label_group DESC, l.id
+`
+
+type ListLabelsByNameParams struct {
+	Names       []string
+	WorkspaceID uuid.UUID
+}
+
+type ListLabelsByNameRow struct {
+	Wanted     string
+	ID         uuid.UUID
+	LabelGroup string
+}
+
+// Every name together with the labels that have it, whatever the case.
+func (q *Queries) ListLabelsByName(ctx context.Context, arg ListLabelsByNameParams) ([]ListLabelsByNameRow, error) {
+	rows, err := q.db.Query(ctx, listLabelsByName, arg.Names, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLabelsByNameRow
+	for rows.Next() {
+		var i ListLabelsByNameRow
+		if err := rows.Scan(&i.Wanted, &i.ID, &i.LabelGroup); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStatuses = `-- name: ListStatuses :many
 SELECT id, workspace_id, project_id, name, category, color, position, version, created_at, updated_at FROM project_statuses WHERE workspace_id = $1 AND project_id = $2 ORDER BY position, id
 `
@@ -610,26 +680,28 @@ func (q *Queries) ShareProject(ctx context.Context, arg ShareProjectParams) (str
 	return identifier, err
 }
 
-const takeNumber = `-- name: TakeNumber :one
-UPDATE projects SET next_number = next_number + 1
-WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL
-RETURNING (next_number - 1)::int AS number, identifier
+const takeNumbers = `-- name: TakeNumbers :one
+UPDATE projects SET next_number = next_number + $1::int
+WHERE workspace_id = $2 AND id = $3 AND archived_at IS NULL
+RETURNING (next_number - $1::int)::int AS number, identifier
 `
 
-type TakeNumberParams struct {
+type TakeNumbersParams struct {
+	Count       int32
 	WorkspaceID uuid.UUID
 	ID          uuid.UUID
 }
 
-type TakeNumberRow struct {
+type TakeNumbersRow struct {
 	Number     int32
 	Identifier string
 }
 
-// Also holds the project like LockProject. The number is free again if the transaction fails.
-func (q *Queries) TakeNumber(ctx context.Context, arg TakeNumberParams) (TakeNumberRow, error) {
-	row := q.db.QueryRow(ctx, takeNumber, arg.WorkspaceID, arg.ID)
-	var i TakeNumberRow
+// Returns the first of several numbers. Also holds the project like LockProject. The numbers
+// are free again if the transaction fails.
+func (q *Queries) TakeNumbers(ctx context.Context, arg TakeNumbersParams) (TakeNumbersRow, error) {
+	row := q.db.QueryRow(ctx, takeNumbers, arg.Count, arg.WorkspaceID, arg.ID)
+	var i TakeNumbersRow
 	err := row.Scan(&i.Number, &i.Identifier)
 	return i, err
 }

@@ -171,6 +171,9 @@ export const projectQuery = (slug: string, project: string) =>
     queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/projects/{project}", { params: { path: { slug, project } }, signal })).data!,
   });
 
+/** The projects that the user may import into. */
+export const useOwnProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug, { manage: true })));
+
 export const statusesQuery = (slug: string, project: string) =>
   queryOptions({
     queryKey: ["workspaces", "project", slug, project, "statuses"],
@@ -251,4 +254,44 @@ export const workItemsQuery = (slug: string, project: string, query: Omit<ListQu
     },
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** One import, until it has ended as it changes on the server. */
+export const importQuery = (slug: string, id: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "imports", slug, "one", id],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/imports/{import}", { params: { path: { slug, import: id } }, signal })).data!,
+    refetchInterval: (query) => (query.state.data?.state === "running" ? 1000 : false),
+  });
+
+/** The imports that were started, the latest first. */
+export const importsQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "imports", slug, "list"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 20, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/imports", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+    refetchInterval: (query) => (query.state.data?.pages.some((page) => page.items.some((item) => item.state === "running")) ? 3000 : false),
+  });
+
+/** What a draft would create. Every version of its mapping has its own preview. */
+export const importPreviewQuery = (slug: string, id: string, version: number) =>
+  queryOptions({
+    queryKey: ["workspaces", "imports", slug, "one", id, "preview", version],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/imports/{import}/preview", { params: { path: { slug, import: id } }, signal })).data!,
+  });
+
+/** The rows of a draft that cannot be imported, with the reasons. */
+export const importProblemsQuery = (slug: string, id: string, version: number) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "imports", slug, "one", id, "problems", version],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 50, ...(pageParam && { after: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/imports/{import}/problems", { params: { path: { slug, import: id }, query }, signal })).data!;
+    },
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.next_after,
   });

@@ -193,6 +193,86 @@ func (q *Queries) GroupWorkItems(ctx context.Context, arg GroupWorkItemsParams) 
 	return items, nil
 }
 
+const listImports = `-- name: ListImports :many
+SELECT i.id, i.file_name, i.state, i.row_count, i.created_count, i.left_out_count, i.started_at::timestamptz AS started_at, i.finished_at,
+    i.started_by, COALESCE(u.name, '') AS starter_name, p.id AS project_id, p.name AS project_name, p.identifier AS project_identifier
+FROM imports i
+JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id AND p.archived_at IS NULL
+LEFT JOIN users u ON u.id = i.started_by
+WHERE i.workspace_id = $1 AND i.state <> 'draft'
+  AND ($2::boolean OR i.project_id = ANY ($3::uuid[]))
+  AND ($4::uuid = '00000000-0000-0000-0000-000000000000' OR (i.started_at, i.id) < (
+    SELECT b.started_at, b.id FROM imports b WHERE b.workspace_id = $1 AND b.id = $4::uuid))
+ORDER BY i.started_at DESC, i.id DESC
+LIMIT $5::int
+`
+
+type ListImportsParams struct {
+	WorkspaceID uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+	Before      uuid.UUID
+	MaxRows     int32
+}
+
+type ListImportsRow struct {
+	ID                uuid.UUID
+	FileName          string
+	State             string
+	RowCount          int32
+	CreatedCount      int32
+	LeftOutCount      int32
+	StartedAt         time.Time
+	FinishedAt        *time.Time
+	StartedBy         *uuid.UUID
+	StarterName       string
+	ProjectID         uuid.UUID
+	ProjectName       string
+	ProjectIdentifier string
+}
+
+// The history: imports of the projects in the scope, the last one that was started first. A
+// draft is not in it.
+func (q *Queries) ListImports(ctx context.Context, arg ListImportsParams) ([]ListImportsRow, error) {
+	rows, err := q.db.Query(ctx, listImports,
+		arg.WorkspaceID,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Before,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListImportsRow
+	for rows.Next() {
+		var i ListImportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FileName,
+			&i.State,
+			&i.RowCount,
+			&i.CreatedCount,
+			&i.LeftOutCount,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.StartedBy,
+			&i.StarterName,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.ProjectIdentifier,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLabels = `-- name: ListLabels :many
 SELECT l.id, l.label_group, l.name, l.description, l.color, l.version, (
     SELECT count(*) FROM work_item_labels wl
@@ -324,6 +404,57 @@ func (q *Queries) ListMembers(ctx context.Context, arg ListMembersParams) ([]Lis
 			&i.JoinedAt,
 			&i.LastActiveAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPeopleWithEmail = `-- name: ListPeopleWithEmail :many
+SELECT u.id, u.name, u.email
+FROM projects p
+JOIN memberships m ON m.workspace_id = p.workspace_id
+JOIN users u ON u.id = m.user_id
+WHERE p.workspace_id = $1 AND p.id = $2
+  AND (m.role = ANY ($3::text[]) OR p.visibility = 'workspace' AND m.role = ANY ($4::text[])
+    OR p.lead_id = u.id OR EXISTS (
+      SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = u.id))
+ORDER BY u.name, u.id
+`
+
+type ListPeopleWithEmailParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	AllRoles    []string
+	OpenRoles   []string
+}
+
+type ListPeopleWithEmailRow struct {
+	ID    uuid.UUID
+	Name  string
+	Email string
+}
+
+// Everyone who sees a project, like ListProjectPeople.
+func (q *Queries) ListPeopleWithEmail(ctx context.Context, arg ListPeopleWithEmailParams) ([]ListPeopleWithEmailRow, error) {
+	rows, err := q.db.Query(ctx, listPeopleWithEmail,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.AllRoles,
+		arg.OpenRoles,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPeopleWithEmailRow
+	for rows.Next() {
+		var i ListPeopleWithEmailRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Email); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -574,7 +705,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 
 const listWorkItems = `-- name: ListWorkItems :many
 WITH sorted AS (
-    SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.due_date, w.estimate, w.created_by, w.version,
+    SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.created_by, w.version,
         w.created_at, w.updated_at, (CASE $1::text
             WHEN 'due_date' THEN COALESCE(w.due_date - DATE '2000-01-01', 2147483647) -- those without one come last
             WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
@@ -597,7 +728,7 @@ WITH sorted AS (
       AND ($13::boolean OR s.category <> 'done')
       AND strpos(lower(w.title), lower($14::text)) > 0
 )
-SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.due_date, w.estimate, w.created_by, w.version,
+SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.created_by, w.version,
     w.created_at, w.updated_at, w.number_key, w.text_key::text AS text_key,
     COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
     ARRAY(SELECT l.label_id FROM work_item_labels l
@@ -638,6 +769,7 @@ type ListWorkItemsRow struct {
 	StatusID     uuid.UUID
 	Priority     string
 	AssigneeID   *uuid.UUID
+	AssigneeText *string
 	DueDate      *time.Time
 	Estimate     *int32
 	CreatedBy    *uuid.UUID
@@ -689,6 +821,7 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 			&i.StatusID,
 			&i.Priority,
 			&i.AssigneeID,
+			&i.AssigneeText,
 			&i.DueDate,
 			&i.Estimate,
 			&i.CreatedBy,

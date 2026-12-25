@@ -19,25 +19,26 @@ type itemPersonBody struct {
 
 // The list in readmodel answers with the same fields.
 type workItemBody struct {
-	ID         uuid.UUID       `json:"id"`
-	Code       string          `json:"code" example:"WEB-12" doc:"Stays the same until the project gets another identifier. Codes from before still lead here."`
-	Title      string          `json:"title"`
-	StatusID   uuid.UUID       `json:"status_id"`
-	Priority   string          `json:"priority" enum:"none,low,medium,high,urgent"`
-	Assignee   *itemPersonBody `json:"assignee,omitempty" doc:"Missing when it is nobody's."`
-	LabelIDs   []uuid.UUID     `json:"label_ids" nullable:"false"`
-	DueDate    *httpapi.Date   `json:"due_date,omitempty"`
-	Estimate   *int32          `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
-	CreatedBy  *itemPersonBody `json:"created_by,omitempty" doc:"Missing when the account is gone."`
-	Version    int32           `json:"version" doc:"Send it along when you change the work item."`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
-	CanArchive bool            `json:"can_archive" doc:"Whether the signed-in user may archive it."`
+	ID           uuid.UUID       `json:"id"`
+	Code         string          `json:"code" example:"WEB-12" doc:"Stays the same until the project gets another identifier. Codes from before still lead here."`
+	Title        string          `json:"title"`
+	StatusID     uuid.UUID       `json:"status_id"`
+	Priority     string          `json:"priority" enum:"none,low,medium,high,urgent"`
+	Assignee     *itemPersonBody `json:"assignee,omitempty" doc:"Missing when it is nobody's."`
+	AssigneeText *string         `json:"assignee_text,omitempty" doc:"The name of someone without an account, from an import. Changing the assignee removes it."`
+	LabelIDs     []uuid.UUID     `json:"label_ids" nullable:"false"`
+	DueDate      *httpapi.Date   `json:"due_date,omitempty"`
+	Estimate     *int32          `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
+	CreatedBy    *itemPersonBody `json:"created_by,omitempty" doc:"Missing when the account is gone."`
+	Version      int32           `json:"version" doc:"Send it along when you change the work item."`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+	CanArchive   bool            `json:"can_archive" doc:"Whether the signed-in user may archive it."`
 }
 
 func toBody(i Item) workItemBody {
 	body := workItemBody{
-		ID: i.ID, Code: i.Code, Title: i.Title, StatusID: i.StatusID, Priority: i.Priority, LabelIDs: i.LabelIDs,
+		ID: i.ID, Code: i.Code, Title: i.Title, StatusID: i.StatusID, Priority: i.Priority, AssigneeText: i.AssigneeText, LabelIDs: i.LabelIDs,
 		DueDate: httpapi.NewDate(i.DueDate), Estimate: i.Estimate, Version: i.Version,
 		CreatedAt: i.CreatedAt.UTC(), UpdatedAt: i.UpdatedAt.UTC(), CanArchive: i.CanArchive,
 	}
@@ -91,7 +92,7 @@ type oneItemInput struct {
 type Change struct {
 	StatusID   *uuid.UUID                     `json:"status_id,omitempty" doc:"A status of the project."`
 	Priority   *string                        `json:"priority,omitempty" enum:"none,low,medium,high,urgent"`
-	AssigneeID httpapi.Optional[uuid.UUID]    `json:"assignee_id,omitempty" required:"false" doc:"Someone who can see the project. null leaves it to nobody."`
+	AssigneeID httpapi.Optional[uuid.UUID]    `json:"assignee_id,omitempty" required:"false" doc:"Someone who can see the project. null leaves it to nobody. Both replace assignee_text."`
 	LabelIDs   *[]uuid.UUID                   `json:"label_ids,omitempty" nullable:"false" maxItems:"30" doc:"All labels that it has afterwards. Only one of the group type."`
 	DueDate    httpapi.Optional[httpapi.Date] `json:"due_date,omitempty" required:"false" doc:"null removes it."`
 	Estimate   httpapi.Optional[int32]        `json:"estimate,omitempty" required:"false" minimum:"0" maximum:"100" doc:"null removes it."`
@@ -163,12 +164,12 @@ func (s *Service) Register(members huma.API) {
 		DefaultStatus: http.StatusCreated, Errors: []int{http.StatusForbidden, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *createItemInput) (*itemOutput, error) {
 		b := in.Body
-		item, err := s.create(ctx, httpapi.CurrentActor(ctx), in.Project, fields{
+		item, err := s.create(ctx, httpapi.CurrentActor(ctx), in.Project, newItem{Description: b.Description, fields: fields{
 			Title: &b.Title, StatusID: b.StatusID, Priority: &b.Priority, LabelIDs: &b.LabelIDs,
 			Assignee: httpapi.Optional[uuid.UUID]{Sent: true, Value: b.AssigneeID},
 			DueDate:  httpapi.Optional[httpapi.Date]{Sent: true, Value: b.DueDate},
 			Estimate: httpapi.Optional[int32]{Sent: true, Value: b.Estimate},
-		}, b.Description)
+		}})
 		return &itemOutput{Body: toBody(item)}, err
 	})
 

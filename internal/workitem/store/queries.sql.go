@@ -122,25 +122,26 @@ func (q *Queries) CountInStatus(ctx context.Context, arg CountInStatusParams) (i
 }
 
 const createItem = `-- name: CreateItem :one
-INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at
+INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text
 `
 
 type CreateItemParams struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	ProjectID   uuid.UUID
-	Number      int32
-	Title       string
-	StatusID    uuid.UUID
-	Priority    string
-	AssigneeID  *uuid.UUID
-	DueDate     *time.Time
-	Estimate    *int32
-	DocumentID  *uuid.UUID
-	Rank        string
-	CreatedBy   *uuid.UUID
+	ID           uuid.UUID
+	WorkspaceID  uuid.UUID
+	ProjectID    uuid.UUID
+	Number       int32
+	Title        string
+	StatusID     uuid.UUID
+	Priority     string
+	AssigneeID   *uuid.UUID
+	AssigneeText *string
+	DueDate      *time.Time
+	Estimate     *int32
+	DocumentID   *uuid.UUID
+	Rank         string
+	CreatedBy    *uuid.UUID
 }
 
 func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkItem, error) {
@@ -153,6 +154,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkIte
 		arg.StatusID,
 		arg.Priority,
 		arg.AssigneeID,
+		arg.AssigneeText,
 		arg.DueDate,
 		arg.Estimate,
 		arg.DocumentID,
@@ -178,6 +180,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkIte
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.AssigneeText,
 	)
 	return i, err
 }
@@ -283,7 +286,7 @@ func (q *Queries) ListItemLabels(ctx context.Context, arg ListItemLabelsParams) 
 }
 
 const listItems = `-- name: ListItems :many
-SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
 `
 
 type ListItemsParams struct {
@@ -318,6 +321,7 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ArchivedAt,
+			&i.AssigneeText,
 		); err != nil {
 			return nil, err
 		}
@@ -330,7 +334,7 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 }
 
 const lockItems = `-- name: LockItems :many
-SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
+SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
 `
 
 type LockItemsParams struct {
@@ -366,6 +370,7 @@ func (q *Queries) LockItems(ctx context.Context, arg LockItemsParams) ([]WorkIte
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ArchivedAt,
+			&i.AssigneeText,
 		); err != nil {
 			return nil, err
 		}
@@ -452,20 +457,21 @@ func (q *Queries) RestoreItem(ctx context.Context, arg RestoreItemParams) error 
 
 const updateItem = `-- name: UpdateItem :one
 UPDATE work_items SET title = $1, status_id = $2, priority = $3, assignee_id = $4,
-    due_date = $5, estimate = $6, version = version + 1, updated_at = now()
-WHERE workspace_id = $7 AND id = $8
-RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at
+    assignee_text = $5, due_date = $6, estimate = $7, version = version + 1, updated_at = now()
+WHERE workspace_id = $8 AND id = $9
+RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text
 `
 
 type UpdateItemParams struct {
-	Title       string
-	StatusID    uuid.UUID
-	Priority    string
-	AssigneeID  *uuid.UUID
-	DueDate     *time.Time
-	Estimate    *int32
-	WorkspaceID uuid.UUID
-	ID          uuid.UUID
+	Title        string
+	StatusID     uuid.UUID
+	Priority     string
+	AssigneeID   *uuid.UUID
+	AssigneeText *string
+	DueDate      *time.Time
+	Estimate     *int32
+	WorkspaceID  uuid.UUID
+	ID           uuid.UUID
 }
 
 func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkItem, error) {
@@ -474,6 +480,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkIte
 		arg.StatusID,
 		arg.Priority,
 		arg.AssigneeID,
+		arg.AssigneeText,
 		arg.DueDate,
 		arg.Estimate,
 		arg.WorkspaceID,
@@ -498,6 +505,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkIte
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.AssigneeText,
 	)
 	return i, err
 }

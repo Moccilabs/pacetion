@@ -1,6 +1,6 @@
 -- name: CreateItem :one
-INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by)
-VALUES (@id, @workspace_id, @project_id, @number, @title, @status_id, @priority, @assignee_id, @due_date, @estimate, @document_id, @rank, @created_by)
+INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by)
+VALUES (@id, @workspace_id, @project_id, @number, @title, @status_id, @priority, @assignee_id, @assignee_text, @due_date, @estimate, @document_id, @rank, @created_by)
 RETURNING *;
 
 -- name: LastRank :one
@@ -19,7 +19,7 @@ SELECT * FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.a
 
 -- name: UpdateItem :one
 UPDATE work_items SET title = @title, status_id = @status_id, priority = @priority, assignee_id = @assignee_id,
-    due_date = @due_date, estimate = @estimate, version = version + 1, updated_at = now()
+    assignee_text = @assignee_text, due_date = @due_date, estimate = @estimate, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 

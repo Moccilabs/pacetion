@@ -629,6 +629,31 @@ func (q *Queries) ListRoles(ctx context.Context, arg ListRolesParams) ([]ListRol
 	return items, nil
 }
 
+const listWorkspaceIDs = `-- name: ListWorkspaceIDs :many
+SELECT id FROM workspaces
+`
+
+// Of all workspaces, for daily work that every one of them needs.
+func (q *Queries) ListWorkspaceIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspacesToPurge = `-- name: ListWorkspacesToPurge :many
 SELECT id FROM workspaces WHERE archived_at <= now() - $1::interval
 `

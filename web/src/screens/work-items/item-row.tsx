@@ -80,12 +80,21 @@ export const ItemRow = memo(function ItemRow({ place, item, statuses, labels, to
       </td>
       <td>
         <Popover
-          label={`Assignee of ${code}: ${item.assignee?.name ?? "nobody"}`}
+          label={`Assignee of ${code}: ${item.assignee?.name ?? (item.assignee_text ? `${item.assignee_text} (no account)` : "nobody")}`}
           align="right"
           triggerClassName="flex items-center rounded-full"
-          trigger={<Assignee person={item.assignee} />}
+          trigger={<Assignee person={item.assignee} text={item.assignee_text} />}
         >
-          {(close) => <AssigneePicker {...place} value={item.assignee?.user_id ?? null} onPick={(assignee) => set({ assignee }, close)} />}
+          {(close) => (
+            <>
+              {item.assignee_text && (
+                <p className="mb-1 border-b border-border px-2 pt-1 pb-2 text-[13px] break-words text-muted-foreground">
+                  <span className="font-medium text-foreground">{item.assignee_text}</span> has no account. Choosing someone replaces the name.
+                </p>
+              )}
+              <AssigneePicker {...place} value={item.assignee?.user_id ?? (item.assignee_text ? undefined : null)} onPick={(assignee) => set({ assignee }, close)} />
+            </>
+          )}
         </Popover>
       </td>
       <td>

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/integration"
+	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
@@ -35,6 +38,8 @@ import (
 const (
 	shutdownTimeout = 15 * time.Second
 	jobTimeout      = time.Minute
+	// rescueAfter is when a job runs again whose process was killed. No job takes that long.
+	rescueAfter = 2 * time.Minute
 )
 
 // consumers receive every event. Later modules add theirs here.
@@ -53,6 +58,7 @@ type app struct {
 	workspaces *workspace.Service
 	projects   *project.Service
 	workItems  *workitem.Service
+	imports    *integration.Service
 	readmodel  *readmodel.Service
 }
 
@@ -85,7 +91,25 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		return nil, err
 	}
 	a.readmodel = readmodel.New(a.db)
+	a.imports = integration.New(a.db, a.jobs, integration.Modules{
+		Workspaces: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{},
+		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
+	})
 	return a, nil
+}
+
+// importedItems lets imports create work items.
+type importedItems struct{ service *workitem.Service }
+
+func (i importedItems) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, importID uuid.UUID, items []integration.Item) error {
+	created := make([]workitem.NewItem, len(items))
+	for n, item := range items {
+		created[n] = workitem.NewItem{
+			Title: item.Title, Description: item.Description, StatusID: item.StatusID, Priority: item.Priority, AssigneeID: item.AssigneeID,
+			AssigneeText: item.AssigneeText, LabelIDs: item.LabelIDs, DueDate: item.DueDate, Estimate: item.Estimate,
+		}
+	}
+	return i.service.Import(ctx, tx, actor, projectID, importID, created)
 }
 
 func (a *app) close() { a.pool.Close() }
@@ -96,7 +120,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 		// River logs every maintenance pass; only problems matter here.
 		Logger:     slog.New(minLevel{a.log.Handler(), slog.LevelWarn}),
 		Workers:    river.NewWorkers(),
-		JobTimeout: jobTimeout,
+		JobTimeout: jobTimeout, RescueStuckJobsAfter: rescueAfter,
 		// Rebuilding indexes needs the table owner, which the app is not.
 		ReindexerSchedule: river.NeverSchedule(),
 	}
@@ -111,11 +135,12 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 		event.AddWorkers(cfg.Workers, a.db, consumers),
 		identity.AddJobs(cfg, a.db, resetLinks, resetMailer),
 		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer),
+		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
 	); err != nil {
 		return nil, err
 	}
 	if a.withWorker {
-		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}}
+		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}}
 	} else {
 		cfg.PeriodicJobs = nil
 	}
@@ -135,6 +160,7 @@ func (a *app) register(api huma.API) {
 	members := a.workspaces.MemberGroup(authed)
 	a.projects.Register(members)
 	a.workItems.Register(members)
+	a.imports.Register(members)
 	a.readmodel.Register(members)
 }
 

@@ -20,7 +20,9 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
+	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/workspace"
@@ -342,8 +344,8 @@ func (f *fakeMailer) Send(_ context.Context, m mail.Message) error {
 	return nil
 }
 
-// work runs background jobs until none of the kind is waiting.
-func (i *instance) work(t *testing.T, mailer *fakeMailer, kind string) {
+// startWorker runs background jobs like another process, until the test ends or stops it.
+func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[pgx.Tx] {
 	t.Helper()
 	signer, err := signedid.NewSigner(secretKey)
 	if err != nil {
@@ -351,11 +353,13 @@ func (i *instance) work(t *testing.T, mailer *fakeMailer, kind string) {
 	}
 	cfg := &river.Config{
 		Workers: river.NewWorkers(), Logger: slog.New(slog.DiscardHandler), TestOnly: true,
-		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}},
+		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, integration.Queue: {MaxWorkers: 1}},
 	}
 	if err := errors.Join(
 		identity.AddJobs(cfg, i.app.db, identity.NewLinks(signer, i.app.cfg.BaseURL), mailer),
 		workspace.AddJobs(cfg, i.app.db, identity.Directory{}, workspace.NewLinks(signer, i.app.cfg.BaseURL), mailer),
+		integration.AddJobs(cfg, func() *integration.Service { return i.app.imports }),
+		event.AddWorkers(cfg.Workers, i.app.db, nil),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -366,6 +370,14 @@ func (i *instance) work(t *testing.T, mailer *fakeMailer, kind string) {
 	if err := worker.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = worker.StopAndCancel(context.Background()) })
+	return worker
+}
+
+// work runs background jobs until none of the kind is waiting.
+func (i *instance) work(t *testing.T, mailer *fakeMailer, kind string) {
+	t.Helper()
+	worker := i.startWorker(t, mailer)
 	defer worker.Stop(context.Background())
 	const waiting = "SELECT count(*) FROM river_job WHERE kind = $1 AND state <> 'completed'"
 	const done = "SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'completed'"

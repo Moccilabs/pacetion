@@ -69,7 +69,7 @@ test("a team creates work items, finds them and changes them in the list", async
   await expect(page.getByRole("button", { name: "Status of PAC-3: Working on" })).toBeVisible();
   await page.reload();
   await expect.poll(() => groups(page)).toEqual(["Backlog4", "Working on1"]);
-  expect((await codes(page)).at(-1)).toBe("PAC-3");
+  await expect.poll(async () => (await codes(page)).at(-1)).toBe("PAC-3");
 
   await page.getByRole("button", { name: "Filter by status" }).click();
   const choices = page.locator("section:popover-open");

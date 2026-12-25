@@ -96,7 +96,7 @@ LIMIT sqlc.arg(max_rows)::int;
 -- One page of a list, a group of it, or only the rows after a cursor. Every order becomes two
 -- keys, a number and a text; the ID breaks ties. The filters are the same as in GroupWorkItems.
 WITH sorted AS (
-    SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.due_date, w.estimate, w.created_by, w.version,
+    SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.created_by, w.version,
         w.created_at, w.updated_at, (CASE sqlc.arg(sort)::text
             WHEN 'due_date' THEN COALESCE(w.due_date - DATE '2000-01-01', 2147483647) -- those without one come last
             WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
@@ -119,7 +119,7 @@ WITH sorted AS (
       AND (sqlc.arg(completed)::boolean OR s.category <> 'done')
       AND strpos(lower(w.title), lower(sqlc.arg(title)::text)) > 0
 )
-SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.due_date, w.estimate, w.created_by, w.version,
+SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.created_by, w.version,
     w.created_at, w.updated_at, w.number_key, w.text_key::text AS text_key,
     COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
     ARRAY(SELECT l.label_id FROM work_item_labels l
@@ -160,3 +160,30 @@ ORDER BY 3, 2, 1;
 
 -- name: CountWorkItems :one
 SELECT count(*) FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id AND archived_at IS NULL;
+
+-- name: ListPeopleWithEmail :many
+-- Everyone who sees a project, like ListProjectPeople.
+SELECT u.id, u.name, u.email
+FROM projects p
+JOIN memberships m ON m.workspace_id = p.workspace_id
+JOIN users u ON u.id = m.user_id
+WHERE p.workspace_id = @workspace_id AND p.id = @project_id
+  AND (m.role = ANY (sqlc.arg(all_roles)::text[]) OR p.visibility = 'workspace' AND m.role = ANY (sqlc.arg(open_roles)::text[])
+    OR p.lead_id = u.id OR EXISTS (
+      SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = u.id))
+ORDER BY u.name, u.id;
+
+-- name: ListImports :many
+-- The history: imports of the projects in the scope, the last one that was started first. A
+-- draft is not in it.
+SELECT i.id, i.file_name, i.state, i.row_count, i.created_count, i.left_out_count, i.started_at::timestamptz AS started_at, i.finished_at,
+    i.started_by, COALESCE(u.name, '') AS starter_name, p.id AS project_id, p.name AS project_name, p.identifier AS project_identifier
+FROM imports i
+JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id AND p.archived_at IS NULL
+LEFT JOIN users u ON u.id = i.started_by
+WHERE i.workspace_id = @workspace_id AND i.state <> 'draft'
+  AND (sqlc.arg(all_projects)::boolean OR i.project_id = ANY (sqlc.arg(projects)::uuid[]))
+  AND (sqlc.arg(before)::uuid = '00000000-0000-0000-0000-000000000000' OR (i.started_at, i.id) < (
+    SELECT b.started_at, b.id FROM imports b WHERE b.workspace_id = @workspace_id AND b.id = sqlc.arg(before)::uuid))
+ORDER BY i.started_at DESC, i.id DESC
+LIMIT sqlc.arg(max_rows)::int;

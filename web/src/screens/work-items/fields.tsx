@@ -1,6 +1,6 @@
 import { Calendar03Icon, UserIcon } from "@hugeicons/core-free-icons";
 import type { Label, Person, Priority, Status } from "../../api/client";
-import { Avatar } from "../../components/avatar";
+import { Avatar, initials } from "../../components/avatar";
 import { ColorDot, colorText } from "../../components/color";
 import { Icon } from "../../components/icon";
 import { shortDate } from "./view";
@@ -52,8 +52,16 @@ export function DueDate({ date, today, overdue }: { date: string; today: string;
   );
 }
 
-export function Assignee({ person }: { person: Person | undefined }) {
+/** `text` is the name of someone without an account, from an import. */
+export function Assignee({ person, text }: { person: Person | undefined; text?: string | undefined }) {
   if (person) return <Avatar id={person.user_id} name={person.name} size={24} />;
+  if (text) {
+    return (
+      <span title={`${text} (no account)`} className="flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed border-ring text-[9px] font-semibold text-muted-foreground">
+        {initials(text)}
+      </span>
+    );
+  }
   return (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground">
       <Icon icon={UserIcon} size={12} />
