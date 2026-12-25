@@ -255,6 +255,43 @@ func TestPrivateProjectsSendNoSignalsToOthers(t *testing.T) {
 	wantNext(t, jon, "label.created")
 }
 
+// E02-REQ-23, E03-REQ-08: an import tells open pages once per batch, and only who may see
+// imports learns that there is one.
+func TestImportsSendFewSignals(t *testing.T) {
+	t.Parallel()
+	tm := startTeam(t)
+	tm.rafi.createProject("WEB")
+	d := tm.rafi.draft(largeFile(200))
+	streams := map[string]<-chan message{"jon": tm.jon.follow(), "priya": tm.priya.follow()}
+	d.start()
+	tm.startWorker(t, nil)
+	d.wait("completed")
+	tm.rafi.createLabel("type", "The end")
+	for name, messages := range streams {
+		seen := map[string]int{}
+		for {
+			got, m := next(messages)
+			if got == "nothing" || got == "end" {
+				t.Fatalf("%s: the last signal is missing after %v", name, seen)
+			}
+			seen[got]++
+			if got == "label.created" && seen[got] == 9 { // 8 of the import
+				break
+			}
+			if m.raw == "" {
+				t.Errorf("%s: an empty message", name)
+			}
+		}
+		if seen["work_item.created"] != 2 {
+			t.Errorf("%s: %d signals of new work items, want one for each of 2 batches", name, seen["work_item.created"])
+		}
+		want := map[string]int{"jon": 0, "priya": 1}[name]
+		if seen["import.started"] != want || seen["import.completed"] != want {
+			t.Errorf("%s: signals of the import are %v, want %d of each", name, seen, want)
+		}
+	}
+}
+
 // E02-REQ-24
 func TestStreamsEndWithTheAccess(t *testing.T) {
 	t.Parallel()

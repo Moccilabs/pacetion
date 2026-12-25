@@ -3,6 +3,7 @@ import {
   ArrowLeft01Icon,
   CheckmarkCircle02Icon,
   CubeIcon,
+  Download01Icon,
   Folder01Icon,
   Home01Icon,
   Logout01Icon,
@@ -164,6 +165,7 @@ function Sidebar({ workspace, section, project, withRail = false, className }: S
               <SidebarLink to="/$slug/settings/labels" workspace={workspace} icon={Tag01Icon}>
                 Labels
               </SidebarLink>
+              <ImportLink workspace={workspace} />
             </div>
           )}
           <ProjectLinks workspace={workspace} settings />
@@ -192,6 +194,17 @@ function Sidebar({ workspace, section, project, withRail = false, className }: S
         </>
       )}
     </nav>
+  );
+}
+
+/** For those who may import into every project, or into their own. */
+function ImportLink({ workspace }: { workspace: Workspace }) {
+  const own = useInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
+  if (!can(workspace, "project.manage") && !own.data?.pages[0]?.items.length) return null;
+  return (
+    <SidebarLink to="/$slug/settings/import-export" workspace={workspace} icon={Download01Icon} withSubpages>
+      Import & export
+    </SidebarLink>
   );
 }
 
@@ -268,18 +281,20 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/projects" | `/$slug/settings/${"general" | "members" | "labels" | "profile" | "preferences" | "security"}`;
+  to: "/$slug" | "/$slug/projects" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
+  /** Whether it is also the current one on the pages below it. */
+  withSubpages?: boolean;
   children: ReactNode;
 };
 
-function SidebarLink({ to, workspace, icon, children }: SidebarLinkProps) {
+function SidebarLink({ to, workspace, icon, withSubpages = false, children }: SidebarLinkProps) {
   return (
     <Link
       to={to}
       params={{ slug: workspace.slug }}
-      activeOptions={{ exact: true, includeSearch: false }}
+      activeOptions={{ exact: !withSubpages, includeSearch: false }}
       className={`${sidebarLink} ${
         to === "/$slug" ? "" : "aria-[current=page]:bg-muted aria-[current=page]:font-medium"
       }`}

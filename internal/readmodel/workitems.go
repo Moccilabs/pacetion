@@ -73,20 +73,21 @@ type listWorkItemsInput struct {
 
 // listedWorkItemBody has the same fields as the answers of the module workitem.
 type listedWorkItemBody struct {
-	ID         uuid.UUID     `json:"id"`
-	Code       string        `json:"code" example:"WEB-12"`
-	Title      string        `json:"title"`
-	StatusID   uuid.UUID     `json:"status_id"`
-	Priority   string        `json:"priority" enum:"none,low,medium,high,urgent"`
-	Assignee   *personBody   `json:"assignee,omitempty" doc:"Missing when it is nobody's."`
-	LabelIDs   []uuid.UUID   `json:"label_ids" nullable:"false"`
-	DueDate    *httpapi.Date `json:"due_date,omitempty"`
-	Estimate   *int32        `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
-	CreatedBy  *personBody   `json:"created_by,omitempty" doc:"Missing when the account is gone."`
-	Version    int32         `json:"version" doc:"Send it along when you change the work item."`
-	CreatedAt  time.Time     `json:"created_at"`
-	UpdatedAt  time.Time     `json:"updated_at"`
-	CanArchive bool          `json:"can_archive" doc:"Whether the signed-in user may archive it."`
+	ID           uuid.UUID     `json:"id"`
+	Code         string        `json:"code" example:"WEB-12"`
+	Title        string        `json:"title"`
+	StatusID     uuid.UUID     `json:"status_id"`
+	Priority     string        `json:"priority" enum:"none,low,medium,high,urgent"`
+	Assignee     *personBody   `json:"assignee,omitempty" doc:"Missing when it is nobody's."`
+	AssigneeText *string       `json:"assignee_text,omitempty" doc:"The name of someone without an account, from an import. Changing the assignee removes it."`
+	LabelIDs     []uuid.UUID   `json:"label_ids" nullable:"false"`
+	DueDate      *httpapi.Date `json:"due_date,omitempty"`
+	Estimate     *int32        `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
+	CreatedBy    *personBody   `json:"created_by,omitempty" doc:"Missing when the account is gone."`
+	Version      int32         `json:"version" doc:"Send it along when you change the work item."`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	CanArchive   bool          `json:"can_archive" doc:"Whether the signed-in user may archive it."`
 }
 
 type workItemListBody struct {
@@ -274,7 +275,7 @@ func toWorkItem(actor authz.Actor, p store.FindProjectRow, row store.ListWorkIte
 	resource := authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID}
 	body := listedWorkItemBody{
 		ID: row.ID, Code: fmt.Sprintf("%s-%d", p.Identifier, row.Number), Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, Version: row.Version,
+		AssigneeText: row.AssigneeText, LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, Version: row.Version,
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),
 	}
 	if row.AssigneeID != nil {

@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
 import { ApiError, type Project } from "./api/client";
-import { firstWorkspaceQuery, instanceQuery, invitationQuery, meQuery, projectQuery, resetLinkQuery, workspaceQuery } from "./api/queries";
+import { firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
@@ -11,6 +11,9 @@ import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
+import { ChooseFileScreen } from "./screens/imports/choose-file";
+import { ImportScreen } from "./screens/imports/import";
+import { ImportExportScreen } from "./screens/imports/import-export";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
@@ -247,6 +250,56 @@ const labelsRoute = createRoute({
   },
 });
 
+/** The pages for those who may import into every project, or into their own. */
+const importsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/import-export",
+  beforeLoad: async ({ context: { queryClient, workspace } }) => {
+    if (can(workspace, "project.manage")) return;
+    const own = await queryClient.fetchInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
+    if (!own.pages[0]?.items.length) throw notFound();
+  },
+});
+
+const importExportRoute = createRoute({
+  getParentRoute: () => importsRoute,
+  path: "/",
+  component: function ImportExport() {
+    const { user, workspace } = importExportRoute.useRouteContext();
+    return <ImportExportScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+const chooseFileRoute = createRoute({
+  getParentRoute: () => importsRoute,
+  path: "/csv",
+  validateSearch: ({ project }: Record<string, unknown>): { project?: string } => (typeof project === "string" ? { project } : {}),
+  component: function ChooseFile() {
+    const { user, workspace } = chooseFileRoute.useRouteContext();
+    return <ChooseFileScreen key={workspace.id} user={user} workspace={workspace} project={chooseFileRoute.useSearch().project} />;
+  },
+});
+
+const importRoute = createRoute({
+  getParentRoute: () => importsRoute,
+  path: "/$import",
+  validateSearch: ({ step }: Record<string, unknown>): { step?: "preview" } => (step === "preview" ? { step } : {}),
+  beforeLoad: async ({ context: { queryClient }, params }) => {
+    try {
+      await queryClient.fetchQuery(importQuery(params.slug, params.import));
+    } catch (error) {
+      // 422: not an ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+  },
+  component: function Import() {
+    const { user, workspace } = importRoute.useRouteContext();
+    const { import: id } = importRoute.useParams();
+    return <ImportScreen key={id} user={user} workspace={workspace} id={id} preview={importRoute.useSearch().step === "preview"} />;
+  },
+});
+
 const generalRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/general",
@@ -342,6 +395,7 @@ const routeTree = rootRoute.addChildren([
     securityRoute,
     membersRoute,
     labelsRoute,
+    importsRoute.addChildren([importExportRoute, chooseFileRoute, importRoute]),
     projectSettingsRoute,
     inviteTeamRoute,
     getStartedRoute,

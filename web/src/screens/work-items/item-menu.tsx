@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Status, WorkItem } from "../../api/client";
 import { Icon, type IconSvgElement } from "../../components/icon";
 import { type Change, useArchive } from "./changes";
+import { NoAccount } from "./fields";
 import { AssigneePicker, choiceClass, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
 
 /** What a card on the board can do besides. */
@@ -55,7 +56,12 @@ export function ItemMenu({ place, item, onSet, close, moves }: MenuProps) {
             />
           )}
           {field === "priority" && <PriorityPicker value={item.priority} onPick={(priority) => pick({ priority })} />}
-          {field === "assignee" && <AssigneePicker {...place} value={item.assignee?.user_id ?? null} onPick={(assignee) => pick({ assignee })} />}
+          {field === "assignee" && (
+            <>
+              <NoAccount name={item.assignee_text} />
+              <AssigneePicker {...place} value={item.assignee?.user_id ?? (item.assignee_text ? undefined : null)} onPick={(assignee) => pick({ assignee })} />
+            </>
+          )}
           {field === "labels" && <LabelPicker slug={place.slug} values={item.label_ids} onChange={(ids) => onSet({ label_ids: ids })} />}
           {field === "due" && <DueDatePicker value={item.due_date} onPick={(date) => pick({ due_date: date })} />}
         </div>

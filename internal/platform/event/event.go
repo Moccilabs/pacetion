@@ -78,6 +78,12 @@ const (
 	WorkItemUpdated  Type = "work_item.updated"
 	WorkItemArchived Type = "work_item.archived"
 	WorkItemRestored Type = "work_item.restored"
+
+	// ImportStarted, ImportCompleted and ImportFailed are about one file. What it creates has
+	// events of its own, which name the import in Event.ImportID.
+	ImportStarted   Type = "import.started"
+	ImportCompleted Type = "import.completed"
+	ImportFailed    Type = "import.failed"
 )
 
 // InstanceType names a fact about the installation, which belongs to no workspace.
@@ -116,8 +122,11 @@ type Event struct {
 	SubjectVersion int32
 	Changes        map[string]Change
 	CauseID        uuid.UUID // empty when a person or schedule started it
-	Depth          int
-	CreatedAt      time.Time
+	// ImportID is set when an import did this, as one of many. Nobody is notified of these
+	// events: ImportCompleted and ImportFailed tell the person who started the import.
+	ImportID  uuid.UUID
+	Depth     int
+	CreatedAt time.Time
 }
 
 // CausedBy marks the event as triggered by another one.
@@ -140,6 +149,11 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 	if len(events) == 0 {
 		return nil
 	}
+	type topic struct {
+		importID, projectID uuid.UUID
+		kind                Type
+	}
+	told := map[topic]bool{}
 	var rows pgx.Batch
 	jobs := make([]river.InsertManyParams, len(events))
 	for n, e := range events {
@@ -162,15 +176,23 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			version = &e.SubjectVersion
 		}
 		rows.Queue(`
-			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth)
-		signal, err := json.Marshal(Signal{ID: id, WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, Type: e.Type, SubjectID: e.SubjectID})
-		if err != nil {
-			return err
+			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID))
+		// A page loads the same again, however many work items an import has added to it.
+		if about := (topic{e.ImportID, e.ProjectID, e.Type}); e.ImportID == uuid.Nil || !told[about] {
+			told[about] = true
+			signal, err := json.Marshal(Signal{ID: id, WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, Type: e.Type, SubjectID: e.SubjectID})
+			if err != nil {
+				return err
+			}
+			rows.Queue(notify, string(signal))
 		}
-		rows.Queue(notify, string(signal))
 		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id}
+		if e.ImportID != uuid.Nil {
+			// Thousands at once: what people do meanwhile goes first.
+			jobs[n].InsertOpts = &river.InsertOpts{Priority: 4}
+		}
 	}
 	if err := tx.SendBatch(ctx, &rows).Close(); err != nil {
 		return fmt.Errorf("record %s: %w", events[0].Type, err)
@@ -221,12 +243,12 @@ func RecordFirst(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UU
 
 func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	var e Event
-	var projectID, actorID, causeID *uuid.UUID
+	var projectID, actorID, causeID, importID *uuid.UUID
 	var version *int32
 	err := tx.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, created_at
+		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, created_at
 		FROM events WHERE id = $1`, id).
-		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &e.CreatedAt)
+		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &e.CreatedAt)
 	if projectID != nil {
 		e.ProjectID = *projectID
 	}
@@ -235,6 +257,9 @@ func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	}
 	if causeID != nil {
 		e.CauseID = *causeID
+	}
+	if importID != nil {
+		e.ImportID = *importID
 	}
 	if version != nil {
 		e.SubjectVersion = *version

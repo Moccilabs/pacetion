@@ -29,6 +29,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [about("projects"), about("project", project)] };
     case "label":
       return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug)] : [])] };
+    case "import":
+      return { queries: [about("imports")] };
     case "member":
       return { queries: [about("members"), about("project")] };
     case "invite":

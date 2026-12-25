@@ -85,6 +85,11 @@ describe("the board", () => {
     expect(screen.queryByRole("button", { name: /Order by/ })).toBeNull();
   });
 
+  test("shows a name from an import that has no account", async () => {
+    await start({ workItems: [workItem("WEB-3", "Contact form", { assignee_text: "Budi" })] });
+    expect(within(column("Backlog")).getByText("Assignee: Budi (no account)")).toBeTruthy();
+  });
+
   test("shares its filters with the list, and the URL has both", async () => {
     const { app } = await start({}, "");
     await userEvent.click(screen.getByRole("button", { name: "Board" }));

@@ -14,6 +14,7 @@ type Permission =
   | "workspace.manage"
   | "workspace.delete"
   | "project.create"
+  | "project.manage"
   | "label.manage"
   | "member.view"
   | "member.manage"

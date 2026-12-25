@@ -74,6 +74,385 @@ components:
     HeartbeatBody:
       additionalProperties: false
       type: object
+    ImportAssigneeBody:
+      additionalProperties: false
+      properties:
+        candidates:
+          description: Everyone with this name, if there are several.
+          items:
+            $ref: "#/components/schemas/ImportCandidateBody"
+          type: array
+        decided:
+          description: False when several people have this name and somebody has to choose.
+          type: boolean
+        person:
+          $ref: "#/components/schemas/ImportPersonBody"
+          description: Who gets the work items. Missing when the name is kept as text.
+        rows:
+          format: int64
+          type: integer
+        value:
+          type: string
+      required:
+        - value
+        - rows
+        - decided
+        - candidates
+      type: object
+    ImportBody:
+      additionalProperties: false
+      properties:
+        can_download:
+          description: Whether there are rows that were left out and can be downloaded. They are deleted 7 days after the end.
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        created_count:
+          description: How many work items there are until now. With left_out_count, it adds up to row_count in the end.
+          format: int32
+          type: integer
+        failure:
+          description: "Why it failed. access_lost: whoever started it may no longer import into the project."
+          enum:
+            - access_lost
+            - internal
+          type: string
+        file_name:
+          type: string
+        finished_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        label_count:
+          description: How many labels are new.
+          format: int32
+          type: integer
+        left_out_count:
+          format: int32
+          type: integer
+        mapping:
+          $ref: "#/components/schemas/ImportMappingBody"
+          description: Only in a draft.
+        project:
+          $ref: "#/components/schemas/ImportProjectBody"
+        row_count:
+          description: Without the row that has the names of the columns.
+          format: int32
+          type: integer
+        started_at:
+          format: date-time
+          type: string
+        started_by:
+          $ref: "#/components/schemas/ImportPersonBody"
+        state:
+          description: A draft has created nothing yet.
+          enum:
+            - draft
+            - running
+            - completed
+            - failed
+          type: string
+        text_name_count:
+          description: How many names without an account were kept as text. 0 until the end.
+          format: int32
+          type: integer
+        version:
+          description: Send it along when you change the mapping or start the import.
+          format: int32
+          type: integer
+      required:
+        - id
+        - project
+        - file_name
+        - state
+        - version
+        - row_count
+        - created_count
+        - left_out_count
+        - label_count
+        - text_name_count
+        - can_download
+        - created_at
+      type: object
+    ImportCandidateBody:
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - name
+        - email
+      type: object
+    ImportColumnBody:
+      additionalProperties: false
+      properties:
+        field:
+          description: What the column fills. Empty when it is ignored.
+          enum:
+            - ""
+            - title
+            - description
+            - status
+            - priority
+            - assignee
+            - labels
+            - due_date
+            - estimate
+          type: string
+        name:
+          type: string
+        sample:
+          description: The start of its first value, or empty.
+          type: string
+      required:
+        - name
+        - field
+        - sample
+      type: object
+    ImportListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ListedImportBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    ImportMappingBody:
+      additionalProperties: false
+      properties:
+        ask_date_order:
+          description: Whether somebody has to say it, because no date in the column settles it.
+          type: boolean
+        columns:
+          items:
+            $ref: "#/components/schemas/ImportColumnBody"
+          type: array
+        date_order:
+          description: What comes first in dates such as 04/01/2027. Empty when it is not known or does not matter.
+          enum:
+            - ""
+            - day_first
+            - month_first
+          type: string
+        missing:
+          description: What still has to be decided before the preview. status_value means that the column has far too many different values for a status.
+          items:
+            enum:
+              - title
+              - status_value
+              - statuses
+              - people
+              - date_order
+            type: string
+          type: array
+        people:
+          description: The names that do not lead to exactly one person, up to 100. Those that still need a decision come first.
+          items:
+            $ref: "#/components/schemas/ImportAssigneeBody"
+          type: array
+        people_matched:
+          description: How many of them lead to a person.
+          format: int64
+          type: integer
+        people_total:
+          description: How many different names the column with the assignee has.
+          format: int64
+          type: integer
+        statuses:
+          description: Every value of the column with the status.
+          items:
+            $ref: "#/components/schemas/ImportStatusBody"
+          type: array
+      required:
+        - columns
+        - statuses
+        - people
+        - people_total
+        - people_matched
+        - date_order
+        - ask_date_order
+        - missing
+      type: object
+    ImportMappingChange:
+      additionalProperties: false
+      properties:
+        date_order:
+          enum:
+            - ""
+            - day_first
+            - month_first
+          type: string
+        fields:
+          description: The field for each column, in their order. An empty text ignores a column. Only labels can come from several columns.
+          items:
+            enum:
+              - ""
+              - title
+              - description
+              - status
+              - priority
+              - assignee
+              - labels
+              - due_date
+              - estimate
+            type: string
+          maxItems: 200
+          type: array
+        people:
+          description: Earlier choices for other values stay. Values without a choice get the person with this email address or name, or stay a text.
+          items:
+            $ref: "#/components/schemas/ImportPersonChoice"
+          maxItems: 100
+          type: array
+        statuses:
+          description: Values without a choice get the status with the same name.
+          items:
+            $ref: "#/components/schemas/ImportStatusChoice"
+          maxItems: 100
+          type: array
+        version:
+          description: The version that the change is based on.
+          format: int32
+          type: integer
+      required:
+        - version
+        - fields
+      type: object
+    ImportPersonBody:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - name
+      type: object
+    ImportPersonChoice:
+      additionalProperties: false
+      properties:
+        user_id:
+          description: Someone who can see the project. null keeps the name as text.
+          type:
+            - string
+            - "null"
+        value:
+          maxLength: 100000
+          type: string
+      required:
+        - value
+        - user_id
+      type: object
+    ImportPreviewBody:
+      additionalProperties: false
+      properties:
+        basis:
+          description: Send it along when you start the import. It says what this preview is based on.
+          type: string
+        create_count:
+          description: How many rows become work items.
+          format: int64
+          type: integer
+        items:
+          description: The first 5 work items.
+          items:
+            $ref: "#/components/schemas/PreviewItemBody"
+          type: array
+        kept_name_count:
+          format: int64
+          type: integer
+        kept_names:
+          description: People without an account, whose names are kept as text. Up to 100.
+          items:
+            $ref: "#/components/schemas/KeptNameBody"
+          type: array
+        new_label_count:
+          format: int64
+          type: integer
+        new_labels:
+          description: Up to 100 names.
+          items:
+            type: string
+          type: array
+        problem_count:
+          description: How many rows are left out. list-import-problems has all of them.
+          format: int64
+          type: integer
+        row_count:
+          format: int32
+          type: integer
+        version:
+          format: int32
+          type: integer
+      required:
+        - version
+        - basis
+        - row_count
+        - create_count
+        - problem_count
+        - items
+        - new_labels
+        - new_label_count
+        - kept_names
+        - kept_name_count
+      type: object
+    ImportProjectBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        identifier:
+          examples:
+            - WEB
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+        - identifier
+      type: object
+    ImportStatusBody:
+      additionalProperties: false
+      properties:
+        rows:
+          format: int64
+          type: integer
+        status_id:
+          description: The chosen status, or the one with the same name. Missing when somebody has to choose.
+          type: string
+        value:
+          type: string
+      required:
+        - value
+        - rows
+      type: object
+    ImportStatusChoice:
+      additionalProperties: false
+      properties:
+        status_id:
+          description: A status of the project.
+          type: string
+        value:
+          maxLength: 100000
+          type: string
+      required:
+        - value
+        - status_id
+      type: object
     InstanceBody:
       additionalProperties: false
       properties:
@@ -237,6 +616,18 @@ components:
         - url
         - expires_at
       type: object
+    KeptNameBody:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        rows:
+          format: int64
+          type: integer
+      required:
+        - name
+        - rows
+      type: object
     LabelBody:
       additionalProperties: false
       properties:
@@ -377,12 +768,77 @@ components:
         - user_id
         - name
       type: object
+    ListedImportBody:
+      additionalProperties: false
+      properties:
+        created_count:
+          description: How many work items it created.
+          format: int32
+          type: integer
+        file_name:
+          type: string
+        finished_at:
+          description: Missing while it runs.
+          format: date-time
+          type: string
+        id:
+          type: string
+        left_out_count:
+          description: How many rows did not become work items.
+          format: int32
+          type: integer
+        project:
+          $ref: "#/components/schemas/ListedImportProject"
+        row_count:
+          format: int32
+          type: integer
+        started_at:
+          format: date-time
+          type: string
+        started_by:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing when the account is gone.
+        state:
+          enum:
+            - running
+            - completed
+            - failed
+          type: string
+      required:
+        - id
+        - project
+        - file_name
+        - state
+        - row_count
+        - created_count
+        - left_out_count
+        - started_at
+      type: object
+    ListedImportProject:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        identifier:
+          examples:
+            - WEB
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+        - identifier
+      type: object
     ListedWorkItemBody:
       additionalProperties: false
       properties:
         assignee:
           $ref: "#/components/schemas/PersonBody"
           description: Missing when it is nobody's.
+        assignee_text:
+          description: The name of someone without an account, from an import. Changing the assignee removes it.
+          type: string
         can_archive:
           description: Whether the signed-in user may archive it.
           type: boolean
@@ -814,6 +1270,41 @@ components:
         - user_id
         - name
       type: object
+    PreviewItemBody:
+      additionalProperties: false
+      properties:
+        assignee:
+          $ref: "#/components/schemas/ImportPersonBody"
+        assignee_text:
+          description: The name of someone without an account.
+          type: string
+        due_date:
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        labels:
+          items:
+            type: string
+          type: array
+        row:
+          description: The number of the row in a spreadsheet.
+          format: int32
+          type: integer
+        status:
+          description: The name of the status.
+          type: string
+        status_id:
+          type: string
+        title:
+          type: string
+      required:
+        - row
+        - title
+        - status_id
+        - status
+        - labels
+      type: object
     Problem:
       additionalProperties: false
       properties:
@@ -855,6 +1346,35 @@ components:
         - title
         - status
         - code
+      type: object
+    ProblemRowBody:
+      additionalProperties: false
+      properties:
+        problems:
+          items:
+            $ref: "#/components/schemas/RowProblemBody"
+          type: array
+        row:
+          description: The number of the row in a spreadsheet.
+          format: int32
+          type: integer
+      required:
+        - row
+        - problems
+      type: object
+    ProblemRowsBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ProblemRowBody"
+          type: array
+        next_after:
+          description: Missing on the last page.
+          format: int32
+          type: integer
+      required:
+        - items
       type: object
     ProjectBody:
       additionalProperties: false
@@ -1126,6 +1646,20 @@ components:
       required:
         - items
       type: object
+    RowProblemBody:
+      additionalProperties: false
+      properties:
+        message:
+          examples:
+            - The due date is not a date
+          type: string
+        value:
+          description: The start of the value, or empty.
+          type: string
+      required:
+        - message
+        - value
+      type: object
     SessionBody:
       additionalProperties: false
       properties:
@@ -1268,6 +1802,21 @@ components:
       required:
         - slug
         - available
+      type: object
+    StartImportInputBody:
+      additionalProperties: false
+      properties:
+        basis:
+          description: The basis of the preview.
+          maxLength: 100
+          type: string
+        version:
+          description: The version of the preview.
+          format: int32
+          type: integer
+      required:
+        - version
+        - basis
       type: object
     StatusBody:
       additionalProperties: false
@@ -1423,6 +1972,9 @@ components:
         assignee:
           $ref: "#/components/schemas/ItemPersonBody"
           description: Missing when it is nobody's.
+        assignee_text:
+          description: The name of someone without an account, from an import. Changing the assignee removes it.
+          type: string
         can_archive:
           description: Whether the signed-in user may archive it.
           type: boolean
@@ -1489,7 +2041,7 @@ components:
       additionalProperties: false
       properties:
         assignee_id:
-          description: Someone who can see the project. null leaves it to nobody.
+          description: Someone who can see the project. null leaves it to nobody. Both replace assignee_text.
           type:
             - string
             - "null"
@@ -1613,7 +2165,7 @@ components:
       additionalProperties: false
       properties:
         assignee_id:
-          description: Someone who can see the project. null leaves it to nobody.
+          description: Someone who can see the project. null leaves it to nobody. Both replace assignee_text.
           type:
             - string
             - "null"
@@ -2567,7 +3119,7 @@ paths:
         - Workspaces
   /api/v1/workspaces/{slug}/events:
     get:
-      description: "Server-sent events. A `signal` says that something changed, and only reaches people who may see it at that moment. It carries no content: load what you show again. `reset` says that anything may have changed, because signals were missed or because the user got other rights: load everything that you show again. Do the same whenever a connection was gone. `heartbeat` comes every 25 seconds: after a minute without anything, the connection is broken, so open another one. The stream ends when the user is signed out or removed from the workspace."
+      description: "Server-sent events. A `signal` says that something changed, and only reaches people who may see it at that moment. It carries no content: load what you show again. An import sends one for many changes of the same type. `reset` says that anything may have changed, because signals were missed or because the user got other rights: load everything that you show again. Do the same whenever a connection was gone. `heartbeat` comes every 25 seconds: after a minute without anything, the connection is broken, so open another one. The stream ends when the user is signed out or removed from the workspace."
       operationId: stream-events
       parameters:
         - description: The workspace's part of the URL.
@@ -2675,6 +3227,393 @@ paths:
       summary: Follow what changes in a workspace
       tags:
         - Live updates
+  /api/v1/workspaces/{slug}/imports:
+    get:
+      description: Those of the projects that the signed-in user may manage, the last one that was started first. Drafts are not in the list.
+      operationId: list-imports
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List earlier imports
+      tags:
+        - Imports
+  /api/v1/workspaces/{slug}/imports/{import}:
+    get:
+      description: For owners, admins and the lead of the project. It shows the progress while it runs.
+      operationId: get-import
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: import
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get an import
+      tags:
+        - Imports
+  /api/v1/workspaces/{slug}/imports/{import}/left-out-rows:
+    get:
+      description: For owners, admins and the lead of the project. A CSV file with the original columns and the reason. Values that a spreadsheet would run as a formula start with an apostrophe, which an import removes again. The rows are deleted 7 days after the import has ended; then the answer is 410.
+      operationId: download-left-out-rows
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: import
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            text/csv:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The file
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Download the rows that were left out
+      tags:
+        - Imports
+  /api/v1/workspaces/{slug}/imports/{import}/mapping:
+    put:
+      description: For owners, admins and the lead of the project. This replaces all earlier choices, except those for people that it does not mention. Someone or a status that the project no longer has counts as no choice. If someone else has changed the draft since `version`, the answer is 409.
+      operationId: set-import-mapping
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: import
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportMappingChange"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBody"
+          description: OK
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Say what the columns of a file mean
+      tags:
+        - Imports
+  /api/v1/workspaces/{slug}/imports/{import}/preview:
+    get:
+      description: For owners, admins and the lead of the project. It creates nothing. While `missing` in the mapping is not empty, the answer is 409.
+      operationId: preview-import
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: import
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportPreviewBody"
+          description: OK
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: See what an import would create
+      tags:
+        - Imports
+  /api/v1/workspaces/{slug}/imports/{import}/problems:
+    get:
+      description: For owners, admins and the lead of the project. Only for a draft. Later, download-left-out-rows has them.
+      operationId: list-import-problems
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: import
+          required: true
+          schema:
+            type: string
+        - description: The number of the last row on the previous page.
+          explode: false
+          in: query
+          name: after
+          schema:
+            description: The number of the last row on the previous page.
+            format: int32
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProblemRowsBody"
+          description: OK
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the rows that an import would leave out
+      tags:
+        - Imports
+  /api/v1/workspaces/{slug}/imports/{import}/start:
+    post:
+      description: For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status or assignee, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
+      operationId: start-import
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: import
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartImportInputBody"
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBody"
+          description: Accepted
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Create the work items of a preview
+      tags:
+        - Imports
   /api/v1/workspaces/{slug}/invites:
     get:
       description: The newest first. Expired invites stay until they are renewed or revoked.
@@ -3716,6 +4655,80 @@ paths:
       summary: Archive a project
       tags:
         - Projects
+  /api/v1/workspaces/{slug}/projects/{project}/imports:
+    post:
+      description: "For owners, admins and the lead of the project. The body is the file: UTF-8, up to 10 MB and 10,000 rows, separated by commas, semicolons or tabs, with the names of the columns in the first row. The answer is a draft with a suggested mapping. It creates nothing in the project. A file that cannot be read gives 422, and `code` says why. Drafts are deleted after 7 days."
+      operationId: create-import
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - description: Only shown to people.
+          explode: false
+          in: query
+          name: file_name
+          schema:
+            description: Only shown to people.
+            examples:
+              - tasks.csv
+            maxLength: 255
+            type: string
+      requestBody:
+        content:
+          text/csv:
+            schema:
+              contentMediaType: application/octet-stream
+              format: binary
+              type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBody"
+          description: Created
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Upload a CSV file
+      tags:
+        - Imports
   /api/v1/workspaces/{slug}/projects/{project}/members:
     get:
       description: For owners, admins and the lead. These are the guests that the project is shared with, and the people of a private project. Others can see the project because of their role.

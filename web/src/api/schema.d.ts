@@ -384,11 +384,151 @@ export interface paths {
         };
         /**
          * Follow what changes in a workspace
-         * @description Server-sent events. A `signal` says that something changed, and only reaches people who may see it at that moment. It carries no content: load what you show again. `reset` says that anything may have changed, because signals were missed or because the user got other rights: load everything that you show again. Do the same whenever a connection was gone. `heartbeat` comes every 25 seconds: after a minute without anything, the connection is broken, so open another one. The stream ends when the user is signed out or removed from the workspace.
+         * @description Server-sent events. A `signal` says that something changed, and only reaches people who may see it at that moment. It carries no content: load what you show again. An import sends one for many changes of the same type. `reset` says that anything may have changed, because signals were missed or because the user got other rights: load everything that you show again. Do the same whenever a connection was gone. `heartbeat` comes every 25 seconds: after a minute without anything, the connection is broken, so open another one. The stream ends when the user is signed out or removed from the workspace.
          */
         get: operations["stream-events"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List earlier imports
+         * @description Those of the projects that the signed-in user may manage, the last one that was started first. Drafts are not in the list.
+         */
+        get: operations["list-imports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/imports/{import}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an import
+         * @description For owners, admins and the lead of the project. It shows the progress while it runs.
+         */
+        get: operations["get-import"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/imports/{import}/left-out-rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the rows that were left out
+         * @description For owners, admins and the lead of the project. A CSV file with the original columns and the reason. Values that a spreadsheet would run as a formula start with an apostrophe, which an import removes again. The rows are deleted 7 days after the import has ended; then the answer is 410.
+         */
+        get: operations["download-left-out-rows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/imports/{import}/mapping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say what the columns of a file mean
+         * @description For owners, admins and the lead of the project. This replaces all earlier choices, except those for people that it does not mention. Someone or a status that the project no longer has counts as no choice. If someone else has changed the draft since `version`, the answer is 409.
+         */
+        put: operations["set-import-mapping"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/imports/{import}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * See what an import would create
+         * @description For owners, admins and the lead of the project. It creates nothing. While `missing` in the mapping is not empty, the answer is 409.
+         */
+        get: operations["preview-import"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/imports/{import}/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the rows that an import would leave out
+         * @description For owners, admins and the lead of the project. Only for a draft. Later, download-left-out-rows has them.
+         */
+        get: operations["list-import-problems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/imports/{import}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the work items of a preview
+         * @description For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status or assignee, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
+         */
+        post: operations["start-import"];
         delete?: never;
         options?: never;
         head?: never;
@@ -650,6 +790,26 @@ export interface paths {
          * @description For owners, admins and the lead. The project disappears for everyone, with everything in it. It can be restored for 90 days.
          */
         post: operations["archive-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a CSV file
+         * @description For owners, admins and the lead of the project. The body is the file: UTF-8, up to 10 MB and 10,000 rows, separated by commas, semicolons or tabs, with the names of the columns in the first row. The answer is a draft with a suggested mapping. It creates nothing in the project. A file that cannot be read gives 422, and `code` says why. Drafts are deleted after 7 days.
+         */
+        post: operations["create-import"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1020,6 +1180,186 @@ export interface components {
             email: string;
         };
         HeartbeatBody: Record<string, never>;
+        ImportAssigneeBody: {
+            /** @description Everyone with this name, if there are several. */
+            candidates: components["schemas"]["ImportCandidateBody"][];
+            /** @description False when several people have this name and somebody has to choose. */
+            decided: boolean;
+            /** @description Who gets the work items. Missing when the name is kept as text. */
+            person?: components["schemas"]["ImportPersonBody"];
+            /** Format: int64 */
+            rows: number;
+            value: string;
+        };
+        ImportBody: {
+            /** @description Whether there are rows that were left out and can be downloaded. They are deleted 7 days after the end. */
+            can_download: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: int32
+             * @description How many work items there are until now. With left_out_count, it adds up to row_count in the end.
+             */
+            created_count: number;
+            /**
+             * @description Why it failed. access_lost: whoever started it may no longer import into the project.
+             * @enum {string}
+             */
+            failure?: "access_lost" | "internal";
+            file_name: string;
+            /** Format: date-time */
+            finished_at?: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description How many labels are new.
+             */
+            label_count: number;
+            /** Format: int32 */
+            left_out_count: number;
+            /** @description Only in a draft. */
+            mapping?: components["schemas"]["ImportMappingBody"];
+            project: components["schemas"]["ImportProjectBody"];
+            /**
+             * Format: int32
+             * @description Without the row that has the names of the columns.
+             */
+            row_count: number;
+            /** Format: date-time */
+            started_at?: string;
+            started_by?: components["schemas"]["ImportPersonBody"];
+            /**
+             * @description A draft has created nothing yet.
+             * @enum {string}
+             */
+            state: "draft" | "running" | "completed" | "failed";
+            /**
+             * Format: int32
+             * @description How many names without an account were kept as text. 0 until the end.
+             */
+            text_name_count: number;
+            /**
+             * Format: int32
+             * @description Send it along when you change the mapping or start the import.
+             */
+            version: number;
+        };
+        ImportCandidateBody: {
+            email: string;
+            name: string;
+            user_id: string;
+        };
+        ImportColumnBody: {
+            /**
+             * @description What the column fills. Empty when it is ignored.
+             * @enum {string}
+             */
+            field: "" | "title" | "description" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate";
+            name: string;
+            /** @description The start of its first value, or empty. */
+            sample: string;
+        };
+        ImportListBody: {
+            items: components["schemas"]["ListedImportBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        ImportMappingBody: {
+            /** @description Whether somebody has to say it, because no date in the column settles it. */
+            ask_date_order: boolean;
+            columns: components["schemas"]["ImportColumnBody"][];
+            /**
+             * @description What comes first in dates such as 04/01/2027. Empty when it is not known or does not matter.
+             * @enum {string}
+             */
+            date_order: "" | "day_first" | "month_first";
+            /** @description What still has to be decided before the preview. status_value means that the column has far too many different values for a status. */
+            missing: ("title" | "status_value" | "statuses" | "people" | "date_order")[];
+            /** @description The names that do not lead to exactly one person, up to 100. Those that still need a decision come first. */
+            people: components["schemas"]["ImportAssigneeBody"][];
+            /**
+             * Format: int64
+             * @description How many of them lead to a person.
+             */
+            people_matched: number;
+            /**
+             * Format: int64
+             * @description How many different names the column with the assignee has.
+             */
+            people_total: number;
+            /** @description Every value of the column with the status. */
+            statuses: components["schemas"]["ImportStatusBody"][];
+        };
+        ImportMappingChange: {
+            /** @enum {string} */
+            date_order?: "" | "day_first" | "month_first";
+            /** @description The field for each column, in their order. An empty text ignores a column. Only labels can come from several columns. */
+            fields: ("" | "title" | "description" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate")[];
+            /** @description Earlier choices for other values stay. Values without a choice get the person with this email address or name, or stay a text. */
+            people?: components["schemas"]["ImportPersonChoice"][];
+            /** @description Values without a choice get the status with the same name. */
+            statuses?: components["schemas"]["ImportStatusChoice"][];
+            /**
+             * Format: int32
+             * @description The version that the change is based on.
+             */
+            version: number;
+        };
+        ImportPersonBody: {
+            name: string;
+            user_id: string;
+        };
+        ImportPersonChoice: {
+            /** @description Someone who can see the project. null keeps the name as text. */
+            user_id: string | null;
+            value: string;
+        };
+        ImportPreviewBody: {
+            /** @description Send it along when you start the import. It says what this preview is based on. */
+            basis: string;
+            /**
+             * Format: int64
+             * @description How many rows become work items.
+             */
+            create_count: number;
+            /** @description The first 5 work items. */
+            items: components["schemas"]["PreviewItemBody"][];
+            /** Format: int64 */
+            kept_name_count: number;
+            /** @description People without an account, whose names are kept as text. Up to 100. */
+            kept_names: components["schemas"]["KeptNameBody"][];
+            /** Format: int64 */
+            new_label_count: number;
+            /** @description Up to 100 names. */
+            new_labels: string[];
+            /**
+             * Format: int64
+             * @description How many rows are left out. list-import-problems has all of them.
+             */
+            problem_count: number;
+            /** Format: int32 */
+            row_count: number;
+            /** Format: int32 */
+            version: number;
+        };
+        ImportProjectBody: {
+            id: string;
+            /** @example WEB */
+            identifier: string;
+            name: string;
+        };
+        ImportStatusBody: {
+            /** Format: int64 */
+            rows: number;
+            /** @description The chosen status, or the one with the same name. Missing when somebody has to choose. */
+            status_id?: string;
+            value: string;
+        };
+        ImportStatusChoice: {
+            /** @description A status of the project. */
+            status_id: string;
+            value: string;
+        };
         InstanceBody: {
             /** @enum {string} */
             edition: "core" | "enterprise";
@@ -1089,6 +1429,11 @@ export interface components {
             expires_at: string;
             /** @description Anyone with this link can join as a member. */
             url: string;
+        };
+        KeptNameBody: {
+            name: string;
+            /** Format: int64 */
+            rows: number;
         };
         LabelBody: {
             /**
@@ -1160,9 +1505,45 @@ export interface components {
             name: string;
             user_id: string;
         };
+        ListedImportBody: {
+            /**
+             * Format: int32
+             * @description How many work items it created.
+             */
+            created_count: number;
+            file_name: string;
+            /**
+             * Format: date-time
+             * @description Missing while it runs.
+             */
+            finished_at?: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description How many rows did not become work items.
+             */
+            left_out_count: number;
+            project: components["schemas"]["ListedImportProject"];
+            /** Format: int32 */
+            row_count: number;
+            /** Format: date-time */
+            started_at: string;
+            /** @description Missing when the account is gone. */
+            started_by?: components["schemas"]["PersonBody"];
+            /** @enum {string} */
+            state: "running" | "completed" | "failed";
+        };
+        ListedImportProject: {
+            id: string;
+            /** @example WEB */
+            identifier: string;
+            name: string;
+        };
         ListedWorkItemBody: {
             /** @description Missing when it is nobody's. */
             assignee?: components["schemas"]["PersonBody"];
+            /** @description The name of someone without an account, from an import. Changing the assignee removes it. */
+            assignee_text?: string;
             /** @description Whether the signed-in user may archive it. */
             can_archive: boolean;
             /** @example WEB-12 */
@@ -1346,6 +1727,26 @@ export interface components {
             name: string;
             user_id: string;
         };
+        PreviewItemBody: {
+            assignee?: components["schemas"]["ImportPersonBody"];
+            /** @description The name of someone without an account. */
+            assignee_text?: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            labels: string[];
+            /**
+             * Format: int32
+             * @description The number of the row in a spreadsheet.
+             */
+            row: number;
+            /** @description The name of the status. */
+            status: string;
+            status_id: string;
+            title: string;
+        };
         Problem: {
             /**
              * @description What went wrong, for programs. Codes never change.
@@ -1375,6 +1776,22 @@ export interface components {
              * @example about:blank
              */
             type: string;
+        };
+        ProblemRowBody: {
+            problems: components["schemas"]["RowProblemBody"][];
+            /**
+             * Format: int32
+             * @description The number of the row in a spreadsheet.
+             */
+            row: number;
+        };
+        ProblemRowsBody: {
+            items: components["schemas"]["ProblemRowBody"][];
+            /**
+             * Format: int32
+             * @description Missing on the last page.
+             */
+            next_after?: number;
         };
         ProjectBody: {
             /** Format: date-time */
@@ -1500,6 +1917,12 @@ export interface components {
             /** @description The most powerful role first. */
             items: components["schemas"]["RoleBody"][];
         };
+        RowProblemBody: {
+            /** @example The due date is not a date */
+            message: string;
+            /** @description The start of the value, or empty. */
+            value: string;
+        };
         SessionBody: {
             /** Format: date-time */
             created_at: string;
@@ -1566,6 +1989,15 @@ export interface components {
              */
             reason?: "invalid" | "reserved" | "taken";
             slug: string;
+        };
+        StartImportInputBody: {
+            /** @description The basis of the preview. */
+            basis: string;
+            /**
+             * Format: int32
+             * @description The version of the preview.
+             */
+            version: number;
         };
         StatusBody: {
             /**
@@ -1644,6 +2076,8 @@ export interface components {
         WorkItemBody: {
             /** @description Missing when it is nobody's. */
             assignee?: components["schemas"]["ItemPersonBody"];
+            /** @description The name of someone without an account, from an import. Changing the assignee removes it. */
+            assignee_text?: string;
             /** @description Whether the signed-in user may archive it. */
             can_archive: boolean;
             /**
@@ -1680,7 +2114,7 @@ export interface components {
             version: number;
         };
         WorkItemChangeBody: {
-            /** @description Someone who can see the project. null leaves it to nobody. */
+            /** @description Someone who can see the project. null leaves it to nobody. Both replace assignee_text. */
             assignee_id?: string | null;
             /**
              * Format: date
@@ -1741,7 +2175,7 @@ export interface components {
             items: components["schemas"]["WorkItemBody"][];
         };
         WorkItemsChangeBody: {
-            /** @description Someone who can see the project. null leaves it to nobody. */
+            /** @description Someone who can see the project. null leaves it to nobody. Both replace assignee_text. */
             assignee_id?: string | null;
             /**
              * Format: date
@@ -2923,6 +3357,380 @@ export interface operations {
             };
         };
     };
+    "list-imports": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                import: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "download-left-out-rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                import: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    "Content-Type"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "set-import-mapping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                import: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportMappingChange"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "preview-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                import: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreviewBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-import-problems": {
+        parameters: {
+            query?: {
+                /** @description The number of the last row on the previous page. */
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                import: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemRowsBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "start-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                import: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartImportInputBody"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "list-invites": {
         parameters: {
             query?: {
@@ -3934,6 +4742,74 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-import": {
+        parameters: {
+            query?: {
+                /** @description Only shown to people. */
+                file_name?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

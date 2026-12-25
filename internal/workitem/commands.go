@@ -97,13 +97,17 @@ func (s *Service) check(ctx context.Context, tx pgx.Tx, actor authz.Actor, roles
 	return nil
 }
 
-// create adds a work item to the end of a project. Without a status it gets the first open
-// one. The description is plain text and can be empty.
-func (s *Service) create(ctx context.Context, actor authz.Actor, project string, in fields, description string) (item Item, err error) {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return Item{}, err
-	}
+// newItem is a work item that does not exist yet.
+type newItem struct {
+	fields
+	// AssigneeText is the name of someone without an account. It only counts without an assignee.
+	AssigneeText *string
+	// Description is plain text and can be empty.
+	Description string
+}
+
+// create adds a work item to the end of a project. Without a status it gets the first open one.
+func (s *Service) create(ctx context.Context, actor authz.Actor, project string, in newItem) (item Item, err error) {
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		actor, roles, err := s.hold(ctx, tx, actor, in.people())
 		if err != nil {
@@ -113,64 +117,11 @@ func (s *Service) create(ctx context.Context, actor authz.Actor, project string,
 		if err != nil {
 			return err
 		}
-		number, identifier, err := s.projects.TakeNumber(ctx, tx, actor.WorkspaceID, projectID)
-		if err != nil {
+		c := command{tx: tx, q: store.New(tx), actor: actor, roles: roles, identifiers: map[uuid.UUID]string{}}
+		if err := s.add(ctx, &c, projectID, uuid.Nil, []newItem{in}); err != nil {
 			return err
 		}
-		if actor, err = s.projects.WithAccess(ctx, tx, actor); err != nil {
-			return err
-		}
-		where := authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: projectID}
-		if !authz.Can(actor, authz.ProjectView, where) {
-			return httpapi.NotFound()
-		}
-		if !authz.Can(actor, authz.WorkItemCreate, where) {
-			return httpapi.Forbidden()
-		}
-		if in.StatusID == nil {
-			_, first, err := s.projects.Statuses(ctx, tx, actor.WorkspaceID, projectID)
-			if err != nil {
-				return err
-			}
-			in.StatusID = &first
-		}
-		if err := s.check(ctx, tx, actor, roles, []uuid.UUID{projectID}, &in); err != nil {
-			return err
-		}
-		q := store.New(tx)
-		row := store.CreateItemParams{
-			ID: id, WorkspaceID: actor.WorkspaceID, ProjectID: projectID, Number: number, Title: *in.Title, StatusID: *in.StatusID,
-			Priority: *in.Priority, AssigneeID: in.Assignee.Value, DueDate: in.DueDate.Value.Stored(), Estimate: in.Estimate.Value, CreatedBy: &actor.UserID,
-		}
-		if description = strings.TrimSpace(description); description != "" {
-			document, err := s.texts.CreatePlain(ctx, tx, actor.WorkspaceID, subject, id, description)
-			if err != nil {
-				return err
-			}
-			row.DocumentID = &document
-		}
-		// Creations and moves in one project take turns since TakeNumber, so nobody else uses this rank.
-		last, err := q.LastRank(ctx, store.LastRankParams{WorkspaceID: actor.WorkspaceID, ProjectID: projectID, Except: id})
-		if err != nil {
-			return err
-		}
-		if row.Rank, err = rank.Between(last, ""); err != nil {
-			return err
-		}
-		created, err := q.CreateItem(ctx, row)
-		if err != nil {
-			return err
-		}
-		if err := q.AddLabels(ctx, store.AddLabelsParams{WorkspaceID: actor.WorkspaceID, WorkItemID: id, LabelIds: *in.LabelIDs}); err != nil {
-			return err
-		}
-		if err := s.events.Publish(ctx, tx, changed(actor, projectID, id, event.WorkItemCreated, created.Version, map[string]event.Change{
-			"title": {New: row.Title}, "status_id": {New: row.StatusID}, "priority": {New: row.Priority}, "assignee_id": {New: row.AssigneeID},
-			"label_ids": {New: *in.LabelIDs}, "due_date": {New: in.DueDate.Value}, "estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID},
-		})); err != nil {
-			return err
-		}
-		items, err := s.view(ctx, tx, actor, map[uuid.UUID]string{projectID: identifier}, []store.WorkItem{created})
+		items, err := s.view(ctx, tx, c.actor, c.identifiers, c.rows)
 		if err != nil {
 			return err
 		}
@@ -178,6 +129,127 @@ func (s *Service) create(ctx context.Context, actor authz.Actor, project string,
 		return nil
 	})
 	return item, err
+}
+
+// NewItem is a work item that an import creates.
+type NewItem struct {
+	Title, Description string
+	StatusID           uuid.UUID
+	Priority           string
+	AssigneeID         *uuid.UUID
+	AssigneeText       string // the name of someone without an account, or empty
+	LabelIDs           []uuid.UUID
+	DueDate            *time.Time
+	Estimate           *int32
+}
+
+// Import adds work items to the end of a project, in their order, in the transaction of an
+// import. The rules are the same as for anyone who creates them one by one.
+func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, importID uuid.UUID, items []NewItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	added := make([]newItem, len(items))
+	var people []uuid.UUID
+	for n, item := range items {
+		added[n] = newItem{Description: item.Description, fields: fields{
+			Title: &item.Title, StatusID: &item.StatusID, Priority: &item.Priority, LabelIDs: &item.LabelIDs,
+			Assignee: httpapi.Optional[uuid.UUID]{Sent: true, Value: item.AssigneeID},
+			DueDate:  httpapi.Optional[httpapi.Date]{Sent: true, Value: httpapi.NewDate(item.DueDate)},
+			Estimate: httpapi.Optional[int32]{Sent: true, Value: item.Estimate},
+		}}
+		if item.AssigneeID != nil {
+			people = append(people, *item.AssigneeID)
+		} else if item.AssigneeText != "" {
+			added[n].AssigneeText = &item.AssigneeText
+		}
+	}
+	actor, roles, err := s.hold(ctx, tx, actor, people)
+	if err != nil {
+		return err
+	}
+	c := command{tx: tx, q: store.New(tx), actor: actor, roles: roles, identifiers: map[uuid.UUID]string{}}
+	return s.add(ctx, &c, projectID, importID, added)
+}
+
+// add creates work items at the end of a project. c.rows are the new ones afterwards. The
+// import they belong to is uuid.Nil if there is none.
+func (s *Service) add(ctx context.Context, c *command, projectID, importID uuid.UUID, items []newItem) error {
+	workspaceID := c.actor.WorkspaceID
+	number, identifier, err := s.projects.TakeNumbers(ctx, c.tx, workspaceID, projectID, len(items))
+	if err != nil {
+		return err
+	}
+	c.identifiers[projectID] = identifier
+	if c.actor, err = s.projects.WithAccess(ctx, c.tx, c.actor); err != nil {
+		return err
+	}
+	where := authz.Resource{WorkspaceID: workspaceID, ProjectID: projectID}
+	if !authz.Can(c.actor, authz.ProjectView, where) {
+		return httpapi.NotFound()
+	}
+	if !authz.Can(c.actor, authz.WorkItemCreate, where) {
+		return httpapi.Forbidden()
+	}
+	// Creations and moves in one project take turns since TakeNumbers, so nobody else uses these ranks.
+	last, err := c.q.LastRank(ctx, store.LastRankParams{WorkspaceID: workspaceID, ProjectID: projectID})
+	if err != nil {
+		return err
+	}
+	c.rows = make([]store.WorkItem, len(items))
+	events := make([]event.Event, len(items))
+	for n, in := range items {
+		if last, err = rank.Between(last, ""); err != nil {
+			return err
+		}
+		if c.rows[n], events[n], err = s.insert(ctx, *c, projectID, number+int32(n), last, in); err != nil {
+			return err
+		}
+		events[n].ImportID = importID
+	}
+	return s.events.Publish(ctx, c.tx, events...)
+}
+
+// insert stores one new work item with its labels and description.
+func (s *Service) insert(ctx context.Context, c command, projectID uuid.UUID, number int32, place string, in newItem) (created store.WorkItem, e event.Event, err error) {
+	workspaceID := c.actor.WorkspaceID
+	id, err := uuid.NewV7()
+	if err != nil {
+		return created, e, err
+	}
+	if in.StatusID == nil {
+		_, first, err := s.projects.Statuses(ctx, c.tx, workspaceID, projectID)
+		if err != nil {
+			return created, e, err
+		}
+		in.StatusID = &first
+	}
+	if err := s.check(ctx, c.tx, c.actor, c.roles, []uuid.UUID{projectID}, &in.fields); err != nil {
+		return created, e, err
+	}
+	row := store.CreateItemParams{
+		ID: id, WorkspaceID: workspaceID, ProjectID: projectID, Number: number, Title: *in.Title, StatusID: *in.StatusID, Priority: *in.Priority,
+		AssigneeID: in.Assignee.Value, AssigneeText: in.AssigneeText, DueDate: in.DueDate.Value.Stored(), Estimate: in.Estimate.Value,
+		Rank: place, CreatedBy: &c.actor.UserID,
+	}
+	if description := strings.TrimSpace(in.Description); description != "" {
+		document, err := s.texts.CreatePlain(ctx, c.tx, workspaceID, subject, id, description)
+		if err != nil {
+			return created, e, err
+		}
+		row.DocumentID = &document
+	}
+	if created, err = c.q.CreateItem(ctx, row); err != nil {
+		return created, e, err
+	}
+	if err := c.q.AddLabels(ctx, store.AddLabelsParams{WorkspaceID: workspaceID, WorkItemID: id, LabelIds: *in.LabelIDs}); err != nil {
+		return created, e, err
+	}
+	return created, changed(c.actor, projectID, id, event.WorkItemCreated, created.Version, map[string]event.Change{
+		"title": {New: row.Title}, "status_id": {New: row.StatusID}, "priority": {New: row.Priority}, "assignee_id": {New: row.AssigneeID},
+		"assignee_text": {New: row.AssigneeText}, "label_ids": {New: *in.LabelIDs}, "due_date": {New: in.DueDate.Value},
+		"estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID},
+	}), nil
 }
 
 // apply gives the row and its labels their new values and returns what changed. A field that
@@ -188,6 +260,10 @@ func (in *fields) apply(row *store.WorkItem, labels *[]uuid.UUID) map[string]eve
 	set(changes, "status_id", &row.StatusID, in.StatusID)
 	set(changes, "priority", &row.Priority, in.Priority)
 	setOptional(changes, "assignee_id", &row.AssigneeID, in.Assignee)
+	if in.Assignee.Sent {
+		// Whoever decides who has it, also that nobody does, replaces the name from an import.
+		setOptional(changes, "assignee_text", &row.AssigneeText, httpapi.Optional[string]{Sent: true})
+	}
 	setOptional(changes, "estimate", &row.Estimate, in.Estimate)
 	if in.DueDate.Sent && !sameDay(row.DueDate, in.DueDate.Value.Stored()) {
 		changes["due_date"] = event.Change{Old: httpapi.NewDate(row.DueDate), New: in.DueDate.Value}
@@ -283,7 +359,7 @@ func (s *Service) save(ctx context.Context, c command, row store.WorkItem, label
 	}
 	return c.q.UpdateItem(ctx, store.UpdateItemParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		AssigneeID: row.AssigneeID, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank,
+		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank,
 	})
 }
 
@@ -301,7 +377,8 @@ func unchangedSince(ctx context.Context, tx pgx.Tx, stored store.WorkItem, seen 
 		return false, err
 	}
 	for field := range changes {
-		if since[field] {
+		// The two say together who has it.
+		if since[field] || field == "assignee_id" && since["assignee_text"] {
 			return false, nil
 		}
 	}

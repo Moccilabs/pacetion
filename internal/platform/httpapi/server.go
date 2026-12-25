@@ -21,7 +21,9 @@ const (
 	// HealthPath answers 200 while the app can serve requests.
 	HealthPath = "/healthz"
 
-	maxBodyBytes = 1 << 20
+	// MaxUploadBytes is the most that any request may send. Operations accept 1 MB unless
+	// their MaxBodyBytes says otherwise.
+	MaxUploadBytes = 32 << 20
 )
 
 // Options configures NewHandler.
@@ -58,7 +60,7 @@ func NewAPI(router chi.Router, register func(api huma.API)) huma.API {
 func NewHandler(opts Options) http.Handler {
 	r := chi.NewRouter()
 	r.Use(withRequestID, logRequests(opts.Log), securityHeaders, middleware.Compress(5),
-		rejectCrossOrigin(opts.BaseURL), limitBody(maxBodyBytes))
+		rejectCrossOrigin(opts.BaseURL), limitBody(MaxUploadBytes))
 
 	r.Get(HealthPath, func(w http.ResponseWriter, r *http.Request) {
 		if err := opts.Healthy(r.Context()); err != nil {

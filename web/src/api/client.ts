@@ -19,6 +19,10 @@ export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
 export type Priority = WorkItem["priority"];
 export type Person = components["schemas"]["PersonBody"];
+export type Import = components["schemas"]["ImportBody"];
+export type ImportMapping = components["schemas"]["ImportMappingBody"];
+export type ListedImport = components["schemas"]["ListedImportBody"];
+export type ImportPreview = components["schemas"]["ImportPreviewBody"];
 type Problem = components["schemas"]["Problem"];
 
 /** Every failed request, including the ones that never reached the server. */

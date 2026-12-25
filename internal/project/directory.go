@@ -25,7 +25,13 @@ func (Directory) Identifier(ctx context.Context, tx pgx.Tx, workspaceID, project
 	return p.Identifier, orNotFound(err)
 }
 
-// Hold does the same for a command: the project, its statuses and who sees it stay as they
+// Names returns the name and the identifier of a project, or a 404 if it is archived.
+func (Directory) Names(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (name, identifier string, err error) {
+	p, err := store.New(tx).GetProject(ctx, store.GetProjectParams{WorkspaceID: workspaceID, ID: projectID, AllProjects: true})
+	return p.Name, p.Identifier, orNotFound(err)
+}
+
+// Hold does the same as Identifier for a command: the project, its statuses and who sees it stay as they
 // are until the transaction ends. Others can hold it at the same time. Call it after
 // HoldRoles, and for several projects in the order of their IDs.
 func (Directory) Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (string, error) {
@@ -39,10 +45,11 @@ func (Directory) HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectI
 	return identifier, orNotFound(err)
 }
 
-// TakeNumber does the same as HoldAlone for a new work item, and returns its number. New items of
-// one project take turns, so that a number is only used up when the transaction succeeds.
-func (Directory) TakeNumber(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (number int32, identifier string, err error) {
-	row, err := store.New(tx).TakeNumber(ctx, store.TakeNumberParams{WorkspaceID: workspaceID, ID: projectID})
+// TakeNumbers does the same as HoldAlone for new work items, and returns the number of the first
+// one. New items of one project take turns, so that numbers are only used up when the
+// transaction succeeds.
+func (Directory) TakeNumbers(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, count int) (first int32, identifier string, err error) {
+	row, err := store.New(tx).TakeNumbers(ctx, store.TakeNumbersParams{WorkspaceID: workspaceID, ID: projectID, Count: int32(count)})
 	return row.Number, row.Identifier, orNotFound(err)
 }
 
@@ -61,6 +68,29 @@ func (Directory) Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID
 		}
 	}
 	return ids, first, err
+}
+
+// StatusNames returns the names of the statuses of a project.
+func (Directory) StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListStatuses(ctx, store.ListStatusesParams{WorkspaceID: workspaceID, ProjectID: projectID})
+	names := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, err
+}
+
+// LabelsByName finds labels, whatever the case of the names. Names without a label are
+// missing in ids. A name that both groups have stands for the label of the group area,
+// because a work item can have several of those. groups has the group of every label in ids.
+func (Directory) LabelsByName(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, names []string) (ids map[string]uuid.UUID, groups map[uuid.UUID]string, err error) {
+	rows, err := store.New(tx).ListLabelsByName(ctx, store.ListLabelsByNameParams{WorkspaceID: workspaceID, Names: names})
+	ids, groups = make(map[string]uuid.UUID, len(rows)), make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		ids[row.Wanted] = row.ID
+		groups[row.ID] = row.LabelGroup
+	}
+	return ids, groups, err
 }
 
 // LabelGroups returns the group of every label, without those that do not exist. The labels

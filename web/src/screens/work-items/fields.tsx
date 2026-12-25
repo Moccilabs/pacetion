@@ -1,6 +1,6 @@
 import { Calendar03Icon, UserIcon } from "@hugeicons/core-free-icons";
 import type { Label, Person, Priority, Status } from "../../api/client";
-import { Avatar } from "../../components/avatar";
+import { Avatar, initials } from "../../components/avatar";
 import { ColorDot, colorText } from "../../components/color";
 import { Icon } from "../../components/icon";
 import { shortDate } from "./view";
@@ -52,8 +52,27 @@ export function DueDate({ date, today, overdue }: { date: string; today: string;
   );
 }
 
-export function Assignee({ person, size = 24 }: { person: Person | undefined; size?: 22 | 24 }) {
+/** Says above the people to choose from that an import left the name of someone without an account. */
+export function NoAccount({ name }: { name: string | undefined }) {
+  return (
+    name && (
+      <p className="mb-1 border-b border-border px-2 pt-1 pb-2 text-[13px] break-words text-muted-foreground">
+        <span className="font-medium text-foreground">{name}</span> has no account. Choosing someone replaces the name.
+      </p>
+    )
+  );
+}
+
+/** `text` is the name of someone without an account, from an import. */
+export function Assignee({ person, text, size = 24 }: { person: Person | undefined; text?: string | undefined; size?: 22 | 24 }) {
   if (person) return <Avatar id={person.user_id} name={person.name} size={size} />;
+  if (text) {
+    return (
+      <span title={`${text} (no account)`} style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center rounded-full border border-dashed border-ring text-[9px] font-semibold text-muted-foreground">
+        {initials(text)}
+      </span>
+    );
+  }
   return (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground">
       <Icon icon={UserIcon} size={12} />

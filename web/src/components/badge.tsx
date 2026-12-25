@@ -4,6 +4,7 @@ const tones = {
   neutral: "bg-muted text-foreground",
   warning: "bg-warning-muted text-warning",
   success: "bg-success-muted text-success",
+  destructive: "bg-destructive-muted text-destructive",
 };
 
 export function Badge({ tone = "neutral", dot = false, children }: { tone?: keyof typeof tones; dot?: boolean; children: ReactNode }) {

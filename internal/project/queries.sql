@@ -109,12 +109,26 @@ DELETE FROM labels WHERE workspace_id = @workspace_id AND id = @id;
 -- Several transactions can hold this at once. An archived project returns no row.
 SELECT identifier FROM projects WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL FOR SHARE;
 
--- name: TakeNumber :one
--- Also holds the project like LockProject. The number is free again if the transaction fails.
-UPDATE projects SET next_number = next_number + 1
+-- name: TakeNumbers :one
+-- Returns the first of several numbers. Also holds the project like LockProject. The numbers
+-- are free again if the transaction fails.
+UPDATE projects SET next_number = next_number + sqlc.arg(count)::int
 WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL
-RETURNING (next_number - 1)::int AS number, identifier;
+RETURNING (next_number - sqlc.arg(count)::int)::int AS number, identifier;
 
 -- name: ShareLabels :many
 -- The labels cannot be deleted until the transaction ends.
 SELECT id, label_group FROM labels WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR KEY SHARE;
+
+-- name: ListLabelsByName :many
+-- Every name together with the labels that have it, whatever the case.
+SELECT n.name::text AS wanted, l.id, l.label_group
+FROM unnest(sqlc.arg(names)::text[]) AS n (name) JOIN labels l ON lower(l.name) = lower(n.name)
+WHERE l.workspace_id = @workspace_id
+ORDER BY l.label_group DESC, l.id; -- area after type
+
+-- name: AddLabel :execrows
+-- Someone else may create the same one at the same moment.
+INSERT INTO labels (id, workspace_id, label_group, name, color)
+VALUES (@id, @workspace_id, @label_group, @name, @color)
+ON CONFLICT (workspace_id, label_group, lower(name)) DO NOTHING;

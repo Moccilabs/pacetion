@@ -5,7 +5,7 @@ import { Checkbox } from "../../components/field";
 import { Icon } from "../../components/icon";
 import { Popover } from "../../components/popover";
 import { type Change, useItemChange } from "./changes";
-import { Assignee, DueDate, LabelPills, PriorityIcon, roomFor, StatusIcon } from "./fields";
+import { Assignee, DueDate, LabelPills, NoAccount, PriorityIcon, roomFor, StatusIcon } from "./fields";
 import { ItemMenu } from "./item-menu";
 import { AssigneePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
 import { priorities, shortDate } from "./view";
@@ -81,12 +81,17 @@ export const ItemRow = memo(function ItemRow({ place, item, statuses, labels, to
       </td>
       <td>
         <Popover
-          label={`Assignee of ${code}: ${item.assignee?.name ?? "nobody"}`}
+          label={`Assignee of ${code}: ${item.assignee?.name ?? (item.assignee_text ? `${item.assignee_text} (no account)` : "nobody")}`}
           align="right"
           triggerClassName="flex items-center rounded-full"
-          trigger={<Assignee person={item.assignee} />}
+          trigger={<Assignee person={item.assignee} text={item.assignee_text} />}
         >
-          {(close) => <AssigneePicker {...place} value={item.assignee?.user_id ?? null} onPick={(assignee) => set({ assignee }, close)} />}
+          {(close) => (
+            <>
+              <NoAccount name={item.assignee_text} />
+              <AssigneePicker {...place} value={item.assignee?.user_id ?? (item.assignee_text ? undefined : null)} onPick={(assignee) => set({ assignee }, close)} />
+            </>
+          )}
         </Popover>
       </td>
       <td>

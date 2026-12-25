@@ -47,4 +47,4 @@ export function timeLeft(at: string, now = Date.now()): string {
   return "in less than an hour";
 }
 
-export const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+export const count = (n: number, noun: string) => `${n.toLocaleString("en")} ${noun}${n === 1 ? "" : "s"}`;

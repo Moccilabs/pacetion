@@ -60,7 +60,7 @@ func (h *Hub) Register(members huma.API, access Access) {
 		OperationID: "stream-events", Method: http.MethodGet, Path: "/events", Tags: []string{"Live updates"},
 		Summary: "Follow what changes in a workspace",
 		Description: "Server-sent events. A `signal` says that something changed, and only reaches people who may see it at that moment. " +
-			"It carries no content: load what you show again. `reset` says that anything may have changed, because signals were missed " +
+			"It carries no content: load what you show again. An import sends one for many changes of the same type. `reset` says that anything may have changed, because signals were missed " +
 			"or because the user got other rights: load everything that you show again. Do the same whenever a connection was gone. " +
 			"`heartbeat` comes every 25 seconds: after a minute without anything, the connection is broken, so open another one. " +
 			"The stream ends when the user is signed out or removed from the workspace.",
@@ -208,6 +208,9 @@ func maySee(actor authz.Actor, signal event.Signal) bool {
 		return false
 	}
 	if signal.ProjectID != uuid.Nil {
+		if subjectOf(signal.Type) == "import" {
+			return authz.Can(actor, authz.ProjectManage, authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: signal.ProjectID})
+		}
 		return authz.Scope(actor, authz.ProjectView).Includes(signal.ProjectID)
 	}
 	permission, known := audience[subjectOf(signal.Type)]

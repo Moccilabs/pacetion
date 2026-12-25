@@ -1,6 +1,6 @@
 import { Add01Icon, ArrowUpDownIcon, CheckListIcon, CheckmarkCircle02Icon, KanbanIcon, LeftToRightListBulletIcon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { Priority, Project, Status, User, WorkItem, Workspace } from "../../api/client";
 import { statusesQuery, useAllLabels, workItemGroupsQuery, workItemsKey } from "../../api/queries";
@@ -15,6 +15,7 @@ import { Popover } from "../../components/popover";
 import { SearchField, useSearch } from "../../components/search-field";
 import { Switch } from "../../components/switch";
 import { type Column, Table } from "../../components/table";
+import { canManageProject } from "../../roles";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
 import { Board } from "./board";
@@ -190,9 +191,16 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
           ) : total === 0 ? (
             <div className="flex flex-1 items-center justify-center">
               <EmptyState icon={CheckListIcon} title="No work items yet" description="Work items track everything your team is doing.">
-                <Button icon={Add01Icon} onClick={() => openNew?.()}>
-                  New work item
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button icon={Add01Icon} onClick={() => openNew?.()}>
+                    New work item
+                  </Button>
+                  {canManageProject(project) && (
+                    <Link to="/$slug/settings/import-export/csv" params={{ slug }} search={{ project: project.identifier }} className={buttonClass({ variant: "outline" })}>
+                      Import a CSV
+                    </Link>
+                  )}
+                </div>
               </EmptyState>
             </div>
           ) : (

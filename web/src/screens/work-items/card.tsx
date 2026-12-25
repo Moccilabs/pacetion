@@ -123,10 +123,10 @@ function CardContent({ item, done, labels, today, title, menu }: ContentProps) {
         <span className="sr-only">{priorities[item.priority]}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground">{item.code}</span>
         {menu}
-        {item.assignee && (
+        {(item.assignee || item.assignee_text) && (
           <>
-            <Assignee person={item.assignee} size={22} />
-            <span className="sr-only">{`Assignee: ${item.assignee.name}`}</span>
+            <Assignee person={item.assignee} text={item.assignee_text} size={22} />
+            <span className="sr-only">{`Assignee: ${item.assignee?.name ?? `${item.assignee_text} (no account)`}`}</span>
           </>
         )}
       </div>

@@ -145,3 +145,7 @@ SELECT id FROM workspaces WHERE id = @id AND archived_at IS NULL FOR SHARE;
 
 -- name: ListRoles :many
 SELECT user_id, role FROM memberships WHERE workspace_id = @workspace_id AND user_id = ANY (sqlc.arg(user_ids)::uuid[]);
+
+-- name: ListWorkspaceIDs :many
+-- Of all workspaces, for daily work that every one of them needs.
+SELECT id FROM workspaces;
