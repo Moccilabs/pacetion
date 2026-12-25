@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useHold } from "../live/hold";
 import { place } from "./menu";
 
 type PopoverProps = {
@@ -19,13 +20,14 @@ type PopoverProps = {
 /**
  * A button that opens a small form or a list of choices. The browser closes it on Escape and
  * on a click elsewhere. Unlike the items of a Menu, the content only exists while it is open,
- * so a list can have one in every row.
+ * so a list can have one in every row. The row stays where it is until then.
  */
 export function Popover({ label, trigger, triggerClassName, disabled, align = "left", width = 240, children }: PopoverProps) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const close = () => document.getElementById(id)?.hidePopover();
   const [open, setOpen] = useState(false);
+  useHold(open);
   return (
     <>
       <button ref={button} type="button" popoverTarget={id} aria-label={label} disabled={disabled} className={triggerClassName}>
@@ -48,7 +50,7 @@ export function Popover({ label, trigger, triggerClassName, disabled, align = "l
           else setOpen(false);
         }}
         onKeyDown={moveFocus}
-        className="open:animate-menu inset-auto m-0 max-h-[min(60dvh,420px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-card p-1.5 text-left text-foreground shadow-menu"
+        className="open:animate-menu inset-auto m-0 cursor-auto select-text max-h-[min(60dvh,420px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-card p-1.5 text-left text-foreground shadow-menu"
       >
         {open && children(close)}
       </section>

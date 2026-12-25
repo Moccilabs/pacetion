@@ -23,6 +23,10 @@ WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL
 -- Changes to one project take turns. This also returns an archived one.
 SELECT * FROM projects WHERE workspace_id = @workspace_id AND id = @id FOR NO KEY UPDATE;
 
+-- name: LockOpenProject :one
+-- The same without an archived one.
+SELECT identifier FROM projects WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL FOR NO KEY UPDATE;
+
 -- name: ListAccess :many
 -- The projects that someone may see without a permission for all of them, and whether they lead them.
 SELECT p.id, (p.lead_id IS NOT DISTINCT FROM sqlc.arg(user_id)::uuid)::boolean AS leads

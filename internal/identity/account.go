@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Moccilabs/pacetion/internal/identity/store"
+	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/timezone"
 )
@@ -99,7 +100,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID uuid.UUI
 		if err := q.SetPassword(ctx, store.SetPasswordParams{ID: userID, PasswordHash: hash}); err != nil {
 			return err
 		}
-		return q.DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: userID, Kept: sessionID})
+		return deleteOtherSessions(ctx, tx, userID, sessionID)
 	})
 }
 
@@ -155,16 +156,38 @@ func (s *Service) Logout(ctx context.Context, userID, sessionID uuid.UUID) error
 func (s *Service) EndSession(ctx context.Context, userID, sessionID uuid.UUID) error {
 	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
 		deleted, err := store.New(tx).DeleteSession(ctx, store.DeleteSessionParams{ID: sessionID, UserID: userID})
-		if err == nil && deleted == 0 {
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
 			return errSessionNotFound
 		}
-		return err
+		return event.AnnounceSessionEnded(ctx, tx, userID)
 	})
 }
 
 // endOtherSessions signs the user out everywhere else.
 func (s *Service) endOtherSessions(ctx context.Context, userID, kept uuid.UUID) error {
 	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
-		return store.New(tx).DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: userID, Kept: kept})
+		return deleteOtherSessions(ctx, tx, userID, kept)
 	})
+}
+
+// deleteOtherSessions ends every session of the user but one, also for the pages that are
+// open in them. No session has the ID uuid.Nil.
+func deleteOtherSessions(ctx context.Context, tx pgx.Tx, userID, kept uuid.UUID) error {
+	if err := store.New(tx).DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: userID, Kept: kept}); err != nil {
+		return err
+	}
+	return event.AnnounceSessionEnded(ctx, tx, userID)
+}
+
+// IsSignedIn reports whether a session that was valid still is. Unlike Authenticate it does
+// not count as activity: a page that is only open keeps nobody signed in.
+func (s *Service) IsSignedIn(ctx context.Context, sessionID uuid.UUID) (ok bool, err error) {
+	err = s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
+		ok, err = store.New(tx).HasSession(ctx, sessionID)
+		return err
+	})
+	return ok, err
 }

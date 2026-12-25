@@ -375,6 +375,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow what changes in a workspace
+         * @description Server-sent events. A `signal` says that something changed, and only reaches people who may see it at that moment. It carries no content: load what you show again. `reset` says that anything may have changed, because signals were missed or because the user got other rights: load everything that you show again. Do the same whenever a connection was gone. `heartbeat` comes every 25 seconds: after a minute without anything, the connection is broken, so open another one. The stream ends when the user is signed out or removed from the workspace.
+         */
+        get: operations["stream-events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/invites": {
         parameters: {
             query?: never;
@@ -947,6 +967,26 @@ export interface paths {
         patch: operations["update-work-item"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/{item}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a work item to another place
+         * @description For everyone who sees the project. Sets the status and the place in the order that people choose, which is one for the whole project: also work items that a filter hides keep their place in it. Without `after` and `before` it goes to the end. The answer is 409, with the work item as it is now in `current`, if someone else has moved it or changed its status since `version` (`version_conflict`), or if the other work item is gone or has another status (`place_gone`).
+         */
+        post: operations["move-work-item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -979,6 +1019,7 @@ export interface components {
         ForgotPasswordBody: {
             email: string;
         };
+        HeartbeatBody: Record<string, never>;
         InstanceBody: {
             /** @enum {string} */
             edition: "core" | "enterprise";
@@ -1201,6 +1242,19 @@ export interface components {
              * @description How many members the workspace has, whatever the search and filter.
              */
             total: number;
+        };
+        MoveBody: {
+            /** @description The ID of the work item that it goes right after. It has to have the status. */
+            after?: string;
+            /** @description The same for the one that it goes right before. Only one of the two. */
+            before?: string;
+            /** @description The status that it has afterwards, which can be the same. */
+            status_id: string;
+            /**
+             * Format: int32
+             * @description The version that the move is based on.
+             */
+            version: number;
         };
         NewInviteBody: {
             email: string;
@@ -1426,6 +1480,7 @@ export interface components {
             /** @description The last part of an invite or join link. Without it, sign-up is closed. */
             token?: string;
         };
+        ResetBody: Record<string, never>;
         ResetPasswordBody: {
             password: string;
             /** @description The last part of a reset link. */
@@ -1489,6 +1544,19 @@ export interface components {
             password: string;
             /** @description Printed in the server log when Pacetion starts. */
             token: string;
+        };
+        SignalBody: {
+            /** @description The ID of the event. */
+            id: string;
+            /** @description Missing for what belongs to no project. */
+            project_id?: string;
+            /** @description The work item, project, person and so on that it is about. */
+            subject_id: string;
+            /**
+             * @description What happened. Clients ignore names they do not know.
+             * @example work_item.updated
+             */
+            type: string;
         };
         SlugAvailabilityBody: {
             available: boolean;
@@ -2756,6 +2824,83 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "stream-events": {
+        parameters: {
+            query?: {
+                /** @description How many milliseconds ago the client began to load what it shows. If something has changed since then, the stream starts with a reset. For more than an hour it always does. */
+                loaded_ago?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": ({
+                        data: components["schemas"]["HeartbeatBody"];
+                        /**
+                         * @description The event name.
+                         * @constant
+                         */
+                        event: "heartbeat";
+                        /** @description The event ID. */
+                        id?: number | string;
+                        /** @description The retry time in milliseconds. */
+                        retry?: number;
+                    } | {
+                        data: components["schemas"]["ResetBody"];
+                        /**
+                         * @description The event name.
+                         * @constant
+                         */
+                        event: "reset";
+                        /** @description The event ID. */
+                        id?: number | string;
+                        /** @description The retry time in milliseconds. */
+                        retry?: number;
+                    } | {
+                        data: components["schemas"]["SignalBody"];
+                        /**
+                         * @description The event name.
+                         * @constant
+                         */
+                        event: "signal";
+                        /** @description The event ID. */
+                        id?: number | string;
+                        /** @description The retry time in milliseconds. */
+                        retry?: number;
+                    })[];
                 };
             };
             /** @description Unprocessable Entity */
@@ -4918,6 +5063,71 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WorkItemChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "move-work-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveBody"];
             };
         };
         responses: {

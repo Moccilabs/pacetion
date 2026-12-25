@@ -1,5 +1,8 @@
 import type { Priority } from "../../api/client";
 
+export const layouts = { list: "List", board: "Board" };
+export type Layout = keyof typeof layouts;
+
 /** The most urgent first, as the server sorts them. */
 export const priorities: Record<Priority, string> = { urgent: "Urgent", high: "High", medium: "Medium", low: "Low", none: "No priority" };
 
@@ -15,11 +18,11 @@ export const nobody = "none";
 const filterNames = ["status", "priority", "assignee", "label"] as const;
 export type FilterName = (typeof filterNames)[number];
 
-/** What the list shows, as it stands in the URL. Everything that is missing is as usual. */
-export type ListSearch = { group?: Grouping; sort?: Order; title?: string; completed?: false } & Partial<Record<FilterName, string>>;
+/** What the page shows, as it stands in the URL. Everything that is missing is as usual. */
+export type ListSearch = { layout?: Layout; group?: Grouping; sort?: Order; title?: string; completed?: false } & Partial<Record<FilterName, string>>;
 
-/** The same with all values, for the page. */
-export type View = { group: Grouping; sort: Order; title: string; completed: boolean } & Record<FilterName, string[]>;
+/** The same with all values, for the page. A board always has statuses as columns, in the order that people choose. */
+export type View = { layout: Layout; group: Grouping; sort: Order; title: string; completed: boolean } & Record<FilterName, string[]>;
 
 export const maxTitle = 255;
 
@@ -28,6 +31,7 @@ const isKey = <T extends object>(object: T, key: unknown): key is keyof T => typ
 /** Reads the URL. What nobody could have chosen on the page is ignored. */
 export function parseSearch(search: Record<string, unknown>): ListSearch {
   const parsed: ListSearch = {};
+  if (isKey(layouts, search.layout) && search.layout !== "list") parsed.layout = search.layout;
   if (isKey(groupings, search.group) && search.group !== "status") parsed.group = search.group;
   if (isKey(orders, search.sort) && search.sort !== "due_date") parsed.sort = search.sort;
   for (const name of filterNames) {
@@ -43,6 +47,7 @@ export function parseSearch(search: Record<string, unknown>): ListSearch {
 }
 
 export const viewOf = (search: ListSearch): View => ({
+  layout: search.layout ?? "list",
   group: search.group ?? "status",
   sort: search.sort ?? "due_date",
   title: search.title ?? "",

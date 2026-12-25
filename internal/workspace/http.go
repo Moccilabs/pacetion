@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/workspace/store"
 )
 
 type workspaceBody struct {
@@ -180,6 +182,24 @@ func (s *Service) MemberGroup(authed huma.API) huma.API {
 		next(ctx)
 	})
 	return group
+}
+
+// Actor returns the user with the role and the projects that they have at this moment, for
+// connections that outlive a request. ok is false once they are out of the workspace.
+func (s *Service) Actor(ctx context.Context, userID, workspaceID uuid.UUID) (actor authz.Actor, ok bool, err error) {
+	var role string
+	err = s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) (err error) {
+		role, err = store.New(tx).GetRole(ctx, store.GetRoleParams{WorkspaceID: workspaceID, UserID: userID})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authz.Actor{}, false, nil
+	}
+	if err != nil {
+		return authz.Actor{}, false, err
+	}
+	actor, err = s.withAccess(ctx, authz.Actor{UserID: userID, WorkspaceID: workspaceID, Role: authz.Role(role)})
+	return actor, err == nil, err
 }
 
 // withAccess adds the projects that the actor may see and lead. Reading them once per

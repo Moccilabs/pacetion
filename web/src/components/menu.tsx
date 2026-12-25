@@ -1,4 +1,5 @@
-import { type ComponentProps, createContext, type ReactNode, use, useId, useRef } from "react";
+import { type ComponentProps, createContext, type ReactNode, use, useId, useRef, useState } from "react";
+import { useHold } from "../live/hold";
 
 const MenuId = createContext("");
 
@@ -19,6 +20,8 @@ type MenuProps = { label: string; trigger: ReactNode; triggerClassName: string; 
 export function Menu({ label, trigger, triggerClassName, disabled, children }: MenuProps) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  useHold(open);
   return (
     <>
       <button ref={button} type="button" popoverTarget={id} aria-label={label} disabled={disabled} className={triggerClassName}>
@@ -28,6 +31,7 @@ export function Menu({ label, trigger, triggerClassName, disabled, children }: M
         id={id}
         popover="auto"
         onBeforeToggle={(event) => event.newState === "open" && place(event.currentTarget, button.current!)}
+        onToggle={(event) => setOpen(event.newState === "open")}
         className="open:animate-menu inset-auto m-0 min-w-40 rounded-md border border-border bg-card p-1 text-foreground shadow-menu"
       >
         <MenuId value={id}>{children}</MenuId>

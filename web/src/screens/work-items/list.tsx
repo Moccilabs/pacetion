@@ -1,4 +1,4 @@
-import { Add01Icon, ArrowUpDownIcon, CheckListIcon, CheckmarkCircle02Icon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowUpDownIcon, CheckListIcon, CheckmarkCircle02Icon, KanbanIcon, LeftToRightListBulletIcon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
@@ -10,17 +10,19 @@ import { Badge } from "../../components/badge";
 import { Button, buttonClass } from "../../components/button";
 import { Alert, EmptyState } from "../../components/feedback";
 import { Checkbox, SelectField } from "../../components/field";
-import { Icon } from "../../components/icon";
+import { Icon, type IconSvgElement } from "../../components/icon";
 import { Popover } from "../../components/popover";
 import { SearchField, useSearch } from "../../components/search-field";
 import { Switch } from "../../components/switch";
 import { type Column, Table } from "../../components/table";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
+import { Board } from "./board";
 import { BulkBar } from "./bulk-bar";
 import type { Change } from "./changes";
 import { Assignee, PriorityIcon, roomFor, StatusIcon } from "./fields";
 import { Group, SkeletonRows } from "./group";
+import { useLoadedAt } from "./moves";
 import { useNewWorkItem } from "./new-work-item";
 import { AssigneeFilter, LabelFilter, OneOf, PriorityFilter, StatusFilter } from "./pickers";
 import {
@@ -28,6 +30,8 @@ import {
   type Grouping,
   groupings,
   filtersOf,
+  type Layout,
+  layouts,
   type ListSearch,
   maxTitle,
   nobody,
@@ -46,7 +50,7 @@ type ScreenProps = { user: User; workspace: Workspace; project: Project; search:
 /** The most work items that one change can cover. */
 const maxSelected = 100;
 
-/** The work items of a project, in groups. What it shows stands in the URL, so that it can be passed on. */
+/** The work items of a project, as a list or a board. What it shows stands in the URL, so that it can be passed on. */
 export function WorkItemsScreen({ user, workspace, project, search }: ScreenProps) {
   return (
     <AppShell
@@ -83,11 +87,14 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
 
   const statuses = useQuery(statusesQuery(slug, project.id));
   const labels = useAllLabels(slug);
+  const isBoard = view.layout === "board";
+  const grouping = isBoard ? "status" : view.group;
   const groups = useQuery({
-    ...workItemGroupsQuery(slug, project.id, { ...filtersOf(view), group_by: view.group }),
+    ...workItemGroupsQuery(slug, project.id, { ...filtersOf(view), group_by: grouping }),
     // While a filter changes, the old groups stay. Those of another field would have other keys.
-    placeholderData: (previous, query) => ((query?.queryKey.at(-1) as { group_by?: string } | undefined)?.group_by === view.group ? previous : undefined),
+    placeholderData: (previous, query) => ((query?.queryKey.at(-1) as { group_by?: string } | undefined)?.group_by === grouping ? previous : undefined),
   });
+  const countedAt = useLoadedAt(groups);
   useAccessCheck(groups.error ?? statuses.error ?? labels.error);
   const error = (!groups.data && groups.error) || (!statuses.data && statuses.error);
 
@@ -156,77 +163,90 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
         </div>
       </div>
       <Toolbar slug={slug} project={project.id} statuses={statusList} view={view} onChange={setView} />
-      <div className="@container flex flex-1 flex-col gap-4 p-4 md:p-6">
-        {error ? (
-          <Alert
-            title="Couldn't load work items"
-            action={
-              <Button variant="outline" size="small" icon={ReloadIcon} onClick={() => void Promise.all([groups, statuses].map((query) => query.refetch()))}>
-                Try again
-              </Button>
-            }
-          >
-            {error.message}
-          </Alert>
-        ) : total === 0 ? (
-          <div className="flex flex-1 items-center justify-center">
-            <EmptyState icon={CheckListIcon} title="No work items yet" description="Work items track everything your team is doing.">
-              <Button icon={Add01Icon} onClick={() => openNew?.()}>
-                New work item
-              </Button>
-            </EmptyState>
-          </div>
-        ) : (
-          <Table label="Work items" columns={columns} minWidth={0} grouped>
-            {!groups.data && (
-              <tbody>
-                <SkeletonRows count={8} columns={columns.length} />
-              </tbody>
-            )}
-            {groups.data?.groups.map(({ key, name, count }) => {
-              const heading = headingOf(view.group, key, name, statusList);
-              return (
-                <Group
-                  key={`${view.group} ${key}`}
-                  place={place}
-                  view={view}
-                  id={key}
-                  {...heading}
-                  count={count}
-                  columns={columns.length}
-                  open={!collapsed.has(key)}
-                  onToggle={toggle}
-                  onShow={show}
-                  onAdd={openNew && (() => openNew(heading.defaults))}
-                  statuses={statusList}
-                  labels={labels.items}
-                  today={now}
-                  selected={selected}
-                  onSelect={select}
-                  full={chosen.length >= maxSelected}
-                />
-              );
-            })}
-            {groups.data?.groups.length === 0 && (
-              <tbody>
-                <tr className="border-t border-border">
-                  <td colSpan={columns.length} className="px-4 py-8 text-center text-[13px] text-muted-foreground">
-                    <p className="mb-3">No work item matches these filters.</p>
-                    <Button
-                      variant="outline"
-                      size="small"
-                      onClick={() => setView({ status: [], priority: [], assignee: [], label: [], title: "", completed: true })}
-                    >
-                      Clear filters
-                    </Button>
-                  </td>
-                </tr>
-              </tbody>
-            )}
-          </Table>
-        )}
-        {chosen.length > 0 && <BulkBar place={place} statuses={statusList} items={chosen} onClear={() => setSelected(new Set())} />}
-      </div>
+      {isBoard && !error ? (
+        <Board
+          place={place}
+          view={view}
+          statuses={statusList}
+          groups={groups.data?.groups}
+          countedAt={countedAt}
+          labels={labels.items}
+          today={now}
+          onAdd={openNew && ((statusId) => openNew({ status_id: statusId }))}
+        />
+      ) : (
+        <div className="@container flex flex-1 flex-col gap-4 p-4 md:p-6">
+          {error ? (
+            <Alert
+              title="Couldn't load work items"
+              action={
+                <Button variant="outline" size="small" icon={ReloadIcon} onClick={() => void Promise.all([groups, statuses].map((query) => query.refetch()))}>
+                  Try again
+                </Button>
+              }
+            >
+              {error.message}
+            </Alert>
+          ) : total === 0 ? (
+            <div className="flex flex-1 items-center justify-center">
+              <EmptyState icon={CheckListIcon} title="No work items yet" description="Work items track everything your team is doing.">
+                <Button icon={Add01Icon} onClick={() => openNew?.()}>
+                  New work item
+                </Button>
+              </EmptyState>
+            </div>
+          ) : (
+            <Table label="Work items" columns={columns} minWidth={0} grouped>
+              {!groups.data && (
+                <tbody>
+                  <SkeletonRows count={8} columns={columns.length} />
+                </tbody>
+              )}
+              {groups.data?.groups.map(({ key, name, count }) => {
+                const heading = headingOf(view.group, key, name, statusList);
+                return (
+                  <Group
+                    key={`${view.group} ${key}`}
+                    place={place}
+                    view={view}
+                    id={key}
+                    {...heading}
+                    count={count}
+                    columns={columns.length}
+                    open={!collapsed.has(key)}
+                    onToggle={toggle}
+                    onShow={show}
+                    onAdd={openNew && (() => openNew(heading.defaults))}
+                    statuses={statusList}
+                    labels={labels.items}
+                    today={now}
+                    selected={selected}
+                    onSelect={select}
+                    full={chosen.length >= maxSelected}
+                  />
+                );
+              })}
+              {groups.data?.groups.length === 0 && (
+                <tbody>
+                  <tr className="border-t border-border">
+                    <td colSpan={columns.length} className="px-4 py-8 text-center text-[13px] text-muted-foreground">
+                      <p className="mb-3">No work item matches these filters.</p>
+                      <Button
+                        variant="outline"
+                        size="small"
+                        onClick={() => setView({ status: [], priority: [], assignee: [], label: [], title: "", completed: true })}
+                      >
+                        Clear filters
+                      </Button>
+                    </td>
+                  </tr>
+                </tbody>
+              )}
+            </Table>
+          )}
+          {chosen.length > 0 && <BulkBar place={place} statuses={statusList} items={chosen} onClear={() => setSelected(new Set())} />}
+        </div>
+      )}
     </>
   );
 }
@@ -269,20 +289,24 @@ function DisplayMenu({ view, onChange }: ViewProps) {
     >
       {() => (
         <div className="flex flex-col gap-3 p-1.5">
-          <SelectField label="Group by" value={view.group} onChange={(event) => onChange({ group: event.target.value as Grouping })}>
-            {Object.entries(groupings).map(([value, name]) => (
-              <option key={value} value={value}>
-                {name}
-              </option>
-            ))}
-          </SelectField>
-          <SelectField label="Order by" value={view.sort} onChange={(event) => onChange({ sort: event.target.value as Order })}>
-            {Object.entries(orders).map(([value, name]) => (
-              <option key={value} value={value}>
-                {name}
-              </option>
-            ))}
-          </SelectField>
+          {view.layout === "list" && (
+            <>
+              <SelectField label="Group by" value={view.group} onChange={(event) => onChange({ group: event.target.value as Grouping })}>
+                {Object.entries(groupings).map(([value, name]) => (
+                  <option key={value} value={value}>
+                    {name}
+                  </option>
+                ))}
+              </SelectField>
+              <SelectField label="Order by" value={view.sort} onChange={(event) => onChange({ sort: event.target.value as Order })}>
+                {Object.entries(orders).map(([value, name]) => (
+                  <option key={value} value={value}>
+                    {name}
+                  </option>
+                ))}
+              </SelectField>
+            </>
+          )}
           <Switch labelFirst label="Show completed" checked={view.completed} onChange={(event) => onChange({ completed: event.target.checked })} />
         </div>
       )}
@@ -299,6 +323,8 @@ function Toolbar(props: ToolbarProps) {
   return (
     // On a phone it scrolls sideways.
     <div className="flex h-14 shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-4 md:px-6">
+      <LayoutSwitch value={view.layout} onChange={(layout) => onChange({ layout })} />
+      <span className="h-5 w-px shrink-0 bg-border" />
       {(Object.keys(filterLabels) as FilterName[]).map((name) => (
         <Popover
           key={name}
@@ -318,30 +344,56 @@ function Toolbar(props: ToolbarProps) {
         </Popover>
       ))}
       <TitleFilter view={view} onChange={onChange} />
-      <Popover
-        label={`Order by: ${orders[view.sort]}`}
-        align="right"
-        width={200}
-        triggerClassName={buttonClass({ variant: "ghost", size: "small" })}
-        trigger={
-          <>
-            <Icon icon={ArrowUpDownIcon} size={14} />
-            {orders[view.sort]}
-          </>
-        }
-      >
-        {(close) => (
-          <OneOf
-            choices={Object.entries(orders).map(([value, name]) => ({ value, name, icon: null }))}
-            value={view.sort}
-            onPick={(sort) => {
-              onChange({ sort: sort as Order });
-              close();
-            }}
-          />
-        )}
-      </Popover>
+      {/* A board has its own order. */}
+      {view.layout === "list" && (
+        <Popover
+          label={`Order by: ${orders[view.sort]}`}
+          align="right"
+          width={200}
+          triggerClassName={buttonClass({ variant: "ghost", size: "small" })}
+          trigger={
+            <>
+              <Icon icon={ArrowUpDownIcon} size={14} />
+              {orders[view.sort]}
+            </>
+          }
+        >
+          {(close) => (
+            <OneOf
+              choices={Object.entries(orders).map(([value, name]) => ({ value, name, icon: null }))}
+              value={view.sort}
+              onPick={(sort) => {
+                onChange({ sort: sort as Order });
+                close();
+              }}
+            />
+          )}
+        </Popover>
+      )}
     </div>
+  );
+}
+
+const layoutIcons: Record<Layout, IconSvgElement> = { list: LeftToRightListBulletIcon, board: KanbanIcon };
+
+function LayoutSwitch({ value, onChange }: { value: Layout; onChange: (layout: Layout) => void }) {
+  return (
+    <fieldset aria-label="View" className="flex shrink-0 gap-0.5 rounded-lg bg-muted p-[3px]">
+      {(Object.keys(layouts) as Layout[]).map((layout) => (
+        <button
+          key={layout}
+          type="button"
+          aria-pressed={layout === value}
+          onClick={() => layout !== value && onChange(layout)}
+          className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium ${
+            layout === value ? "bg-background shadow-control" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <Icon icon={layoutIcons[layout]} size={14} />
+          {layouts[layout]}
+        </button>
+      ))}
+    </fieldset>
   );
 }
 

@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-q
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { api, ApiError, type Workspace } from "../../api/client";
+import { findWorkspace } from "../../api/find-workspace";
 import { workspaceQuery } from "../../api/queries";
 import { can } from "../../roles";
 import { isDenied } from "../members/table-parts";
@@ -21,16 +22,7 @@ async function findLatest(queryClient: QueryClient, { id, slug }: Workspace): Pr
   } catch (error) {
     if (!isDenied(error)) throw error;
   }
-  for (let cursor: string | undefined = ""; cursor !== undefined; ) {
-    const query = { limit: 100, ...(cursor && { cursor }) };
-    // Each page needs the cursor of the one before.
-    // oxlint-disable-next-line no-await-in-loop
-    const page: { items: Workspace[]; next_cursor?: string } = (await api.GET("/api/v1/workspaces", { params: { query } })).data!;
-    const found = page.items.find((workspace) => workspace.id === id);
-    if (found) return found;
-    cursor = page.next_cursor;
-  }
-  return null;
+  return (await findWorkspace(id)) ?? null;
 }
 
 /**
@@ -86,7 +78,9 @@ export function useWorkspaceSettings(workspace: Workspace) {
     scope: { id: `settings-${workspace.id}` },
     mutationFn: async (change: Partial<Draft>) => {
       const base = newest();
-      const params = { path: { slug: base.slug } };
+      // Someone else may have changed the URL meanwhile. The server still has to refuse the old version.
+      const { slug } = workspace.version > base.version ? workspace : base;
+      const params = { path: { slug } };
       return (await api.PATCH("/api/v1/workspaces/{slug}", { params, body: { ...change, version: base.version } })).data!;
     },
     onSuccess: async (next: Workspace, change: Partial<Draft>) => {

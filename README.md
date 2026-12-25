@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -176,6 +176,8 @@ With your own PostgreSQL instead of the one in `compose.yaml`, the owner role ne
 
 Put a reverse proxy with a certificate in front of the port, such as Caddy, nginx or Traefik, and set `PACETION_BASE_URL` to the `https://` address. Without HTTPS, passwords travel unencrypted. Use plain `http://` only to try Pacetion on your own machine.
 
+Open pages keep one connection to `/api/v1/workspaces/…/events` to learn of changes. It sends something every 25 seconds. The proxy must pass that on at once and must not end the connection earlier. Caddy, nginx and Traefik do so with their defaults.
+
 ### Email
 
 Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites and links for new passwords by email. Without them, whoever invites someone gets a link to pass on, and you make reset links with a [command](#commands).
@@ -240,7 +242,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 | Path | Content |
 |---|---|
 | `cmd/pacetion` | Commands, and the wiring between modules |
-| `internal/platform` | What all modules share: database access, permissions, events, HTTP, email |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), HTTP, email |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |

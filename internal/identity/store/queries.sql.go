@@ -322,6 +322,17 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEm
 	return i, err
 }
 
+const hasSession = `-- name: HasSession :one
+SELECT EXISTS (SELECT FROM sessions WHERE id = $1 AND expires_at > now())
+`
+
+func (q *Queries) HasSession(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasSession, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasUsers = `-- name: HasUsers :one
 SELECT EXISTS (SELECT FROM users)
 `

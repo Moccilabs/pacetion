@@ -28,12 +28,12 @@ export function PriorityIcon({ priority }: { priority: Priority }) {
   );
 }
 
-/** The labels that fit into a row, and how many there are besides. */
-export function LabelPills({ labels, max }: { labels: Label[]; max: number }) {
+/** The labels that fit into a row, and how many there are besides. Without `max` they take as many lines as they need. */
+export function LabelPills({ labels, max = Infinity }: { labels: Label[]; max?: number }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className={`flex min-w-0 items-center gap-1.5 ${max === Infinity ? "flex-wrap" : ""}`}>
       {labels.slice(0, max).map((label) => (
-        <span key={label.id} className="flex min-w-0 items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-[12px] text-muted-foreground">
+        <span key={label.id} className="flex min-w-0 items-center gap-1.5 rounded-full border border-border px-2 py-px text-[12px] leading-[normal] text-muted-foreground">
           <ColorDot color={label.color} size="small" />
           <span className="truncate">{label.name}</span>
         </span>
@@ -45,15 +45,15 @@ export function LabelPills({ labels, max }: { labels: Label[]; max: number }) {
 
 export function DueDate({ date, today, overdue }: { date: string; today: string; overdue: boolean }) {
   return (
-    <span className="flex items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-foreground">
+    <span className="flex items-center gap-1.5 text-[12px] leading-[normal] whitespace-nowrap text-muted-foreground">
       <Icon icon={Calendar03Icon} size={14} />
       <span className={overdue ? "text-destructive" : ""}>{shortDate(date, today)}</span>
     </span>
   );
 }
 
-export function Assignee({ person }: { person: Person | undefined }) {
-  if (person) return <Avatar id={person.user_id} name={person.name} size={24} />;
+export function Assignee({ person, size = 24 }: { person: Person | undefined; size?: 22 | 24 }) {
+  if (person) return <Avatar id={person.user_id} name={person.name} size={size} />;
   return (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground">
       <Icon icon={UserIcon} size={12} />

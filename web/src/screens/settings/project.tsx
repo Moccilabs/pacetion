@@ -37,7 +37,7 @@ export function ProjectSettingsScreen({ user, workspace, project }: ProjectProps
     >
       <GeneralCard workspace={workspace} project={project} />
       <ProjectStatuses workspace={workspace} project={project} />
-      <ProjectPeople key={project.visibility} workspace={workspace} project={project} />
+      <ProjectPeople workspace={workspace} project={project} />
       <DangerZone workspace={workspace} project={project} />
     </SettingsPage>
   );

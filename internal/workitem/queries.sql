@@ -5,7 +5,30 @@ RETURNING *;
 
 -- name: LastRank :one
 -- Archived items count too, because they come back to their place.
-SELECT COALESCE(max(rank), '')::text FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id;
+SELECT COALESCE(max(rank), '')::text FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id AND id <> sqlc.arg(except)::uuid;
+
+-- name: RankAfter :one
+-- The rank of the next work item in the project, in any status and also an archived one. Empty at the end.
+SELECT COALESCE((
+    SELECT rank FROM work_items
+    WHERE workspace_id = @workspace_id AND project_id = @project_id AND (rank, id) > (sqlc.arg(rank)::text, sqlc.arg(id)::uuid) AND id <> sqlc.arg(moved)::uuid
+    ORDER BY rank, id LIMIT 1), '')::text;
+
+-- name: RankBefore :one
+-- The same for the one before.
+SELECT COALESCE((
+    SELECT rank FROM work_items
+    WHERE workspace_id = @workspace_id AND project_id = @project_id AND (rank, id) < (sqlc.arg(rank)::text, sqlc.arg(id)::uuid) AND id <> sqlc.arg(moved)::uuid
+    ORDER BY rank DESC, id DESC LIMIT 1), '')::text;
+
+-- name: ListOrder :many
+SELECT id FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY rank, id;
+
+-- name: SetRanks :exec
+-- Nobody changed anything, so the versions stay.
+UPDATE work_items w SET rank = n.rank
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(ranks)::text[]) AS rank) n
+WHERE w.workspace_id = @workspace_id AND w.id = n.id;
 
 -- name: GetItemIDByNumber :one
 SELECT id FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id AND number = @number;
@@ -19,7 +42,7 @@ SELECT * FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.a
 
 -- name: UpdateItem :one
 UPDATE work_items SET title = @title, status_id = @status_id, priority = @priority, assignee_id = @assignee_id,
-    due_date = @due_date, estimate = @estimate, version = version + 1, updated_at = now()
+    due_date = @due_date, estimate = @estimate, rank = @rank, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 

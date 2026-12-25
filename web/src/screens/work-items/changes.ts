@@ -1,6 +1,7 @@
 import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { api, ApiError, type WorkItem } from "../../api/client";
+import { loadAgain } from "../../api/load-again";
 import { workItemsKey } from "../../api/queries";
 import { useToast } from "../../components/toast";
 import { count } from "../../time";
@@ -21,22 +22,30 @@ function bodyOf(change: Change) {
 type Place = { slug: string; project: string };
 type Pages = InfiniteData<{ items: WorkItem[] }>;
 
-/** Changes work items where the list shows them. They keep their place until it is loaded again. */
+/**
+ * Changes work items where the list shows them. They keep their place until it is loaded again,
+ * and the list stays as old as it was: a move that it does not have yet is still missing.
+ */
 function edit(queryClient: QueryClient, { slug, project }: Place, change: (item: WorkItem) => WorkItem) {
-  queryClient.setQueriesData<Pages>({ queryKey: workItemsKey(slug, project, "list") }, (data) =>
-    data && { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(change) })) });
+  for (const { queryKey, state } of queryClient.getQueryCache().findAll({ queryKey: workItemsKey(slug, project, "list") })) {
+    queryClient.setQueryData<Pages>(
+      queryKey,
+      (data) => data && { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(change) })) },
+      { updatedAt: state.dataUpdatedAt },
+    );
+  }
 }
 
 /** Loads what other pages say about work items too: their number, and how much of a project is done. */
 export const reload = (queryClient: QueryClient, slug: string) =>
-  Promise.all([workItemsKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+  Promise.all([workItemsKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
 
 /** Shows what the server has saved. A list that was being loaded meanwhile may have missed it. */
 function show(queryClient: QueryClient, place: Place, saved: WorkItem[]) {
   const byId = new Map(saved.map((item) => [item.id, item]));
   edit(queryClient, place, (item) => byId.get(item.id) ?? item);
   const queryKey = workItemsKey(place.slug, place.project, "list");
-  if (queryClient.isFetching({ queryKey }) > 0) void queryClient.invalidateQueries({ queryKey });
+  if (queryClient.isFetching({ queryKey }) > 0) void loadAgain(queryClient, queryKey);
 }
 
 /** What is stored now, if someone else changed it first. */

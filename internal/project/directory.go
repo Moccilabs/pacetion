@@ -33,7 +33,13 @@ func (Directory) Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uui
 	return identifier, orNotFound(err)
 }
 
-// TakeNumber does the same as Hold for a new work item, and returns its number. New items of
+// HoldAlone does the same as Hold, but nobody else holds the project at the same time.
+func (Directory) HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (string, error) {
+	identifier, err := store.New(tx).LockOpenProject(ctx, store.LockOpenProjectParams{WorkspaceID: workspaceID, ID: projectID})
+	return identifier, orNotFound(err)
+}
+
+// TakeNumber does the same as HoldAlone for a new work item, and returns its number. New items of
 // one project take turns, so that a number is only used up when the transaction succeeds.
 func (Directory) TakeNumber(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (number int32, identifier string, err error) {
 	row, err := store.New(tx).TakeNumber(ctx, store.TakeNumberParams{WorkspaceID: workspaceID, ID: projectID})

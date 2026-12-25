@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { capture, heading, runInOrder, secondBrowser, signIn } from "./helpers";
+import { capture, compose, heading, runInOrder, secondBrowser, signIn, watch } from "./helpers";
 
 runInOrder();
 
@@ -19,6 +19,7 @@ const post = async <T>(page: Page, path: string, data: object) => {
   expect(answer.status(), await answer.text()).toBe(201);
   return (await answer.json()) as T;
 };
+const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 /** The items of a list by their name. */
 const ids = async (page: Page, path: string, name = "name", id = "id") => {
   const { items } = (await (await page.request.get(api + path)).json()) as { items: Record<string, string>[] };
@@ -69,7 +70,7 @@ test("a team creates work items, finds them and changes them in the list", async
   await expect(page.getByRole("button", { name: "Status of PAC-3: Working on" })).toBeVisible();
   await page.reload();
   await expect.poll(() => groups(page)).toEqual(["Backlog4", "Working on1"]);
-  expect((await codes(page)).at(-1)).toBe("PAC-3");
+  await expect.poll(async () => (await codes(page)).at(-1)).toBe("PAC-3");
 
   await page.getByRole("button", { name: "Filter by status" }).click();
   const choices = page.locator("section:popover-open");
@@ -100,14 +101,15 @@ test("a team creates work items, finds them and changes them in the list", async
   await page.getByRole("button", { name: "Undo" }).last().click();
   await expect.poll(async () => (await codes(page)).includes("PAC-4")).toBe(true);
 
-  // Someone else was faster.
+  // Someone else was faster. Their change waits until the menu is closed, but the server knows it.
   const other = await secondBrowser(page, baseURL!);
   await signIn(other, priya);
   await other.goto(list);
+  await page.getByRole("button", { name: "Priority of PAC-1: High" }).click();
   await choose(other, "Priority of PAC-1: High", "Urgent");
   await expect(other.getByRole("button", { name: "Priority of PAC-1: Urgent" })).toBeVisible();
   await expect.poll(async () => ((await (await page.request.get(`${api}/projects/PAC/work-items?priority=urgent`)).json()) as { items: unknown[] }).items.length).toBe(1);
-  await choose(page, "Priority of PAC-1: High", "Low");
+  await page.locator("section:popover-open").getByRole("button", { name: "Low", exact: true }).click();
   await expect(page.getByText("PAC-1 was changed by someone else")).toBeVisible();
   await expect(page.getByRole("button", { name: "Priority of PAC-1: Urgent" })).toBeVisible();
   await capture(page, "work-items-conflict");
@@ -240,8 +242,9 @@ test("a thousand work items load while someone scrolls", async ({ page }) => {
   });
   await page.goto("/acme-corp/projects/BIG");
   await expect.poll(async () => (await codes(page)).length).toBe(50);
-  expect(pages).toHaveLength(1);
-  expect(pages[0]).toBeLessThan(200);
+  // The items are so new that the server may ask to load them again.
+  expect(pages.length).toBeLessThanOrEqual(2);
+  expect(Math.max(...pages)).toBeLessThan(200);
   for (const loaded of [100, 150, 200]) {
     await page.getByRole("row").last().scrollIntoViewIfNeeded();
     await expect.poll(async () => (await codes(page)).length).toBeGreaterThanOrEqual(loaded);
@@ -249,4 +252,213 @@ test("a thousand work items load while someone scrolls", async ({ page }) => {
   const seen = await codes(page);
   expect(new Set(seen).size).toBe(seen.length);
   await expect(page.getByRole("rowheader")).toHaveText(["Backlog1000"]);
+
+  // On the board a column loads the rest while it scrolls.
+  await page.getByRole("button", { name: "Board" }).click();
+  const backlog = column(page, "Backlog");
+  await expect(backlog.getByRole("heading", { name: "Backlog" }).locator("..")).toContainText("1000");
+  const cards = backlog.locator("[data-card]");
+  await expect(cards).toHaveCount(30);
+  for (const loaded of [60, 90]) {
+    await backlog.locator("[data-scrolls]").evaluate((list) => (list.scrollTop = list.scrollHeight));
+    await expect.poll(() => cards.count()).toBeGreaterThanOrEqual(loaded);
+  }
+});
+
+/** "Backlog: NEW-7 NEW-8" for every column. */
+const board = (page: Page) =>
+  page.locator("[data-column]").evaluateAll((columns) =>
+    columns.map((one) => [`${one.getAttribute("aria-label")}:`, ...[...one.querySelectorAll("[data-card]")].map((card) => card.querySelector(".font-mono")!.textContent)].join(" ")),
+  );
+const card = (page: Page, code: string) => page.locator("[data-card]").filter({ has: page.getByText(code, { exact: true }) });
+const middleOf = async (page: Page, code: string) => {
+  const { x, y, width, height } = (await card(page, code).boundingBox())!;
+  return { x: x + width / 2, y: y + height / 2, height };
+};
+const inTime = { timeout: 2000 };
+
+test("two people share a board, which looks like its design", async ({ page, baseURL }) => {
+  await signIn(page, rafi);
+  await page.goto("/acme-corp/projects/NEW");
+  await page.getByRole("button", { name: "Board" }).click();
+  const before = ["Backlog: NEW-7 NEW-8", "Not started: NEW-4 NEW-5 NEW-6", "Working on: NEW-1 NEW-2 NEW-3", "Completed: NEW-9 NEW-10"];
+  await expect.poll(() => board(page)).toEqual(before);
+  expect(new URL(page.url()).search).toBe("?layout=board");
+  await page.mouse.move(700, 10);
+  await capture(page, "board");
+  await page.setViewportSize({ width: 390, height: 2230 });
+  await page.screenshot({ path: "test-results/screens/board-whole-390-light.png" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const other = await secondBrowser(page, baseURL!);
+  await signIn(other, priya);
+  await other.goto(page.url());
+  await expect.poll(() => board(other)).toEqual(before);
+
+  // With the mouse, between two cards of another column. The answer takes its time, and the card stays all the same.
+  let answer = () => {};
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/move", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const from = await middleOf(page, "NEW-7");
+  const to = await middleOf(page, "NEW-2");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 20, from.y + 5);
+  await page.mouse.move(to.x, to.y - 10, { steps: 8 });
+  await expect(column(page, "Working on").locator("[data-gap]")).toBeVisible();
+  await page.screenshot({ path: "test-results/screens/board-dragging-1440-light.png" });
+  await page.mouse.up();
+  const after = ["Backlog: NEW-8", "Not started: NEW-4 NEW-5 NEW-6", "Working on: NEW-1 NEW-7 NEW-2 NEW-3", "Completed: NEW-9 NEW-10"];
+  expect(await board(page)).toEqual(after);
+  const box = await card(page, "NEW-7").boundingBox();
+  await page.waitForTimeout(400);
+  expect(await card(page, "NEW-7").boundingBox()).toEqual(box);
+  expect(await board(other)).toEqual(before);
+  answer();
+  await expect.poll(() => board(other), inTime).toEqual(after);
+  expect(await card(page, "NEW-7").boundingBox()).toEqual(box);
+  await page.unroute("**/move");
+
+  // Without a pointer.
+  await page.getByRole("button", { name: "Dark mode contrast audit" }).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowUp");
+  await expect(page.locator("main output[aria-live=assertive]")).toHaveText("NEW-7: Completed, place 1 of 3.");
+  await page.screenshot({ path: "test-results/screens/board-carrying-1440-light.png" });
+  await page.keyboard.press("Escape");
+  expect(await board(page)).toEqual(after);
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: "Dark mode contrast audit" })).toBeFocused();
+  const last = ["Backlog: NEW-8", "Not started: NEW-4 NEW-5 NEW-6", "Working on: NEW-1 NEW-2 NEW-3", "Completed: NEW-9 NEW-7 NEW-10"];
+  await expect.poll(() => board(other), inTime).toEqual(last);
+
+  // With the menu.
+  await page.getByRole("button", { name: "Actions for NEW-7", exact: true }).click();
+  await page.screenshot({ path: "test-results/screens/board-menu-1440-light.png" });
+  await page.locator("section:popover-open").getByRole("button", { name: "Move to" }).click();
+  await page.locator("section:popover-open").getByRole("button", { name: "Backlog" }).click();
+  await expect.poll(() => board(other), inTime).toEqual(before);
+  await expect.poll(() => board(page)).toEqual(before);
+
+  // What the other one does arrives here too, also in the list, and nothing of what someone types gets lost.
+  await page.getByRole("button", { name: "List" }).click();
+  await page.keyboard.press("c");
+  await page.keyboard.type("Half a ti");
+  await other.getByRole("button", { name: "Actions for NEW-8", exact: true }).click();
+  await other.locator("section:popover-open").getByRole("button", { name: "Move to" }).click();
+  await other.locator("section:popover-open").getByRole("button", { name: "Working on" }).click();
+  await expect(page.getByRole("button", { name: "Status of NEW-8: Working on", includeHidden: true })).toBeAttached(inTime);
+  await expect(page.getByRole("dialog", { name: "New work item" }).getByLabel("Title")).toHaveValue("Half a ti");
+  await other.context().close();
+});
+
+test("a finger drags a card on a phone", async ({ page, baseURL }) => {
+  const context = await page.context().browser()!.newContext({ baseURL: baseURL!, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const phone = await context.newPage();
+  watch(phone, baseURL!);
+  await signIn(phone, rafi);
+  await phone.goto("/acme-corp/projects/NEW?layout=board");
+  await expect(card(phone, "NEW-7")).toBeVisible();
+  const client = await context.newCDPSession(phone);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
+    client.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const scrolled = () => phone.locator("main").evaluate((main) => main.scrollTop);
+
+  // At once it scrolls.
+  const start = await middleOf(phone, "NEW-7");
+  await touch("touchStart", start.x, start.y);
+  for (let n = 1; n <= 6; n++) await touch("touchMove", start.x, start.y - n * 15);
+  await touch("touchEnd");
+  expect(await scrolled()).toBeGreaterThan(20);
+  // A finger that stops a page which still glides belongs to the browser.
+  await phone.waitForTimeout(1500);
+  await phone.locator("main").evaluate((main) => (main.scrollTop = 0));
+  await expect.poll(async () => (await middleOf(phone, "NEW-7")).y).toBe(start.y);
+
+  // After a moment it drags.
+  const target = await middleOf(phone, "NEW-4");
+  await touch("touchStart", start.x, start.y);
+  await phone.waitForTimeout(400);
+  for (let n = 1; n <= 8; n++) await touch("touchMove", start.x, start.y + ((target.y + 20 - start.y) * n) / 8);
+  await expect(column(phone, "Not started").locator("[data-gap]")).toBeVisible();
+  await phone.screenshot({ path: "test-results/screens/board-dragging-390-light.png" });
+  await touch("touchEnd");
+  await expect.poll(async () => (await board(phone))[1]).toMatch(/^Not started: NEW-4 NEW-7 /);
+  await expect.poll(async () => ((await (await phone.request.get(`${api}/work-items/NEW-7`)).json()) as { version: number }).version).toBeGreaterThan(4);
+  await context.close();
+});
+
+test("the tabs of one browser share one stream", async ({ page, baseURL }) => {
+  test.setTimeout(60_000);
+  await signIn(page, rafi);
+  let streams = 0;
+  page.context().on("request", (request) => {
+    if (request.url().includes("/events?")) streams++;
+  });
+  const tabs = [page];
+  while (tabs.length < 10) tabs.push(await page.context().newPage());
+  for (const tab of tabs) await tab.goto("/acme-corp/projects/NEW");
+  await expect(tabs[9]!.getByText("NEW-1", { exact: true })).toBeVisible();
+  expect(streams).toBe(1);
+
+  const other = await secondBrowser(page, baseURL!);
+  await signIn(other, priya);
+  await other.goto("/acme-corp/projects/NEW");
+  const change = async (from: string, to: string, seenBy: Page[]) => {
+    await choose(other, `Priority of NEW-1: ${from}`, to);
+    for (const tab of seenBy) await expect(tab.getByRole("button", { name: `Priority of NEW-1: ${to}` })).toBeVisible(inTime);
+  };
+  await change("High", "Low", tabs);
+  // The first tab has the stream. Another one takes over.
+  await tabs[1]!.bringToFront();
+  await tabs[0]!.close();
+  await expect.poll(() => streams).toBe(2);
+  await change("Low", "High", tabs.slice(1));
+  await other.context().close();
+});
+
+test("the page catches up after the connection was gone", async ({ page, baseURL }) => {
+  test.setTimeout(120_000);
+  await signIn(page, rafi);
+  await page.goto("/acme-corp/projects/NEW");
+  const other = await secondBrowser(page, baseURL!);
+  await signIn(other, priya);
+  const setPriority = async (priority: string) => {
+    const { version } = (await (await other.request.get(`${api}/work-items/NEW-1`)).json()) as { version: number };
+    expect((await other.request.patch(`${api}/work-items/NEW-1`, { data: { version, priority } })).status()).toBe(200);
+  };
+  const shows = (name: string) => page.getByRole("button", { name: `Priority of NEW-1: ${name}` });
+  await expect(shows("High")).toBeVisible();
+
+  await page.context().setOffline(true);
+  await setPriority("urgent");
+  await page.waitForTimeout(1500);
+  await expect(shows("High")).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(shows("Urgent")).toBeVisible();
+
+  // The server stops at once although pages are open, and they find it again.
+  const stopping = Date.now();
+  compose("stop", "app");
+  expect(Date.now() - stopping).toBeLessThan(8000);
+  compose("up", "--detach", "--wait", "app");
+  await setPriority("low");
+  await expect(shows("Low")).toBeVisible({ timeout: 15_000 });
+  await setPriority("medium");
+  await expect(shows("Medium")).toBeVisible(inTime);
+
+  compose("restart", "postgres");
+  await expect.poll(async () => (await other.request.get(`${api}/work-items/NEW-1`)).status(), { timeout: 30_000 }).toBe(200);
+  await setPriority("high");
+  await expect(shows("High")).toBeVisible({ timeout: 15_000 });
+  await setPriority("urgent");
+  await expect(shows("Urgent")).toBeVisible(inTime);
+  await setPriority("high");
+  await other.context().close();
 });

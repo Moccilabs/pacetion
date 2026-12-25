@@ -42,8 +42,20 @@ function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_d
 
 const conflictWith = (current: unknown) => problem(409, "version_conflict", "Someone else changed the same field in the meantime.", { current });
 
+/** Puts the item somewhere else. The order of `state.workItems` is the one that people choose. */
+function move(state: State, item: FakeWorkItem, { version, status_id: statusId, after, before }: { version: number; status_id: string; after?: string; before?: string }): Answer {
+  if (version !== item.version) return conflictWith(item);
+  const next = state.workItems.find(({ id }) => id === (after ?? before));
+  if ((after ?? before) && (!next || next.archived || next.status_id !== statusId)) return problem(409, "place_gone", "Someone else has moved the one next to it.", { current: item });
+  const others = state.workItems.filter((other) => other !== item);
+  others.splice(next ? others.indexOf(next) + (after ? 1 : 0) : others.length, 0, item);
+  state.workItems = others;
+  change(state, item, { status_id: statusId });
+  return { body: item };
+}
+
 /** Answers the operations about work items. `part` is the part of the path after the project, or the item. */
-export function answerWorkItems(state: State, method: string, part: string | undefined, project: FakeProject | undefined, url: URL, body: unknown): Answer | undefined {
+export function answerWorkItems(state: State, method: string, part: string | undefined, project: FakeProject | undefined, url: URL, body: unknown, action?: string): Answer | undefined {
   if (project) {
     if (part === "people") return { body: { items: state.members.map(({ user_id, name }) => ({ user_id, name })) } };
     if (method === "POST") {
@@ -73,6 +85,7 @@ export function answerWorkItems(state: State, method: string, part: string | und
       return { status: 204 };
     default: {
       const item = find(part ?? "");
+      if (item && action === "move") return move(state, item, body as Parameters<typeof move>[2]);
       if (method !== "PATCH" || !item) return undefined;
       const { version, ...fields } = body as Fields & { version: number };
       if (version !== item.version) return conflictWith(item);
@@ -107,11 +120,11 @@ const keysOf = (item: WorkItem, by: string | null): string[] =>
 function list(state: State, project: FakeProject, url: URL): Answer {
   const group = url.searchParams.get("group");
   const found = filtered(state, project, url).filter((item) => !group || keysOf(item, url.searchParams.get("group_by")).includes(group));
-  const sorted = found.toSorted((a, b) =>
-    url.searchParams.get("sort") === "priority"
-      ? priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
-      : (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"),
-  );
+  const sorted = found.toSorted((a, b) => {
+    if (url.searchParams.get("sort") === "manual") return 0;
+    if (url.searchParams.get("sort") === "priority") return priorities.indexOf(a.priority) - priorities.indexOf(b.priority);
+    return (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
+  });
   const from = Number(url.searchParams.get("cursor") ?? 0);
   const to = from + Number(url.searchParams.get("limit") ?? 50);
   return { body: { items: sorted.slice(from, to), ...(to < sorted.length && { next_cursor: String(to) }) } };

@@ -2,7 +2,8 @@
 //
 // A command changes its data and calls Publish in the same transaction. Publish
 // writes one row in events and one dispatch job. The job creates one job per
-// registered consumer, so a failing consumer never holds up the others.
+// registered consumer, so a failing consumer never holds up the others. It also
+// announces the event to every running process, for the pages that are open (AD-5).
 package event
 
 import (
@@ -133,7 +134,7 @@ type Publisher struct {
 // NewPublisher returns a publisher that queues dispatch jobs with the client.
 func NewPublisher(jobs *river.Client[pgx.Tx]) *Publisher { return &Publisher{jobs: jobs} }
 
-// Publish records events and queues their dispatch. tx must be the transaction that
+// Publish records events, queues their dispatch and announces them. tx must be the transaction that
 // changes the data, opened with tenancy.InWorkspace.
 func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) error {
 	if len(events) == 0 {
@@ -164,6 +165,11 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth)
+		signal, err := json.Marshal(Signal{ID: id, WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, Type: e.Type, SubjectID: e.SubjectID})
+		if err != nil {
+			return err
+		}
+		rows.Queue(notify, string(signal))
 		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id}
 	}
 	if err := tx.SendBatch(ctx, &rows).Close(); err != nil {

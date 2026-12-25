@@ -59,6 +59,9 @@ SELECT u.id, u.is_instance_admin, s.id AS session_id,
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = @token_hash AND s.expires_at > now();
 
+-- name: HasSession :one
+SELECT EXISTS (SELECT FROM sessions WHERE id = @id AND expires_at > now());
+
 -- name: RecordActivity :exec
 -- Requests that arrive together write once.
 UPDATE users SET last_active_at = now()

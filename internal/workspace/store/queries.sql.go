@@ -424,6 +424,23 @@ func (q *Queries) GetMemberWorkspace(ctx context.Context, arg GetMemberWorkspace
 	return i, err
 }
 
+const getRole = `-- name: GetRole :one
+SELECT m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.archived_at IS NULL
+`
+
+type GetRoleParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+}
+
+func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, getRole, arg.WorkspaceID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const getWorkspace = `-- name: GetWorkspace :one
 SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at FROM workspaces WHERE id = $1 AND archived_at IS NULL
 `

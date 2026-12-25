@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -17,10 +18,12 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/live"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
@@ -47,6 +50,7 @@ type app struct {
 	pool       *pgxpool.Pool
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
+	live       *live.Hub
 	withWorker bool
 
 	identity   *identity.Service
@@ -85,10 +89,14 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		return nil, err
 	}
 	a.readmodel = readmodel.New(a.db)
+	a.live = live.New(a.pool.Config().ConnConfig, a.db, log)
 	return a, nil
 }
 
-func (a *app) close() { a.pool.Close() }
+func (a *app) close() {
+	a.live.Close()
+	a.pool.Close()
+}
 
 // newJobClient returns a client that can queue jobs, and run them if this process works.
 func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (*river.Client[pgx.Tx], error) {
@@ -136,6 +144,15 @@ func (a *app) register(api huma.API) {
 	a.projects.Register(members)
 	a.workItems.Register(members)
 	a.readmodel.Register(members)
+	a.live.Register(members, a.access)
+}
+
+// access is what someone may still see while they stay connected.
+func (a *app) access(ctx context.Context, user httpapi.User, workspaceID uuid.UUID) (authz.Actor, bool, error) {
+	if ok, err := a.identity.IsSignedIn(ctx, user.SessionID); err != nil || !ok {
+		return authz.Actor{}, false, err
+	}
+	return a.workspaces.Actor(ctx, user.ID, workspaceID)
 }
 
 type instanceOutput struct {
@@ -196,6 +213,7 @@ func (a *app) serve(ctx context.Context) error {
 			return fmt.Errorf("start background jobs: %w", err)
 		}
 	}
+	a.live.Start()
 	go func() { failed <- server.ListenAndServe() }()
 	a.log.InfoContext(ctx, "serving", "address", a.cfg.ListenAddr, "url", a.cfg.BaseURL.String(),
 		"version", version.Version, "edition", edition, "worker", a.withWorker)
@@ -212,6 +230,7 @@ func (a *app) serve(ctx context.Context) error {
 	}
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
+	a.live.Close() // open pages would keep the server waiting
 	return errors.Join(err, server.Shutdown(stopCtx), a.stopJobs(stopCtx))
 }
 

@@ -4,7 +4,8 @@ import { expect, type Page, test } from "@playwright/test";
 export const password = "correct horse battery";
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
 
-const compose = (...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8" });
+/** Runs docker compose for the installation under test. */
+export const compose = (...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8" });
 
 export const serverLog = () => compose("logs", "--no-color", "--no-log-prefix", "app");
 

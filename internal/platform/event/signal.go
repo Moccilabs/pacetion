@@ -1,0 +1,64 @@
+package event
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Channel is where PostgreSQL announces a Signal for everything that happened, once its
+// transaction has succeeded and in the order in which the transactions did.
+const Channel = "pacetion_events"
+
+// SessionEnded is no event of a workspace: it is only announced to running processes. UserID
+// says who has fewer sessions than before.
+const SessionEnded Type = "session.ended"
+
+// Signal says that something happened, with names and IDs but never with content. Whoever
+// passes it on has to check first who may learn of it (INV-1).
+type Signal struct {
+	ID          uuid.UUID `json:"id,omitzero"`
+	WorkspaceID uuid.UUID `json:"workspace_id,omitzero"`
+	ProjectID   uuid.UUID `json:"project_id,omitzero"`
+	Type        Type      `json:"type"`
+	SubjectID   uuid.UUID `json:"subject_id,omitzero"`
+	UserID      uuid.UUID `json:"user_id,omitzero"` // only for SessionEnded
+}
+
+// Since returns one signal for every type and project of the events from the last moments. They
+// have no ID and no subject. tx must be opened with tenancy.InWorkspace.
+func Since(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ago time.Duration) ([]Signal, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT type, coalesce(project_id, '00000000-0000-0000-0000-000000000000') FROM events
+		WHERE workspace_id = $1 AND created_at > now() - $2::interval`, workspaceID, ago)
+	if err != nil {
+		return nil, err
+	}
+	signals, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Signal, error) {
+		s := Signal{WorkspaceID: workspaceID}
+		err := row.Scan(&s.Type, &s.ProjectID)
+		return s, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the latest events: %w", err)
+	}
+	return signals, nil
+}
+
+const notify = "SELECT pg_notify('" + Channel + "', $1)"
+
+// AnnounceSessionEnded tells every process that sessions of the user end with this transaction.
+func AnnounceSessionEnded(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	payload, err := json.Marshal(Signal{Type: SessionEnded, UserID: userID})
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, notify, string(payload)); err != nil {
+		return fmt.Errorf("announce the end of a session: %w", err)
+	}
+	return nil
+}
