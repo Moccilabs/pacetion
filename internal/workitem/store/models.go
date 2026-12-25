@@ -29,4 +29,16 @@ type WorkItem struct {
 	UpdatedAt    time.Time
 	ArchivedAt   *time.Time
 	AssigneeText *string
+	ParentID     *uuid.UUID
+}
+
+type WorkItemComment struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	Body        string
+	CreatedBy   *uuid.UUID
+	Version     int32
+	CreatedAt   time.Time
+	EditedAt    *time.Time
 }

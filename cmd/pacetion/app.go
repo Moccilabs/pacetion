@@ -68,6 +68,7 @@ type app struct {
 	workspaces *workspace.Service
 	projects   *project.Service
 	workItems  *workitem.Service
+	documents  *document.Service
 	imports    *integration.Service
 	readmodel  *readmodel.Service
 }
@@ -94,8 +95,9 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs))
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}))
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{})
+	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil)
 	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, resetLinks, cfg.SMTP != nil); err != nil {
 		return nil, err
@@ -187,6 +189,7 @@ func (a *app) register(api huma.API) {
 	members := a.workspaces.MemberGroup(authed)
 	a.projects.Register(members)
 	a.workItems.Register(members)
+	a.documents.Register(members)
 	a.imports.Register(members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)

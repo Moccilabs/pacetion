@@ -11,28 +11,151 @@ import (
 	"github.com/google/uuid"
 )
 
-const createDocument = `-- name: CreateDocument :exec
-INSERT INTO documents (id, workspace_id, owner_type, owner_id, seed, content, plain_text)
-VALUES ($1, $2, $3, $4, $5::jsonb, $5::jsonb, $6)
+const createDocument = `-- name: CreateDocument :one
+INSERT INTO documents (id, workspace_id, owner_type, owner_id, seed, content, plain_text, schema_version, updated_by)
+VALUES ($1, $2, $3, $4, $5::jsonb, $5::jsonb, $6, $7, $8)
+RETURNING id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by
 `
 
 type CreateDocumentParams struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	OwnerType   string
-	OwnerID     uuid.UUID
-	Blocks      []byte
-	PlainText   string
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	OwnerType     string
+	OwnerID       uuid.UUID
+	Blocks        []byte
+	PlainText     string
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
 }
 
-func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) error {
-	_, err := q.db.Exec(ctx, createDocument,
+func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) (Document, error) {
+	row := q.db.QueryRow(ctx, createDocument,
 		arg.ID,
 		arg.WorkspaceID,
 		arg.OwnerType,
 		arg.OwnerID,
 		arg.Blocks,
 		arg.PlainText,
+		arg.SchemaVersion,
+		arg.UpdatedBy,
 	)
-	return err
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerType,
+		&i.OwnerID,
+		&i.Seed,
+		&i.Content,
+		&i.PlainText,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SchemaVersion,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
+const getDocument = `-- name: GetDocument :one
+SELECT id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3
+`
+
+type GetDocumentParams struct {
+	WorkspaceID uuid.UUID
+	OwnerType   string
+	OwnerID     uuid.UUID
+}
+
+func (q *Queries) GetDocument(ctx context.Context, arg GetDocumentParams) (Document, error) {
+	row := q.db.QueryRow(ctx, getDocument, arg.WorkspaceID, arg.OwnerType, arg.OwnerID)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerType,
+		&i.OwnerID,
+		&i.Seed,
+		&i.Content,
+		&i.PlainText,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SchemaVersion,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
+const lockDocument = `-- name: LockDocument :one
+SELECT id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3 FOR NO KEY UPDATE
+`
+
+type LockDocumentParams struct {
+	WorkspaceID uuid.UUID
+	OwnerType   string
+	OwnerID     uuid.UUID
+}
+
+func (q *Queries) LockDocument(ctx context.Context, arg LockDocumentParams) (Document, error) {
+	row := q.db.QueryRow(ctx, lockDocument, arg.WorkspaceID, arg.OwnerType, arg.OwnerID)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerType,
+		&i.OwnerID,
+		&i.Seed,
+		&i.Content,
+		&i.PlainText,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SchemaVersion,
+		&i.UpdatedBy,
+	)
+	return i, err
+}
+
+const updateDocument = `-- name: UpdateDocument :one
+UPDATE documents SET seed = $1::jsonb, content = $1::jsonb, plain_text = $2, schema_version = $3,
+    updated_by = $4, version = version + 1, updated_at = now()
+WHERE workspace_id = $5 AND id = $6
+RETURNING id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by
+`
+
+type UpdateDocumentParams struct {
+	Blocks        []byte
+	PlainText     string
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
+	WorkspaceID   uuid.UUID
+	ID            uuid.UUID
+}
+
+func (q *Queries) UpdateDocument(ctx context.Context, arg UpdateDocumentParams) (Document, error) {
+	row := q.db.QueryRow(ctx, updateDocument,
+		arg.Blocks,
+		arg.PlainText,
+		arg.SchemaVersion,
+		arg.UpdatedBy,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Document
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerType,
+		&i.OwnerID,
+		&i.Seed,
+		&i.Content,
+		&i.PlainText,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SchemaVersion,
+		&i.UpdatedBy,
+	)
+	return i, err
 }

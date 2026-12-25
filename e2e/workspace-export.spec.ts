@@ -40,7 +40,8 @@ test("an owner takes the whole workspace out, and brings a project back in", asy
     title: '=HYPERLINK("http://evil.example","Homepage copy")', assignee_id: id, priority: "high", due_date: "2027-01-12", estimate: 3, label_ids: [design["id"]],
     description: "First line\n\nSecond line",
   });
-  await post(`${api}/projects/WEB/work-items`, { title: "Pricing table" });
+  const pricing = await post(`${api}/projects/WEB/work-items`, { title: "Pricing table" });
+  await post(`${api}/work-items/${pricing["id"]}/comments`, { body: "Three columns are enough." });
   const old = await post(`${api}/projects/WEB/work-items`, { title: "Put away" });
   await post(`${api}/work-items/archive`, { ids: [old["id"]] });
   await post(`${api}/projects/SAL/work-items`, { title: "Raise for everyone" });
@@ -64,6 +65,8 @@ test("an owner takes the whole workspace out, and brings a project back in", asy
   const items = JSON.parse(unzip(zip, "json/work_items.json")) as { title: string }[];
   expect(items.map(({ title }) => title).toSorted()).toEqual(['=HYPERLINK("http://evil.example","Homepage copy")', "Pricing table", "Put away", "Raise for everyone"]);
   expect(unzip(zip, "csv/SAL/work-items.csv")).toContain("Raise for everyone");
+  expect(JSON.parse(unzip(zip, "json/work_item_comments.json"))).toHaveLength(1);
+  expect(unzip(zip, "csv/WEB/comments.csv")).toContain("Three columns are enough.");
   expect(unzip(zip, "csv/members.csv")).toContain(maya);
 
   // One project, by somebody who is not an owner

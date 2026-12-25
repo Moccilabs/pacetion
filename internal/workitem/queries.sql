@@ -1,6 +1,6 @@
 -- name: CreateItem :one
-INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by)
-VALUES (@id, @workspace_id, @project_id, @number, @title, @status_id, @priority, @assignee_id, @assignee_text, @due_date, @estimate, @document_id, @rank, @created_by)
+INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by, parent_id)
+VALUES (@id, @workspace_id, @project_id, @number, @title, @status_id, @priority, @assignee_id, @assignee_text, @due_date, @estimate, @document_id, @rank, @created_by, @parent_id)
 RETURNING *;
 
 -- name: LastRank :one
@@ -42,9 +42,22 @@ SELECT * FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.a
 
 -- name: UpdateItem :one
 UPDATE work_items SET title = @title, status_id = @status_id, priority = @priority, assignee_id = @assignee_id,
-    assignee_text = @assignee_text, due_date = @due_date, estimate = @estimate, rank = @rank, version = version + 1, updated_at = now()
+    assignee_text = @assignee_text, due_date = @due_date, estimate = @estimate, rank = @rank, parent_id = @parent_id, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
+
+-- name: AttachDocument :exec
+-- No change of the work item: saving the text has an event of its own.
+UPDATE work_items SET document_id = @document_id WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListAncestors :many
+-- The work item itself, its parent, the parent of that and so on. UNION also ends a circle.
+WITH RECURSIVE above AS (
+    SELECT w.id, w.parent_id FROM work_items w WHERE w.workspace_id = @workspace_id AND w.id = @id
+    UNION
+    SELECT p.id, p.parent_id FROM above a JOIN work_items p ON p.workspace_id = @workspace_id AND p.id = a.parent_id
+)
+SELECT id FROM above;
 
 -- name: ArchiveItems :many
 UPDATE work_items SET archived_at = now()
@@ -84,3 +97,39 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id AND assignee_id 
 UPDATE work_items SET assignee_id = NULL, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND assignee_id = sqlc.arg(user_id)::uuid AND project_id <> ALL (sqlc.arg(except_projects)::uuid[])
 RETURNING id, project_id, version;
+
+-- name: CreateLink :execrows
+INSERT INTO work_item_links (workspace_id, first_id, second_id, created_by)
+VALUES (@workspace_id, @first_id, @second_id, @created_by)
+ON CONFLICT DO NOTHING;
+
+-- name: DeleteLink :execrows
+DELETE FROM work_item_links WHERE workspace_id = @workspace_id AND first_id = @first_id AND second_id = @second_id;
+
+-- name: CreateComment :one
+INSERT INTO work_item_comments (id, workspace_id, work_item_id, body, created_by)
+VALUES (@id, @workspace_id, @work_item_id, @body, @created_by)
+RETURNING *;
+
+-- name: GetComment :one
+SELECT * FROM work_item_comments WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: UpdateComment :one
+UPDATE work_item_comments SET body = @body, version = version + 1, edited_at = now()
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: DeleteComment :exec
+DELETE FROM work_item_comments WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListMentions :many
+SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = @workspace_id AND comment_id = @comment_id ORDER BY user_id;
+
+-- name: SetMentions :exec
+WITH gone AS (
+    DELETE FROM work_item_comment_mentions
+    WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND user_id <> ALL (sqlc.arg(user_ids)::uuid[])
+)
+INSERT INTO work_item_comment_mentions (workspace_id, comment_id, user_id)
+SELECT @workspace_id::uuid, @comment_id::uuid, unnest(sqlc.arg(user_ids)::uuid[])
+ON CONFLICT DO NOTHING;

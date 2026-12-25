@@ -96,6 +96,9 @@ func (s *Service) move(ctx context.Context, actor authz.Actor, t target, to plac
 			if c.rows[0], err = s.save(ctx, c, row, nil, changes); err != nil {
 				return err
 			}
+			if err := s.name(ctx, c, row.ProjectID, changes); err != nil {
+				return err
+			}
 			if err := s.events.Publish(ctx, c.tx, changed(c.actor, row.ProjectID, row.ID, event.WorkItemUpdated, c.rows[0].Version, changes)); err != nil {
 				return err
 			}

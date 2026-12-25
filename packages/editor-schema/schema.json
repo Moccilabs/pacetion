@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A formatted text of Pacetion: BlockNote blocks",
+  "x-schema-version": 1,
+  "$ref": "#/$defs/blocks",
+  "$defs": {
+    "blocks": { "type": "array", "items": { "$ref": "#/$defs/block" } },
+    "block": {
+      "type": "object",
+      "required": ["id", "type", "props", "content", "children"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "type": { "enum": ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock"] },
+        "props": { "type": "object" },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/inline" } },
+        "children": { "$ref": "#/$defs/blocks" }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["paragraph", "bulletListItem"] } } },
+          "then": { "properties": { "props": { "$ref": "#/$defs/aligned", "unevaluatedProperties": false } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "heading" } } },
+          "then": {
+            "properties": {
+              "props": { "$ref": "#/$defs/aligned", "required": ["level"], "properties": { "level": { "enum": [1, 2, 3] } }, "unevaluatedProperties": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "numberedListItem" } } },
+          "then": {
+            "properties": {
+              "props": { "$ref": "#/$defs/aligned", "properties": { "start": { "type": "integer", "minimum": 0, "maximum": 1000000 } }, "unevaluatedProperties": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "checkListItem" } } },
+          "then": {
+            "properties": {
+              "props": { "$ref": "#/$defs/aligned", "required": ["checked"], "properties": { "checked": { "type": "boolean" } }, "unevaluatedProperties": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "quote" } } },
+          "then": { "properties": { "props": { "$ref": "#/$defs/look", "unevaluatedProperties": false } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "codeBlock" } } },
+          "then": {
+            "properties": {
+              "props": {
+                "type": "object",
+                "required": ["language"],
+                "properties": { "language": { "type": "string", "pattern": "^[A-Za-z0-9+#._-]{0,40}$" } },
+                "additionalProperties": false
+              },
+              "content": { "items": { "$ref": "#/$defs/text" } }
+            }
+          }
+        }
+      ]
+    },
+    "look": {
+      "type": "object",
+      "required": ["textColor", "backgroundColor"],
+      "properties": { "textColor": { "const": "default" }, "backgroundColor": { "const": "default" } }
+    },
+    "aligned": {
+      "$ref": "#/$defs/look",
+      "required": ["textAlignment"],
+      "properties": { "textAlignment": { "const": "left" } }
+    },
+    "inline": {
+      "type": "object",
+      "properties": { "type": { "enum": ["text", "link"] } },
+      "required": ["type"],
+      "if": { "properties": { "type": { "const": "link" } } },
+      "then": { "$ref": "#/$defs/link" },
+      "else": { "$ref": "#/$defs/text" }
+    },
+    "text": {
+      "type": "object",
+      "required": ["type", "text", "styles"],
+      "properties": {
+        "type": { "const": "text" },
+        "text": { "type": "string", "pattern": "^[^\\x00]*$" },
+        "styles": {
+          "type": "object",
+          "properties": {
+            "bold": { "const": true },
+            "italic": { "const": true },
+            "underline": { "const": true },
+            "strike": { "const": true },
+            "code": { "const": true }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "required": ["type", "href", "content"],
+      "properties": {
+        "type": { "const": "link" },
+        "href": { "type": "string", "maxLength": 2000, "pattern": "^([Hh][Tt][Tt][Pp][Ss]?://|[Mm][Aa][Ii][Ll][Tt][Oo]:)[^\\x00-\\x20]+$" },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

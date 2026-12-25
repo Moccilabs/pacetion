@@ -1,0 +1,25 @@
+[
+  {
+    "id": "block-39",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "link",
+        "href": "vbscript:x",
+        "content": [
+          {
+            "type": "text",
+            "text": "x",
+            "styles": {}
+          }
+        ]
+      }
+    ],
+    "children": []
+  }
+]

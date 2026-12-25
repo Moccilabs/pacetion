@@ -1,0 +1,25 @@
+[
+  {
+    "id": "block-40",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "link",
+        "href": "//example.com",
+        "content": [
+          {
+            "type": "text",
+            "text": "x",
+            "styles": {}
+          }
+        ]
+      }
+    ],
+    "children": []
+  }
+]

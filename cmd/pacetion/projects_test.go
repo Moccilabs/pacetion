@@ -494,7 +494,7 @@ func TestShareWithAGuest(t *testing.T) {
 	tm.maya.put(webProject+"/members/"+ben, nil).want(t, http.StatusNoContent, "") // twice is fine
 	tm.wantEvent(t, "project_member.added", ben)
 	got := tm.ben.get(webProject).want(t, http.StatusOK, "").body
-	if want := []any{"project.view", "work_item.create", "work_item.edit"}; !slices.Equal(got["permissions"].([]any), want) {
+	if want := []any{"project.view", "work_item.create", "work_item.edit", "comment.create"}; !slices.Equal(got["permissions"].([]any), want) {
 		t.Errorf("ben has the permissions %v", got["permissions"])
 	}
 	if got := tm.ben.identifiers(""); got != "WEB" {

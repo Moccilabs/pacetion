@@ -1,0 +1,20 @@
+[
+  {
+    "id": "block-28",
+    "type": "heading",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left",
+      "level": 7
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "x",
+        "styles": {}
+      }
+    ],
+    "children": []
+  }
+]

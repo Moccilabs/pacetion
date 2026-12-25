@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { Priority } from "../../api/client";
 
 export const layouts = { list: "List", board: "Board" };
@@ -62,6 +63,12 @@ export const viewOf = (search: ListSearch): View => ({
 export const searchOf = (view: View): ListSearch =>
   parseSearch({ ...view, ...Object.fromEntries(filterNames.map((name) => [name, view[name].join(",")])) });
 
+/** What the page of a work item has to know about the list that it was opened from. The same view is the same object. */
+export const useListOf = (view: View): ListSearch => {
+  const list = JSON.stringify(searchOf(view));
+  return useMemo(() => JSON.parse(list) as ListSearch, [list]);
+};
+
 /** The filters for the server. */
 export const filtersOf = (view: View) => ({
   ...(view.status.length > 0 && { status: view.status }),
@@ -81,6 +88,15 @@ export function today(timezone: string, now = new Date()): string {
     return format(); // the server knows more timezones than this browser
   }
 }
+
+/** The day of a moment where the user is. */
+export const dayOf = (at: string, timezone: string) => today(timezone, new Date(at));
+
+/** "4 Nov 2026" */
+export const fullDate = (date: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+
+/** "4 Nov", or "4 Nov 2025" when the year is another one than in `now`. */
+export const plainDate = (date: string, now: string) => (date.slice(0, 4) === now.slice(0, 4) ? fullDate(date).slice(0, -5) : fullDate(date));
 
 /** "12 Nov", or "12 Nov ’27" when the year is another one than in `now`. A due date is the same day everywhere. */
 export function shortDate(date: string, now: string): string {

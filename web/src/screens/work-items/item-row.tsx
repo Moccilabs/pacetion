@@ -5,13 +5,16 @@ import { Checkbox } from "../../components/field";
 import { Icon } from "../../components/icon";
 import { Popover } from "../../components/popover";
 import { type Change, useItemChange } from "./changes";
-import { Assignee, DueDate, LabelPills, NoAccount, PriorityIcon, roomFor, StatusIcon } from "./fields";
+import { Assignee, Counts, DueDate, LabelPills, NoAccount, PriorityIcon, roomFor, StatusIcon } from "./fields";
 import { ItemMenu } from "./item-menu";
 import { AssigneePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
-import { priorities, shortDate } from "./view";
+import { type ListSearch, priorities, shortDate } from "./view";
+import { ItemLink } from "../work-item/item-link";
 
 type RowProps = {
   place: { slug: string; project: string };
+  /** For the page that the title leads to. */
+  list: ListSearch;
   item: WorkItem;
   statuses: Status[];
   labels: ReadonlyMap<string, Label>;
@@ -25,7 +28,7 @@ type RowProps = {
 const target = "-m-1.5 flex items-center rounded-md p-1.5 hover:bg-accent";
 
 /** One work item. Every field can be changed where it stands. */
-export const ItemRow = memo(function ItemRow({ place, item, statuses, labels, today, selected, selectable, onSelect }: RowProps) {
+export const ItemRow = memo(function ItemRow({ place, list, item, statuses, labels, today, selected, selectable, onSelect }: RowProps) {
   const save = useItemChange(place, item.id);
   const { code } = item;
   const status = statuses.find(({ id }) => id === item.status_id);
@@ -57,7 +60,19 @@ export const ItemRow = memo(function ItemRow({ place, item, statuses, labels, to
           {(close) => <StatusPicker statuses={statuses} value={item.status_id} onPick={(id) => set({ status_id: id }, close)} />}
         </Popover>
       </td>
-      <td className={`py-2.5 pr-3 text-[14px] leading-[17px] font-medium break-words ${done ? "text-muted-foreground" : ""}`}>{item.title}</td>
+      <td className="py-2.5 pr-3">
+        <div className="flex items-center gap-3">
+          <ItemLink
+            slug={place.slug}
+            code={code}
+            list={list}
+            className={`min-w-0 rounded-[2px] text-[14px] leading-[17px] font-medium break-words hover:underline ${done ? "text-muted-foreground" : ""}`}
+          >
+            {item.title}
+          </ItemLink>
+          <Counts item={item} />
+        </div>
+      </td>
       <td className={`pr-3 ${roomFor.labels}`}>
         <Popover
           label={`Labels of ${code}: ${itsLabels.map(({ name }) => name).join(", ") || "none"}`}

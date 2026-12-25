@@ -3,3 +3,24 @@
 //   sqlc v1.32.0
 
 package store
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Document struct {
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	OwnerType     string
+	OwnerID       uuid.UUID
+	Seed          []byte
+	Content       []byte
+	PlainText     string
+	Version       int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
+}

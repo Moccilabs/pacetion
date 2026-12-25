@@ -1,5 +1,6 @@
 import type { Label, Project, ProjectItem, ProjectMember, Status, User } from "../api/client";
 import { type Answer, problem } from "./server";
+import { answerWorkItemPage, type Page } from "./work-item-page";
 import { answerWorkItems, type FakeWorkItem } from "./work-items";
 
 /** A project with everything that belongs to it. */
@@ -47,7 +48,7 @@ export const label = (group: Label["group"], name: string, change: Partial<Label
   ...change,
 });
 
-export type State = { workItems: FakeWorkItem[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
+export type State = { pages: Record<string, Page>; workItems: FakeWorkItem[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
 type Change = Record<string, unknown> & { version: number };
 
 export const conflict = () => problem(409, "version_conflict", "Someone else changed it in the meantime.");
@@ -58,6 +59,10 @@ export function answerProjects(state: State, operation: string, url: URL, body: 
   const [method, path = ""] = operation.split(" ");
   const [, area, ref, part, id] = path.split("/");
   if (area === "labels") return answerLabels(state, method!, ref, url, body);
+  if (area === "work-items" || area === "documents" || area === "comments") {
+    const answer = answerWorkItemPage(state, method!, path.split("/").slice(1), url, body);
+    if (answer) return answer;
+  }
   if (area === "work-items") return answerWorkItems(state, method!, ref, undefined, url, body, part);
   if (area !== "projects") return undefined;
   if (!ref) return method === "GET" ? list(state, url) : create(state, body as Partial<Project> & { lead_id?: string });

@@ -1,0 +1,145 @@
+import type { Activity, Comment, StoredDocument, WorkItemRef } from "../api/client";
+import type { FakeProject, State } from "./projects";
+import { notFound } from "./projects";
+import { type Answer, problem } from "./server";
+import type { FakeWorkItem } from "./work-items";
+
+/** What only the page of a work item shows, by the ID of the work item. */
+export type Page = {
+  description?: StoredDocument;
+  /** The IDs of linked work items. The other one has to have it too. */
+  links?: string[];
+  /** The oldest first. */
+  activity?: Activity[];
+  archived_at?: string;
+};
+
+/** A paragraph as the editor stores it. */
+export const paragraph = (text: string, id = `p-${text.length}`) => ({
+  id,
+  type: "paragraph",
+  props: { textColor: "default", backgroundColor: "default", textAlignment: "left" },
+  content: [{ type: "text", text, styles: {} }],
+  children: [],
+});
+
+export const comment = (id: string, author: { user_id: string; name: string }, body: string, change: Partial<Comment> = {}): Activity => ({
+  id,
+  type: "comment",
+  at: "2026-12-25T01:00:00Z",
+  actor: author,
+  comment: { id, body, mentions: [], author, can_edit: true, version: 1, created_at: "2026-12-25T01:00:00Z", ...change },
+});
+
+const statusOf = (state: State, item: FakeWorkItem) => state.projects.find((p) => p.id === item.project)?.statuses.find((s) => s.id === item.status_id);
+
+export function withCounts(state: State, item: FakeWorkItem): FakeWorkItem {
+  const subTasks = state.workItems.filter((other) => other.parent_id === item.id && !other.archived);
+  const comments = (state.pages[item.id]?.activity ?? []).filter(({ type }) => type === "comment").length;
+  return {
+    ...item,
+    sub_task_count: subTasks.length || item.sub_task_count,
+    done_sub_task_count: subTasks.filter((other) => statusOf(state, other)?.category === "done").length || item.done_sub_task_count,
+    comment_count: comments || item.comment_count,
+  };
+}
+
+function ref(state: State, item: FakeWorkItem): WorkItemRef {
+  const status = statusOf(state, item)!;
+  return { id: item.id, code: item.code, title: item.title, status_name: status.name, status_color: status.color, status_category: status.category };
+}
+
+const pageOf = (state: State, item: FakeWorkItem) => (state.pages[item.id] ??= {});
+
+const mentionsIn = (state: State, body: string) =>
+  state.members.filter(({ user_id: id }) => body.includes(`<@${id}>`)).map(({ user_id, name }) => ({ user_id, name }));
+
+/** Answers what the page of a work item asks for. `parts` is the path below the workspace. */
+export function answerWorkItemPage(state: State, method: string, parts: string[], url: URL, body: unknown): Answer | undefined {
+  const [area, id = "", part, other = ""] = parts;
+  const find = (key: string) => state.workItems.find((item) => item.id === key || item.code === key || formerCode(state.projects, item) === key);
+  const me = { user_id: state.user!.id, name: state.user!.name };
+  if (area === "documents") {
+    const item = find(part ?? "")!;
+    const page = pageOf(state, item);
+    page.description ??= { version: 0, schema_version: 1, content: [] };
+    if (method === "GET") return { body: page.description };
+    const { version, content, schema_version: schema } = body as StoredDocument;
+    if (version !== page.description.version) return problem(409, "version_conflict", "Someone else changed the text in the meantime.", { current: page.description });
+    page.description = { version: version + 1, schema_version: schema, content, updated_by: me };
+    return { body: page.description };
+  }
+  if (area === "comments") {
+    const page = Object.values(state.pages).find(({ activity }) => activity?.some((entry) => entry.id === id));
+    if (!page) return notFound();
+    const entry = page.activity!.find((found) => found.id === id)!;
+    if (method === "DELETE") {
+      page.activity = page.activity!.filter((found) => found !== entry);
+      return { status: 204 };
+    }
+    const { body: text, version } = body as { body: string; version: number };
+    if (version !== entry.comment!.version) return problem(409, "version_conflict", "This comment has been changed in the meantime.", { current: entry.comment });
+    entry.comment = { ...entry.comment!, body: text, mentions: mentionsIn(state, text), version: entry.comment!.version + 1, edited_at: "2026-12-25T02:00:00Z" };
+    return { body: entry.comment };
+  }
+  if (area !== "work-items") return undefined;
+  if (id === "search") {
+    const search = url.searchParams.get("search")!.toLowerCase();
+    const project = url.searchParams.get("project");
+    const found = state.workItems.filter((item) => `${item.code} ${item.title}`.toLowerCase().includes(search) && (!project || item.project === project));
+    return { body: { items: found.map((item) => ref(state, item)) } };
+  }
+  const item = find(id);
+  if (!part || !["details", "links", "neighbors", "activity", "comments"].includes(part)) return undefined;
+  if (!item) return notFound();
+  const page = pageOf(state, item);
+  switch (`${method} ${part}`) {
+    case "GET details": {
+      const { id: projectId, identifier, name } = state.projects.find((p) => p.id === item.project)!;
+      const parent = state.workItems.find((found) => found.id === item.parent_id);
+      return {
+        body: {
+          work_item: withCounts(state, item),
+          project: { id: projectId, identifier, name },
+          ...(parent && { parent: ref(state, parent) }),
+          ...(item.archived && { archived_at: "2026-12-25T03:00:00Z" }),
+        },
+      };
+    }
+    case "GET links":
+      return { body: { items: (page.links ?? []).map((link) => ref(state, find(link)!)) } };
+    case "POST links": {
+      const { item: linked } = body as { item: string };
+      page.links = [...(page.links ?? []), linked];
+      return { status: 204 };
+    }
+    case "DELETE links":
+      page.links = (page.links ?? []).filter((link) => link !== other);
+      return { status: 204 };
+    case "GET neighbors": {
+      const all = state.workItems.filter((found) => found.project === item.project && !found.archived);
+      const at = all.indexOf(item);
+      return { body: { position: at + 1, total: all.length, ...(all[at - 1] && { previous: all[at - 1]!.code }), ...(all[at + 1] && { next: all[at + 1]!.code }) } };
+    }
+    case "GET activity": {
+      const show = url.searchParams.get("show");
+      const entries = (page.activity ?? []).filter(({ type }) => show === "all" || (type === "comment") === (show === "comments")).toReversed();
+      const from = Number(url.searchParams.get("cursor") ?? 0);
+      const to = from + Number(url.searchParams.get("limit"));
+      return { body: { items: entries.slice(from, to), ...(to < entries.length && { next_cursor: String(to) }) } };
+    }
+    case "POST comments": {
+      const { body: text } = body as { body: string };
+      const entry = comment(`comment-${(page.activity ?? []).length + 1}`, me, text, { mentions: mentionsIn(state, text) });
+      page.activity = [...(page.activity ?? []), entry];
+      return { status: 201, body: entry.comment };
+    }
+    default:
+      return undefined;
+  }
+}
+
+function formerCode(projects: FakeProject[], item: FakeWorkItem): string | undefined {
+  const former = projects.find((p) => p.id === item.project)?.former[0];
+  return former && `${former}-${item.code.split("-")[1]}`;
+}

@@ -71,6 +71,7 @@ func (s *Service) Register(members huma.API) {
 	s.registerProjects(members)
 	s.registerLabels(members)
 	s.registerWorkItems(members)
+	s.registerDetails(members)
 	s.registerImports(members)
 }
 

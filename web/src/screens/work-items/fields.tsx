@@ -1,12 +1,13 @@
-import { Calendar03Icon, UserIcon } from "@hugeicons/core-free-icons";
-import type { Label, Person, Priority, Status } from "../../api/client";
+import { Calendar03Icon, Comment01Icon, GitBranchIcon, UserIcon } from "@hugeicons/core-free-icons";
+import type { Label, Person, Priority, Status, WorkItem, WorkItemRef } from "../../api/client";
 import { Avatar, initials } from "../../components/avatar";
 import { ColorDot, colorText } from "../../components/color";
 import { Icon } from "../../components/icon";
+import { count } from "../../time";
 import { shortDate } from "./view";
 
 /** A ring in the color of the status: half full for work in progress, with a dot for done. */
-export function StatusIcon({ status }: { status: Status | undefined }) {
+export function StatusIcon({ status }: { status: Pick<Status, "color" | "category"> | undefined }) {
   return (
     <svg viewBox="0 0 14 14" width={14} height={14} className={`shrink-0 ${status ? colorText(status.color) : "text-muted-foreground"}`} fill="none" aria-hidden>
       <circle cx={7} cy={7} r={6.1} stroke="currentColor" strokeWidth={1.6} />
@@ -52,6 +53,31 @@ export function DueDate({ date, today, overdue }: { date: string; today: string;
   );
 }
 
+/** How many sub-tasks are done, and how many comments there are. It says nothing about none. */
+export function Counts({ item }: { item: WorkItem }) {
+  const { sub_task_count: subTasks, done_sub_task_count: done, comment_count: comments } = item;
+  return (
+    <>
+      {subTasks > 0 && (
+        <span title={`${done} of ${subTasks} sub-tasks done`} className={countClass}>
+          <Icon icon={GitBranchIcon} size={14} />
+          <span aria-hidden>{`${done}/${subTasks}`}</span>
+          <span className="sr-only">{`${done} of ${subTasks} sub-tasks done`}</span>
+        </span>
+      )}
+      {comments > 0 && (
+        <span title={count(comments, "comment")} className={countClass}>
+          <Icon icon={Comment01Icon} size={14} />
+          <span aria-hidden>{comments}</span>
+          <span className="sr-only">{count(comments, "comment")}</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+const countClass = "relative flex shrink-0 items-center gap-1 text-[12px] leading-[normal] font-normal text-muted-foreground";
+
 /** Says above the people to choose from that an import left the name of someone without an account. */
 export function NoAccount({ name }: { name: string | undefined }) {
   return (
@@ -62,6 +88,9 @@ export function NoAccount({ name }: { name: string | undefined }) {
     )
   );
 }
+
+/** The status of a work item that a page only mentions, for its icon. */
+export const refStatus = ({ status_color: color, status_category: category }: WorkItemRef) => ({ color, category });
 
 /** `text` is the name of someone without an account, from an import. */
 export function Assignee({ person, text, size = 24 }: { person: Person | undefined; text?: string | undefined; size?: 22 | 24 }) {

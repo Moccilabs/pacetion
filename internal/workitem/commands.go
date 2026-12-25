@@ -26,6 +26,7 @@ type fields struct {
 	LabelIDs *[]uuid.UUID // all labels that the work item has afterwards
 	DueDate  httpapi.Optional[httpapi.Date]
 	Estimate httpapi.Optional[int32]
+	ParentID httpapi.Optional[uuid.UUID] // needs the project to be held alone
 }
 
 // people returns the new assignee, if there is one.
@@ -191,13 +192,18 @@ func (s *Service) add(ctx context.Context, c *command, projectID, importID uuid.
 	if !authz.Can(c.actor, authz.WorkItemCreate, where) {
 		return httpapi.Forbidden()
 	}
+	for _, in := range items {
+		if err := checkParent(ctx, c.q, workspaceID, projectID, uuid.Nil, in.ParentID.Value); err != nil {
+			return err
+		}
+	}
 	// Creations and moves in one project take turns since TakeNumbers, so nobody else uses these ranks.
 	last, err := c.q.LastRank(ctx, store.LastRankParams{WorkspaceID: workspaceID, ProjectID: projectID})
 	if err != nil {
 		return err
 	}
 	c.rows = make([]store.WorkItem, len(items))
-	events := make([]event.Event, len(items))
+	events := make([]event.Event, len(items), len(items)+1)
 	for n, in := range items {
 		if last, err = rank.Between(last, ""); err != nil {
 			return err
@@ -206,6 +212,9 @@ func (s *Service) add(ctx context.Context, c *command, projectID, importID uuid.
 			return err
 		}
 		events[n].ImportID = importID
+		if parent := in.ParentID.Value; parent != nil {
+			events = append(events, about(c.actor, projectID, *parent, event.WorkItemSubTaskAdded, event.Change{New: c.rows[n].ID}))
+		}
 	}
 	return s.events.Publish(ctx, c.tx, events...)
 }
@@ -230,7 +239,7 @@ func (s *Service) insert(ctx context.Context, c command, projectID uuid.UUID, nu
 	row := store.CreateItemParams{
 		ID: id, WorkspaceID: workspaceID, ProjectID: projectID, Number: number, Title: *in.Title, StatusID: *in.StatusID, Priority: *in.Priority,
 		AssigneeID: in.Assignee.Value, AssigneeText: in.AssigneeText, DueDate: in.DueDate.Value.Stored(), Estimate: in.Estimate.Value,
-		Rank: place, CreatedBy: &c.actor.UserID,
+		Rank: place, CreatedBy: &c.actor.UserID, ParentID: in.ParentID.Value,
 	}
 	if description := strings.TrimSpace(in.Description); description != "" {
 		document, err := s.texts.CreatePlain(ctx, c.tx, workspaceID, subject, id, description)
@@ -248,7 +257,7 @@ func (s *Service) insert(ctx context.Context, c command, projectID uuid.UUID, nu
 	return created, changed(c.actor, projectID, id, event.WorkItemCreated, created.Version, map[string]event.Change{
 		"title": {New: row.Title}, "status_id": {New: row.StatusID}, "priority": {New: row.Priority}, "assignee_id": {New: row.AssigneeID},
 		"assignee_text": {New: row.AssigneeText}, "label_ids": {New: *in.LabelIDs}, "due_date": {New: in.DueDate.Value},
-		"estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID},
+		"estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID}, "parent_id": {New: row.ParentID},
 	}), nil
 }
 
@@ -265,6 +274,7 @@ func (in *fields) apply(row *store.WorkItem, labels *[]uuid.UUID) map[string]eve
 		setOptional(changes, "assignee_text", &row.AssigneeText, httpapi.Optional[string]{Sent: true})
 	}
 	setOptional(changes, "estimate", &row.Estimate, in.Estimate)
+	setOptional(changes, "parent_id", &row.ParentID, in.ParentID)
 	if in.DueDate.Sent && !sameDay(row.DueDate, in.DueDate.Value.Stored()) {
 		changes["due_date"] = event.Change{Old: httpapi.NewDate(row.DueDate), New: in.DueDate.Value}
 		row.DueDate = in.DueDate.Value.Stored()
@@ -297,12 +307,17 @@ func sameDay(a, b *time.Time) bool {
 
 // edit changes the same fields of several work items, all or none, and returns them.
 func (s *Service) edit(ctx context.Context, actor authz.Actor, targets []target, in fields) (items []Item, err error) {
-	err = s.change(ctx, actor, targets, authz.WorkItemEdit, in.people(), s.projects.Hold, func(c command) error {
+	hold := s.projects.Hold
+	if in.ParentID.Sent {
+		// Two changes at once could put two work items below each other.
+		hold = s.projects.HoldAlone
+	}
+	err = s.change(ctx, actor, targets, authz.WorkItemEdit, in.people(), hold, func(c command) error {
+		if err := c.open(targets...); err != nil {
+			return err
+		}
 		var projects []uuid.UUID
-		for n, row := range c.rows {
-			if row.ArchivedAt != nil {
-				return targets[n].explain(httpapi.NotFound(), "there is no such work item")
-			}
+		for _, row := range c.rows {
 			if !slices.Contains(projects, row.ProjectID) {
 				projects = append(projects, row.ProjectID)
 			}
@@ -330,10 +345,21 @@ func (s *Service) edit(ctx context.Context, actor authz.Actor, targets []target,
 				conflicts = append(conflicts, stored)
 				continue
 			}
+			if changes["parent_id"].New != nil {
+				if err := checkParent(ctx, c.q, row.WorkspaceID, row.ProjectID, row.ID, row.ParentID); err != nil {
+					return err
+				}
+			}
 			if c.rows[n], err = s.save(ctx, c, row, set, changes); err != nil {
 				return err
 			}
+			if err := s.name(ctx, c, row.ProjectID, changes); err != nil {
+				return err
+			}
 			events = append(events, changed(c.actor, row.ProjectID, row.ID, event.WorkItemUpdated, c.rows[n].Version, changes))
+			if _, ok := changes["parent_id"]; ok {
+				events = append(events, subTaskMoved(c.actor, stored, row.ParentID)...)
+			}
 		}
 		if len(conflicts) > 0 {
 			// Returning an error also undoes what was saved until here.
@@ -359,7 +385,7 @@ func (s *Service) save(ctx context.Context, c command, row store.WorkItem, label
 	}
 	return c.q.UpdateItem(ctx, store.UpdateItemParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank,
+		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank, ParentID: row.ParentID,
 	})
 }
 

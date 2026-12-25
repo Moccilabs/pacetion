@@ -1,0 +1,23 @@
+[
+  {
+    "id": "block-33",
+    "type": "codeBlock",
+    "props": {
+      "language": "text"
+    },
+    "content": [
+      {
+        "type": "link",
+        "href": "https://example.com",
+        "content": [
+          {
+            "type": "text",
+            "text": "x",
+            "styles": {}
+          }
+        ]
+      }
+    ],
+    "children": []
+  }
+]

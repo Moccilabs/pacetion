@@ -103,7 +103,7 @@ func (s *Service) registerExports(members huma.API) {
 		OperationID: "create-export", Method: http.MethodPost, Path: "/exports", Tags: tags,
 		Summary: "Export the whole workspace",
 		Description: "For owners. A ZIP file with CSV and JSON is made in the background; list-exports has the state. It holds everything in the workspace " +
-			"at one moment: also private projects, archived work items and the email addresses of members. While one is being made, the answer is 409 " +
+			"at one moment: also private projects, archived work items, comments and the email addresses of members. While one is being made, the answer is 409 " +
 			"with the code `export_running`.",
 		DefaultStatus: http.StatusAccepted, Errors: []int{http.StatusForbidden, http.StatusConflict},
 	}, func(ctx context.Context, _ *workspaceExportInput) (*exportOutput, error) {

@@ -1,5 +1,6 @@
 import { Add01Icon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Label, Status, WorkItem, WorkItemGroup } from "../../api/client";
@@ -13,13 +14,15 @@ import { type Dragged, type Target, useDrag } from "./drag";
 import { StatusIcon } from "./fields";
 import { useNear } from "./group";
 import { arrange, countWith, type Move, type Spot, useLoadedAt, useMoves } from "./moves";
-import { filtersOf, type View } from "./view";
+import { filtersOf, type ListSearch, type View } from "./view";
 
 const pageSize = 30;
 
 type BoardProps = {
   place: { slug: string; project: string };
   view: View;
+  /** The same for the pages of its work items. */
+  list: ListSearch;
   /** The columns, from left to right. */
   statuses: Status[];
   /** How many cards each column has on the server, and when that was loaded. Columns without any are missing. */
@@ -36,9 +39,10 @@ type Carried = { item: WorkItem; target: Target };
 const isSame = (a: Target, b: Target) => a.statusId === b.statusId && a.index === b.index;
 
 /** The work items of a project as cards, with a column for every status. */
-export function Board({ place, view, statuses, groups, countedAt, labels, today, onAdd }: BoardProps) {
+export function Board({ place, view, list, statuses, groups, countedAt, labels, today, onAdd }: BoardProps) {
   const board = useRef<HTMLDivElement>(null);
   const help = useId();
+  const navigate = useNavigate();
   const [carried, setCarried] = useState<Carried>();
   const [announcement, setAnnouncement] = useState("");
   // The card whose handle gets the focus next.
@@ -102,6 +106,7 @@ export function Board({ place, view, statuses, groups, countedAt, labels, today,
   }, [isCarrying]);
   const handlers: CardActions = {
     press,
+    open: ({ code }) => void navigate({ to: "/$slug/work-items/$item", params: { slug: place.slug, item: code }, state: { list } }),
     toggle: (item) => {
       focused.current = item.id;
       if (carried?.item.id === item.id) {
@@ -153,6 +158,7 @@ export function Board({ place, view, statuses, groups, countedAt, labels, today,
   });
   const [actions] = useState<CardActions>(() => ({
     press: (...args) => latest.current.press(...args),
+    open: (...args) => latest.current.open(...args),
     toggle: (...args) => latest.current.toggle(...args),
     key: (...args) => latest.current.key(...args),
     moveTo: (...args) => latest.current.moveTo(...args),
@@ -166,7 +172,7 @@ export function Board({ place, view, statuses, groups, countedAt, labels, today,
       className={`flex flex-1 flex-col gap-4 bg-sidebar p-4 md:min-h-[360px] md:flex-row md:overflow-x-auto md:p-6 ${dragged ? "cursor-grabbing" : ""}`}
     >
       <p id={help} hidden>
-        Press Space to pick it up and move it with the arrow keys.
+        Press Enter to open it. Press Space to pick it up and move it with the arrow keys.
       </p>
       <output aria-live="assertive" className="sr-only">
         {announcement}
@@ -188,6 +194,7 @@ export function Board({ place, view, statuses, groups, countedAt, labels, today,
             <Card
               key={item.id}
               place={place}
+              list={list}
               item={item}
               statuses={statuses}
               labels={labelsById}

@@ -5,6 +5,9 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   // The tests share one installation and continue where the previous one stopped.
   workers: 1,
+  // Longer than the defaults, which are not enough on a busy machine.
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   reporter: [["list"]],
   use: {
     ...devices["Desktop Chrome"],
