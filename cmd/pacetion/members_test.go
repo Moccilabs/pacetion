@@ -25,6 +25,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
+	"github.com/Moccilabs/pacetion/internal/project"
 	"github.com/Moccilabs/pacetion/internal/workspace"
 )
 
@@ -359,6 +360,7 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 	if err := errors.Join(
 		identity.AddJobs(cfg, i.app.db, i.app.passwordRule(), identity.NewLinks(signer, i.app.cfg.BaseURL), mailer),
 		workspace.AddJobs(cfg, i.app.db, identity.Directory{}, workspace.NewLinks(signer, i.app.cfg.BaseURL), mailer),
+		project.AddJobs(cfg, func() *project.Service { return i.app.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return i.app.imports }),
 		event.AddWorkers(cfg.Workers, i.app.db, nil),
 	); err != nil {

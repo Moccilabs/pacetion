@@ -71,7 +71,7 @@ test("an owner takes the whole workspace out, and brings a project back in", asy
 
   // One project, by somebody who is not an owner
   await signIn(member, maya);
-  await member.goto("/atlas/projects/WEB");
+  await member.goto("/atlas/projects/WEB/work-items");
   await expect(member.getByRole("row", { name: "Pricing table" })).toBeVisible();
   await capture(member, "work-items-export");
   downloading = member.waitForEvent("download");

@@ -1,0 +1,10 @@
+# The server of the load test: together 2 cores and 4 GB of memory, without room to swap.
+services:
+  app:
+    cpuset: "0,1"
+    mem_limit: 1g
+    memswap_limit: 1g
+  postgres:
+    cpuset: "0,1"
+    mem_limit: 3g
+    memswap_limit: 3g

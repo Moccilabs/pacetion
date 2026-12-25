@@ -159,12 +159,12 @@ describe("the page", () => {
   test("the empty list of a project offers an import to those who may", async () => {
     const web = project("WEB", "Website");
     fakeServer({ user: rafi, workspaces: [acmeAs("member")], projects: [web] });
-    open("/acme/projects/WEB");
+    open("/acme/projects/WEB/work-items");
     await heading("No work items yet");
     expect(screen.getByRole("link", { name: "Import a CSV" }).getAttribute("href")).toBe(`${page}/csv?project=WEB`);
     cleanup();
     web.permissions = ["project.view"];
-    open("/acme/projects/WEB");
+    open("/acme/projects/WEB/work-items");
     await heading("No work items yet");
     expect(screen.queryByRole("link", { name: "Import a CSV" })).toBeNull();
   });
@@ -287,7 +287,7 @@ describe("the export", () => {
     const web = project("WEB", "Website");
     web.permissions = ["project.view"];
     fakeServer({ user: rafi, workspaces: [acmeAs("guest")], projects: [web] });
-    open("/acme/projects/WEB");
+    open("/acme/projects/WEB/work-items");
     const link = await screen.findByRole("link", { name: "Export" });
     expect(link.getAttribute("href")).toBe(`${base}/projects/project-WEB/export`);
     expect(link.hasAttribute("download")).toBe(true);
@@ -459,7 +459,7 @@ describe("the import", () => {
       await act(() => vi.advanceTimersByTimeAsync(1100));
       await heading("128 work items are in Website");
       expect(screen.getByRole("link", { name: "Download the 2 rows" }).getAttribute("href")).toBe(`${path}/left-out-rows`);
-      expect(screen.getByRole("link", { name: "Open work items" }).getAttribute("href")).toBe("/acme/projects/WEB");
+      expect(screen.getByRole("link", { name: "Open work items" }).getAttribute("href")).toBe("/acme/projects/WEB/work-items");
     } finally {
       vi.useRealTimers();
     }
@@ -484,7 +484,7 @@ describe("the import", () => {
 });
 
 test("a name without an account stays on the work item until somebody takes over", async () => {
-  const { server } = start(draft(), "/acme/projects/WEB", { workItems: [workItem("WEB-1", "Contact form", { assignee_text: "Budi" })] });
+  const { server } = start(draft(), "/acme/projects/WEB/work-items", { workItems: [workItem("WEB-1", "Contact form", { assignee_text: "Budi" })] });
   const button = await screen.findByRole("button", { name: "Assignee of WEB-1: Budi (no account)" });
   expect(button.textContent).toBe("B");
   // Another change leaves the name alone.

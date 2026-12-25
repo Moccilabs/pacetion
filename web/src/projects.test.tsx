@@ -54,7 +54,7 @@ describe("creating a project", () => {
     await waitFor(() => expect(within(dialog().getByLabelText("Lead")).getAllByRole("option").map((o) => o.textContent)).toEqual(["No lead", "Rafi Pratama", "Dina Kusuma"]));
 
     await press("Create project");
-    await heading("Work items");
+    await heading("Website redesign and more");
     expect(app.path()).toBe("/acme/projects/SITE2L");
     expect(server.sent(`POST ${base}/projects`)).toEqual([
       { name: "Website redesign and more", identifier: "SITE2L", description: "", visibility: "workspace", lead_id: "u1" },
@@ -107,6 +107,9 @@ describe("creating a project", () => {
   });
 });
 
+/** The sidebar of the page that is shown now. */
+const sidebar = async () => within(await screen.findByRole("navigation", { name: "Acme" }));
+
 describe("the projects page", () => {
   const projects = [
     project("WEB", "Website", { lead }),
@@ -134,11 +137,15 @@ describe("the projects page", () => {
   test("the sidebar leads to the projects, and in the settings only to those the user may change", async () => {
     fakeServer({ user: rafi, workspaces: [acmeAs("member")], projects });
     const app = open("/acme");
-    const sidebar = within(await screen.findByRole("navigation", { name: "Acme" }));
-    await userEvent.click(await sidebar.findByRole("link", { name: "Operations" }));
-    await heading("Work items");
+    await userEvent.click(await (await sidebar()).findByRole("link", { name: "Operations" }));
+    await heading("Operations");
     expect(app.path()).toBe("/acme/projects/OPS");
-    expect((await screen.findByRole("link", { name: /^Work items/ })).getAttribute("aria-current")).toBe("page");
+    expect((await (await sidebar()).findByRole("link", { name: "Overview" })).getAttribute("aria-current")).toBe("page");
+    await userEvent.click((await sidebar()).getByRole("link", { name: /^Work items/ }));
+    await heading("Work items");
+    expect(app.path()).toBe("/acme/projects/OPS/work-items");
+    expect((await sidebar()).getByRole("link", { name: /^Work items/ }).getAttribute("aria-current")).toBe("page");
+    expect((await sidebar()).getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBeNull();
     await userEvent.click(screen.getAllByRole("link", { name: "Settings" })[0]!);
     const settings = within(await screen.findByRole("navigation", { name: "Settings" }));
     expect((await settings.findByRole("link", { name: "Website" })).getAttribute("href")).toBe("/acme/settings/projects/WEB");
@@ -149,16 +156,24 @@ describe("the projects page", () => {
 describe("one project", () => {
   test("a former identifier leads to the project", async () => {
     fakeServer({ user: rafi, workspaces: [acme], projects: [project("SITE", "Website", { former: ["WEB"] })] });
-    const app = open("/acme/projects/WEB?sort=priority");
+    const app = open("/acme/projects/WEB/work-items?sort=priority");
     await heading("Work items");
-    expect(app.path()).toBe("/acme/projects/SITE");
+    expect(app.path()).toBe("/acme/projects/SITE/work-items");
     expect(app.search()).toBe("?sort=priority");
+  });
+
+  test("links to its list from before it had an overview still lead there", async () => {
+    fakeServer({ user: rafi, workspaces: [acme], projects: [project("SITE", "Website", { former: ["WEB"] })] });
+    const app = open("/acme/projects/WEB?layout=board");
+    await heading("Work items");
+    expect(app.path()).toBe("/acme/projects/SITE/work-items");
+    expect(app.search()).toBe("?layout=board");
   });
 
   test("without the permission there is no way to the settings", async () => {
     fakeServer({ user: rafi, workspaces: [acmeAs("member")], projects: [project("OPS", "Operations", { permissions: ["project.view"] })] });
     open("/acme/projects/OPS");
-    await heading("Work items");
+    await heading("Operations");
     expect(document.querySelector('a[href="/acme/settings/projects/OPS"]')).toBeNull();
   });
 
@@ -217,7 +232,7 @@ describe("project settings", () => {
     await userEvent.selectOptions(await screen.findByLabelText("Lead"), await screen.findByRole("option", { name: "Dina Kusuma" }));
     await press("Save changes");
     await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB"));
-    await heading("Work items");
+    await heading("Website");
   });
 
   test("statuses can be added, changed and moved without a pointer", async () => {

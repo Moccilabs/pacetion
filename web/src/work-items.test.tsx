@@ -35,7 +35,7 @@ const items = () => [
   workItem("WEB-2", "Write the docs", { due_date: "2026-01-01" }),
   workItem("WEB-3", "Ship it", { status_id: "completed", priority: "low" }),
 ];
-const start = async (initial: Parameters<typeof fakeServer>[0] = {}, path = "/acme/projects/WEB") => {
+const start = async (initial: Parameters<typeof fakeServer>[0] = {}, path = "/acme/projects/WEB/work-items") => {
   const server = fakeServer({
     user: { ...rafi, timezone: "UTC" },
     workspaces: [acme],
@@ -135,7 +135,7 @@ describe("the list", () => {
   });
 
   test("a copied URL shows the same", async () => {
-    await start({}, "/acme/projects/WEB?priority=high,low&sort=priority&group=priority");
+    await start({}, "/acme/projects/WEB/work-items?priority=high,low&sort=priority&group=priority");
     await waitFor(() => expect(codes()).toEqual(["WEB-1", "WEB-3"]));
     expect(groups()).toEqual(["High1", "Low1"]);
     expect(screen.getByRole("button", { name: "Filter by priority: 2 chosen" })).toBeTruthy();
@@ -152,7 +152,7 @@ describe("the list", () => {
     await screen.findByText("No work items yet");
     server.on(`GET ${web}/work-item-groups`, () => problem(500, "internal_error", "It broke."));
     document.body.replaceChildren();
-    open("/acme/projects/WEB");
+    open("/acme/projects/WEB/work-items");
     await screen.findByText("Couldn't load work items");
     server.on(`GET ${web}/work-item-groups`, () => ({ body: { groups: [], total: 0 } }));
     await press("Try again");

@@ -14,3 +14,6 @@ UPDATE documents SET seed = sqlc.arg(blocks)::jsonb, content = sqlc.arg(blocks):
     updated_by = @updated_by, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
+
+-- name: DeleteDocuments :exec
+DELETE FROM documents WHERE workspace_id = @workspace_id AND owner_type = @owner_type AND owner_id = ANY (sqlc.arg(owner_ids)::uuid[]);

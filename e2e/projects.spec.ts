@@ -27,6 +27,9 @@ test("an owner creates a project and shapes it", async ({ page }) => {
   await dialog.getByRole("button", { name: "Create project" }).click();
   await expect(heading(page, "No work items yet")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/acme/projects/WEB");
+  await capture(page, "overview-empty");
+  await page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: /^Work items/ }).click();
+  await expect(heading(page, "Work items")).toBeVisible();
   await capture(page, "work-items-empty");
 
   await page.goto("/acme/settings/projects/WEB");
@@ -112,7 +115,7 @@ test("a guest sees only the project that is shared with them", async ({ page, ba
   await guest.goto("/acme/projects/OPS");
   await expect(heading(guest, "This page wandered off")).toBeVisible();
   await guest.goto("/acme/projects/WEB");
-  await expect(heading(guest, "Work items")).toBeVisible();
+  await expect(heading(guest, "Website redesign")).toBeVisible();
 
   await access.getByRole("button", { name: "Stop sharing: Ben Kusuma" }).click();
   await expect(access.getByText("This project isn't shared with any guest.")).toBeVisible();
@@ -128,7 +131,7 @@ test("a project gets another address, and comes back after it was archived", asy
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page).toHaveURL(/\/acme\/settings\/projects\/SITE$/);
   await page.goto("/acme/projects/WEB");
-  await expect(heading(page, "Work items")).toBeVisible();
+  await expect(heading(page, "Website redesign")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/acme/projects/SITE");
   for (const [name, identifier] of [
     ["Mobile app", "MOB"],

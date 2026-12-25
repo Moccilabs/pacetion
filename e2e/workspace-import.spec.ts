@@ -55,7 +55,7 @@ test("a lead turns a spreadsheet of 130 rows into work items", async ({ page, ba
 
   // From here on it is Maya, the lead.
   await signIn(page, maya);
-  await page.goto("/studio/projects/WEB");
+  await page.goto("/studio/projects/WEB/work-items");
   await expect(heading(page, "No work items yet")).toBeVisible();
   await capture(page, "work-items-empty-import");
   await page.getByRole("link", { name: "Import a CSV" }).click();

@@ -256,6 +256,21 @@ func (q *Queries) DeleteLabel(ctx context.Context, arg DeleteLabelParams) error 
 	return err
 }
 
+const deleteProject = `-- name: DeleteProject :exec
+DELETE FROM projects WHERE workspace_id = $1 AND id = $2
+`
+
+type DeleteProjectParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// Statuses and members go with it. The identifiers stay taken.
+func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) error {
+	_, err := q.db.Exec(ctx, deleteProject, arg.WorkspaceID, arg.ID)
+	return err
+}
+
 const deleteStatus = `-- name: DeleteStatus :exec
 DELETE FROM project_statuses WHERE workspace_id = $1 AND id = $2
 `
@@ -513,6 +528,38 @@ func (q *Queries) ListStatuses(ctx context.Context, arg ListStatusesParams) ([]P
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockExpiredProject = `-- name: LockExpiredProject :one
+SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number FROM projects WHERE workspace_id = $1 AND archived_at <= now() - $2::interval
+ORDER BY archived_at, id LIMIT 1 FOR UPDATE
+`
+
+type LockExpiredProjectParams struct {
+	WorkspaceID uuid.UUID
+	Retention   time.Duration
+}
+
+// One that was archived long enough ago.
+func (q *Queries) LockExpiredProject(ctx context.Context, arg LockExpiredProjectParams) (Project, error) {
+	row := q.db.QueryRow(ctx, lockExpiredProject, arg.WorkspaceID, arg.Retention)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Identifier,
+		&i.Description,
+		&i.LeadID,
+		&i.Visibility,
+		&i.Version,
+		&i.StatusOrderVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ArchivedAt,
+		&i.NextNumber,
+	)
+	return i, err
 }
 
 const lockLabel = `-- name: LockLabel :one

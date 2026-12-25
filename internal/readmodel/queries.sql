@@ -14,14 +14,17 @@ SELECT count(*) FROM memberships WHERE workspace_id = @workspace_id;
 -- name: ListProjects :many
 -- The scope says which projects the actor may see, or manage when that is what they asked for.
 SELECT p.id, p.name, p.identifier, p.visibility, p.lead_id, COALESCE(u.name, '') AS lead_name,
-    COALESCE((SELECT max(e.created_at) FROM events e WHERE e.workspace_id = p.workspace_id AND e.project_id = p.id
+    COALESCE((SELECT max(e.created_at) FROM events e WHERE e.workspace_id = p.workspace_id AND e.project_id = p.id AND e.type <> 'work_item.deleted'
         AND (e.other_project_id IS NULL OR sqlc.arg(all_projects)::boolean OR e.other_project_id = ANY (sqlc.arg(projects)::uuid[]))), p.created_at)::timestamptz AS updated_at,
     i.items::int AS item_count, i.done::int AS done_count
 FROM projects p LEFT JOIN users u ON u.id = p.lead_id
 CROSS JOIN LATERAL (
-    SELECT count(*) AS items, count(*) FILTER (WHERE s.category = 'done') AS done
-    FROM work_items w JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-    WHERE w.workspace_id = p.workspace_id AND w.project_id = p.id AND w.archived_at IS NULL) i
+    -- Status by status, work_items_status_idx has everything that this counts.
+    SELECT COALESCE(sum(c.items), 0) AS items, COALESCE(sum(c.items) FILTER (WHERE s.category = 'done'), 0) AS done
+    FROM project_statuses s CROSS JOIN LATERAL (
+        SELECT count(*) AS items FROM work_items w
+        WHERE w.workspace_id = s.workspace_id AND w.project_id = s.project_id AND w.status_id = s.id AND w.archived_at IS NULL) c
+    WHERE s.workspace_id = p.workspace_id AND s.project_id = p.id) i
 WHERE p.workspace_id = @workspace_id AND p.archived_at IS NULL AND p.id > sqlc.arg(after)::uuid
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
   AND (sqlc.narg(lead_id)::uuid IS NULL OR p.lead_id = sqlc.narg(lead_id)::uuid)
@@ -119,7 +122,7 @@ WITH sorted AS (
       AND (cardinality(sqlc.arg(labels)::uuid[]) = 0 OR EXISTS (
         SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY (sqlc.arg(labels)::uuid[])))
       AND (sqlc.arg(completed)::boolean OR s.category <> 'done')
-      AND strpos(lower(w.title), lower(sqlc.arg(title)::text)) > 0
+      AND (sqlc.arg(title)::text = '' OR strpos(lower(w.title), lower(sqlc.arg(title)::text)) > 0)
 )
 SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.created_by, w.version,
     w.created_at, w.updated_at, w.number_key, w.text_key::text AS text_key,
@@ -140,30 +143,33 @@ LIMIT sqlc.arg(max_rows)::int;
 
 -- name: GroupWorkItems :many
 -- How many work items there are for each value of one field, in the order in which people
--- expect the values. Nobody is the last assignee.
-SELECT CASE sqlc.arg(group_by)::text WHEN 'status' THEN s.id::text WHEN 'priority' THEN w.priority WHEN 'label' THEN l.id::text
-        ELSE COALESCE(w.assignee_id::text, 'none') END::text AS key,
-    CASE sqlc.arg(group_by)::text WHEN 'status' THEN s.name WHEN 'priority' THEN w.priority WHEN 'label' THEN l.name
-        ELSE COALESCE(u.name, '') END::text AS name,
-    CASE sqlc.arg(group_by)::text WHEN 'status' THEN s.position WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
-        WHEN 'assignee' THEN (w.assignee_id IS NULL)::int ELSE 0 END::int AS place,
-    count(*)::int AS items
-FROM work_items w
-JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-LEFT JOIN users u ON u.id = w.assignee_id
-LEFT JOIN work_item_labels wl ON sqlc.arg(group_by)::text = 'label' AND wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id
-LEFT JOIN labels l ON l.workspace_id = wl.workspace_id AND l.id = wl.label_id
-WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND w.archived_at IS NULL
-  AND (cardinality(sqlc.arg(statuses)::uuid[]) = 0 OR w.status_id = ANY (sqlc.arg(statuses)::uuid[]))
-  AND (cardinality(sqlc.arg(priorities)::text[]) = 0 OR w.priority = ANY (sqlc.arg(priorities)::text[]))
-  AND (cardinality(sqlc.arg(assignees)::uuid[]) = 0 AND NOT sqlc.arg(unassigned)::boolean
-    OR w.assignee_id = ANY (sqlc.arg(assignees)::uuid[]) OR sqlc.arg(unassigned)::boolean AND w.assignee_id IS NULL)
-  AND (cardinality(sqlc.arg(labels)::uuid[]) = 0 OR EXISTS (
-    SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY (sqlc.arg(labels)::uuid[])))
-  AND (sqlc.arg(completed)::boolean OR s.category <> 'done')
-  AND strpos(lower(w.title), lower(sqlc.arg(title)::text)) > 0
-  AND (sqlc.arg(group_by)::text <> 'label' OR l.id IS NOT NULL)
-GROUP BY 1, 2, 3
+-- expect the values. Nobody is the last assignee. Names are looked up after counting.
+WITH counted AS (
+    SELECT CASE sqlc.arg(group_by)::text WHEN 'status' THEN w.status_id WHEN 'label' THEN wl.label_id WHEN 'assignee' THEN w.assignee_id END AS id,
+        CASE sqlc.arg(group_by)::text WHEN 'priority' THEN w.priority END AS priority, count(*)::int AS items
+    FROM work_items w
+    JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    LEFT JOIN work_item_labels wl ON sqlc.arg(group_by)::text = 'label' AND wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id
+    WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND w.archived_at IS NULL
+      AND (cardinality(sqlc.arg(statuses)::uuid[]) = 0 OR w.status_id = ANY (sqlc.arg(statuses)::uuid[]))
+      AND (cardinality(sqlc.arg(priorities)::text[]) = 0 OR w.priority = ANY (sqlc.arg(priorities)::text[]))
+      AND (cardinality(sqlc.arg(assignees)::uuid[]) = 0 AND NOT sqlc.arg(unassigned)::boolean
+        OR w.assignee_id = ANY (sqlc.arg(assignees)::uuid[]) OR sqlc.arg(unassigned)::boolean AND w.assignee_id IS NULL)
+      AND (cardinality(sqlc.arg(labels)::uuid[]) = 0 OR EXISTS (
+        SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY (sqlc.arg(labels)::uuid[])))
+      AND (sqlc.arg(completed)::boolean OR s.category <> 'done')
+      AND (sqlc.arg(title)::text = '' OR strpos(lower(w.title), lower(sqlc.arg(title)::text)) > 0)
+      AND (sqlc.arg(group_by)::text <> 'label' OR wl.label_id IS NOT NULL)
+    GROUP BY 1, 2
+)
+SELECT COALESCE(c.priority, c.id::text, 'none')::text AS key, COALESCE(c.priority, s.name, l.name, u.name, '')::text AS name,
+    CASE sqlc.arg(group_by)::text WHEN 'status' THEN s.position WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], c.priority)
+        WHEN 'assignee' THEN (c.id IS NULL)::int ELSE 0 END::int AS place,
+    c.items
+FROM counted c
+LEFT JOIN project_statuses s ON sqlc.arg(group_by)::text = 'status' AND s.workspace_id = @workspace_id AND s.id = c.id
+LEFT JOIN labels l ON sqlc.arg(group_by)::text = 'label' AND l.workspace_id = @workspace_id AND l.id = c.id
+LEFT JOIN users u ON sqlc.arg(group_by)::text = 'assignee' AND u.id = c.id
 ORDER BY 3, 2, 1;
 
 -- name: CountWorkItems :one
@@ -288,19 +294,25 @@ LIMIT sqlc.arg(max_rows)::int;
 
 -- name: SearchWorkItems :many
 -- By a part of the title or of the code, the one that has or had exactly this code first.
+WITH coded AS (
+    -- The projects that the search names: all of their codes begin with it, or it goes on with
+    -- the first digits of a number. This way no code has to be put together and compared.
+    SELECT i.project_id, bool_or(starts_with(i.identifier || '-', upper(sqlc.arg(search)::text))) AS everything,
+        max(substr(upper(sqlc.arg(search)::text), char_length(i.identifier) + 2)) FILTER (WHERE starts_with(upper(sqlc.arg(search)::text), i.identifier || '-')) AS digits
+    FROM project_identifiers i
+    WHERE i.workspace_id = @workspace_id AND i.project_id IS NOT NULL
+    GROUP BY i.project_id
+)
 SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category
 FROM work_items w
 JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
 JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN coded c ON c.project_id = p.id
 WHERE w.workspace_id = @workspace_id AND w.archived_at IS NULL AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
   AND (sqlc.narg(only_project)::uuid IS NULL OR p.id = sqlc.narg(only_project)::uuid)
-  AND (strpos(lower(w.title), lower(sqlc.arg(search)::text)) > 0 OR EXISTS (
-    SELECT FROM project_identifiers i
-    WHERE i.workspace_id = p.workspace_id AND i.project_id = p.id AND strpos(i.identifier || '-' || w.number, upper(sqlc.arg(search)::text)) = 1))
-ORDER BY EXISTS (
-    SELECT FROM project_identifiers i
-    WHERE i.workspace_id = p.workspace_id AND i.project_id = p.id AND i.identifier || '-' || w.number = upper(sqlc.arg(search)::text)) DESC, w.updated_at DESC, w.id
+  AND (c.everything OR c.digits IS NOT NULL AND starts_with(w.number::text, c.digits) OR strpos(lower(w.title), lower(sqlc.arg(search)::text)) > 0)
+ORDER BY COALESCE(w.number::text = c.digits, false) DESC, w.updated_at DESC, w.id
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: PlaceWorkItem :one
@@ -316,7 +328,7 @@ WITH listed AS (
           AND (cardinality(sqlc.arg(labels)::uuid[]) = 0 OR EXISTS (
             SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY (sqlc.arg(labels)::uuid[])))
           AND (sqlc.arg(completed)::boolean OR s.category <> 'done')
-          AND strpos(lower(w.title), lower(sqlc.arg(title)::text)) > 0
+          AND (sqlc.arg(title)::text = '' OR strpos(lower(w.title), lower(sqlc.arg(title)::text)) > 0)
         ) AS matches,
         CASE sqlc.arg(group_by)::text WHEN 'status' THEN s.position
             WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
@@ -334,14 +346,18 @@ WITH listed AS (
     JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
     LEFT JOIN users u ON u.id = w.assignee_id
     WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND w.archived_at IS NULL
-), placed AS (
-    SELECT l.id, l.matches, row_number() OVER everything AS place, lag(l.number) OVER everything AS previous, lead(l.number) OVER everything AS next,
-        count(*) FILTER (WHERE l.matches) OVER () AS total
-    FROM listed l WHERE l.matches OR l.id = sqlc.arg(work_item_id)::uuid
-    WINDOW everything AS (ORDER BY l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id)
+), me AS (
+    SELECT * FROM listed WHERE id = sqlc.arg(work_item_id)::uuid
 )
-SELECT p.matches::boolean AS matches, p.place::int AS place, COALESCE(p.previous, 0)::int AS previous, COALESCE(p.next, 0)::int AS next, p.total::int AS total
-FROM placed p WHERE p.id = sqlc.arg(work_item_id)::uuid;
+-- Comparing every row with one is much less work than sorting them all.
+SELECT m.matches::boolean AS matches,
+    (SELECT count(*) FROM listed l WHERE l.matches AND (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) <= (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id))::int AS place,
+    COALESCE((SELECT l.number FROM listed l WHERE l.matches AND (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) < (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id)
+        ORDER BY l.group_place DESC, l.group_name DESC, l.group_key DESC, l.number_key DESC, l.text_key DESC, l.id DESC LIMIT 1), 0)::int AS previous,
+    COALESCE((SELECT l.number FROM listed l WHERE l.matches AND (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) > (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id)
+        ORDER BY l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id LIMIT 1), 0)::int AS next,
+    (SELECT count(*) FROM listed l WHERE l.matches)::int AS total
+FROM me m;
 
 -- name: ListActivity :many
 -- Comments and events of one work item, the latest first. Entries that name another work item
@@ -389,3 +405,87 @@ UNION ALL
 SELECT l.id, l.name FROM labels l WHERE l.workspace_id = @workspace_id AND l.id = ANY (sqlc.arg(ids)::uuid[])
 UNION ALL
 SELECT u.id, u.name FROM users u WHERE u.id = ANY (sqlc.arg(ids)::uuid[]);
+
+-- name: CountProgress :one
+-- Every work item counts once: a late one only as overdue. today is the day where the reader is.
+SELECT count(*)::int AS total,
+    count(*) FILTER (WHERE i.category = 'done')::int AS completed,
+    count(*) FILTER (WHERE i.category <> 'done' AND i.late)::int AS overdue,
+    count(*) FILTER (WHERE i.category = 'in_progress' AND NOT i.late)::int AS in_progress,
+    count(*) FILTER (WHERE i.category = 'open' AND NOT i.late)::int AS not_started
+FROM (
+    SELECT s.category, COALESCE(w.due_date < sqlc.arg(today)::date, false) AS late
+    FROM work_items w JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND w.archived_at IS NULL) i;
+
+-- name: GetTimezones :one
+SELECT u.timezone AS of_user, w.timezone AS of_workspace FROM users u, workspaces w WHERE u.id = @user_id AND w.id = @workspace_id;
+
+-- name: ListTeam :many
+-- The same people as in ListProjectPeople, the lead first.
+SELECT u.id AS user_id, u.name, u.title, (p.lead_id IS NOT DISTINCT FROM u.id)::boolean AS leads, (count(*) OVER ())::int AS total
+FROM projects p
+JOIN memberships m ON m.workspace_id = p.workspace_id
+JOIN users u ON u.id = m.user_id
+WHERE p.workspace_id = @workspace_id AND p.id = @project_id
+  AND (m.role = ANY (sqlc.arg(all_roles)::text[]) OR p.visibility = 'workspace' AND m.role = ANY (sqlc.arg(open_roles)::text[])
+    OR p.lead_id = u.id OR EXISTS (
+      SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = u.id))
+ORDER BY leads DESC, m.id
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListArchivedLeads :many
+-- The archived projects that someone leads.
+SELECT id FROM projects WHERE workspace_id = @workspace_id AND archived_at IS NOT NULL AND lead_id = sqlc.arg(user_id)::uuid;
+
+-- name: ListArchive :many
+-- What can still be restored, the latest first. Work items of an archived project are missing:
+-- the project stands for them. Whoever archived something is the actor of its last such event.
+SELECT a.kind::text AS kind, a.id, a.project_id, a.identifier, a.number::int AS number, a.title, a.created_by, a.archived_at::timestamptz AS archived_at,
+    e.actor_id, COALESCE(u.name, '') AS actor_name
+FROM (
+    SELECT 'project' AS kind, p.id, p.id AS project_id, p.identifier, 0 AS number, p.name AS title, NULL::uuid AS created_by, p.archived_at
+    FROM projects p
+    WHERE p.workspace_id = @workspace_id AND sqlc.arg(with_projects)::boolean AND p.archived_at > now() - INTERVAL '90 days'
+      AND (sqlc.arg(all_managed)::boolean OR p.id = ANY (sqlc.arg(managed)::uuid[]))
+    UNION ALL
+    SELECT 'work_item', w.id, p.id, p.identifier, w.number, w.title, w.created_by, w.archived_at
+    FROM work_items w JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    WHERE w.workspace_id = @workspace_id AND sqlc.arg(with_items)::boolean AND w.archived_at > now() - INTERVAL '90 days' AND p.archived_at IS NULL
+      AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+) a
+LEFT JOIN LATERAL (
+    SELECT v.actor_id FROM events v
+    WHERE v.workspace_id = @workspace_id AND v.subject_id = a.id AND v.type = a.kind || '.archived'
+    ORDER BY v.id DESC LIMIT 1) e ON true
+LEFT JOIN users u ON u.id = e.actor_id
+WHERE NOT sqlc.arg(has_cursor)::boolean OR (a.archived_at, a.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid)
+ORDER BY a.archived_at DESC, a.id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: CountArchive :one
+SELECT (SELECT count(*) FROM projects p
+        WHERE p.workspace_id = @workspace_id AND p.archived_at > now() - INTERVAL '90 days'
+          AND (sqlc.arg(all_managed)::boolean OR p.id = ANY (sqlc.arg(managed)::uuid[])))::int AS projects,
+    (SELECT count(*) FROM work_items w JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+        WHERE w.workspace_id = @workspace_id AND w.archived_at > now() - INTERVAL '90 days' AND p.archived_at IS NULL
+          AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[])))::int AS work_items;
+
+-- name: ListWorkspacesInUse :many
+-- Works outside of workspaces.
+SELECT id, name, slug FROM workspaces WHERE created_at < sqlc.arg(until)::timestamptz AND archived_at IS NULL ORDER BY lower(name), slug;
+
+-- name: ListRolesNow :many
+SELECT user_id, role FROM memberships WHERE workspace_id = @workspace_id;
+
+-- name: ListRoleChangesSince :many
+-- The latest first, so that whoever goes through them ends with the roles that people had then.
+SELECT subject_id AS user_id, type, COALESCE(changes -> 'role' ->> 'old', '')::text AS old_role FROM events
+WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestamptz AND type IN ('member.joined', 'member.role_changed', 'member.removed')
+ORDER BY id DESC;
+
+-- name: ListActiveUsers :many
+-- Whoever created or changed a work item, its description or a comment.
+SELECT DISTINCT actor_id::uuid AS user_id FROM events
+WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestamptz AND created_at < sqlc.arg(until)::timestamptz
+  AND subject_type = 'work_item' AND actor_id IS NOT NULL;

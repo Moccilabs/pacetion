@@ -10,7 +10,7 @@ import { workItem } from "./test/work-items";
 
 const base = "/api/v1/workspaces/acme";
 const list = `GET ${base}/projects/project-WEB/work-items`;
-const start = async (path = "/acme/projects/WEB") => {
+const start = async (path = "/acme/projects/WEB/work-items") => {
   const server = fakeServer({
     user: { ...rafi, timezone: "UTC" },
     workspaces: [acme],

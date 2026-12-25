@@ -46,7 +46,9 @@ type Projects interface {
 	Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
 	HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
 	TakeNumbers(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, count int) (first int32, identifier string, err error)
+	HoldArchived(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, archived bool, err error)
 	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
+	WithArchivedAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 	Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error)
 	LabelGroups(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)
@@ -93,6 +95,9 @@ var (
 	errLabels   = &huma.ErrorDetail{Location: "body.label_ids", Message: "choose only one label of the group type"}
 	errParent   = &huma.ErrorDetail{Location: "body.parent_id", Message: "choose a work item of the same project"}
 	errCircle   = &huma.ErrorDetail{Location: "body.parent_id", Message: "a work item cannot be below itself or one of its sub-tasks"}
+	// Whoever gets this saw the project before it was archived.
+	errProjectArchived = httpapi.NewProblem(http.StatusConflict, "project_archived",
+		"The project of this work item is archived. Restore the project first.")
 	errConflict = httpapi.NewProblem(http.StatusConflict, "version_conflict",
 		"Someone else changed the same field in the meantime. Look at the latest version and try again.")
 )
@@ -360,7 +365,8 @@ func (s *Service) hold(ctx context.Context, tx pgx.Tx, actor authz.Actor, people
 	return actor, roles, nil
 }
 
-// holdProjects keeps the projects of the work items as they are. Archived ones are left out.
+// holdProjects keeps the projects of the work items as they are. What hold does not find is left
+// out: archived projects, for every command except restoring.
 func (s *Service) holdProjects(ctx context.Context, c *command, rows map[uuid.UUID]store.WorkItem, hold holder) (err error) {
 	projects := map[uuid.UUID]bool{}
 	for _, row := range rows {
@@ -377,7 +383,7 @@ func (s *Service) holdProjects(ctx context.Context, c *command, rows map[uuid.UU
 		c.identifiers[id] = identifier
 	}
 	// Only now, because who sees them may just have changed.
-	c.actor, err = s.projects.WithAccess(ctx, c.tx, c.actor)
+	c.actor, err = s.projects.WithArchivedAccess(ctx, c.tx, c.actor)
 	return err
 }
 

@@ -101,7 +101,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}))
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{}), integration.Directory{})
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{})
 	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil)
@@ -182,6 +182,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 		event.AddWorkers(cfg.Workers, a.db, consumers),
 		identity.AddJobs(cfg, a.db, a.passwordRule(), resetLinks, resetMailer),
 		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer),
+		project.AddJobs(cfg, func() *project.Service { return a.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
 	); err != nil {
 		return nil, err

@@ -89,7 +89,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
     // Rows that a filter hides are not selected.
     setSelected(new Set());
     void navigate({
-      to: "/$slug/projects/$project",
+      to: "/$slug/projects/$project/work-items",
       params: { slug, project: project.identifier },
       search: (search: Record<string, unknown>) => {
         const current = viewOf(parseSearch(search));

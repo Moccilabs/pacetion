@@ -1,3 +1,5 @@
+import { today } from "./screens/work-items/view";
+
 const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;
@@ -45,6 +47,18 @@ export function timeLeft(at: string, now = Date.now()): string {
   if (left >= 23.5 * hour) return `in ${count(Math.round(left / day), "day")}`;
   if (left >= hour) return `in ${count(Math.round(left / hour), "hour")}`;
   return "in less than an hour";
+}
+
+/** How long something archived is still there: "83 days left". */
+export function daysLeft(until: string, now = Date.now()): string {
+  return `${count(Math.max(1, Math.ceil((Date.parse(until) - now) / day)), "day")} left`;
+}
+
+/** "Dec 12", or "Dec 12, 2025" in another year, where the user is. */
+export function monthAndDay(at: string, timezone: string): string {
+  const date = today(timezone, new Date(at));
+  const sameYear = date.slice(0, 4) === today(timezone).slice(0, 4);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(!sameYear && { year: "numeric" }), timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
 }
 
 export const count = (n: number, noun: string) => `${n.toLocaleString("en")} ${noun}${n === 1 ? "" : "s"}`;

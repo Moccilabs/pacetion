@@ -122,3 +122,6 @@ UPDATE exports SET file = NULL WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ListRunningExports :many
 SELECT id FROM exports WHERE workspace_id = @workspace_id AND state = 'running';
+
+-- name: DeleteImportsOf :exec
+DELETE FROM imports WHERE workspace_id = @workspace_id AND project_id = @project_id;

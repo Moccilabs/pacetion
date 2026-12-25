@@ -8,6 +8,7 @@ import { LiveUpdates } from "./live/live-updates";
 import { installationParts, ssoOf, ssoPage } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
+import { ArchiveScreen } from "./screens/archive";
 import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
@@ -18,6 +19,7 @@ import { ImportExportScreen } from "./screens/imports/import-export";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
+import { ProjectOverviewScreen } from "./screens/projects/overview";
 import { ProjectsScreen } from "./screens/projects/projects";
 import { ResetPasswordScreen } from "./screens/reset-password";
 import { GeneralScreen } from "./screens/settings/general";
@@ -214,7 +216,7 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
 async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch = {}) {
@@ -232,12 +234,27 @@ async function requireProject({ queryClient }: Context, params: { slug: string; 
 const projectRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/projects/$project",
-  validateSearch: parseSearch,
-  beforeLoad: async ({ context, params, search }) => ({ project: await requireProject(context, params, "/$slug/projects/$project", search) }),
-  component: function WorkItems() {
+  beforeLoad: async ({ context, params, search }) => {
+    const list = parseSearch(search);
+    // The list was here before there was an overview. Links to one with filters still lead to it.
+    if (Object.keys(list).length > 0) throw redirect({ to: "/$slug/projects/$project/work-items", params, search: list, replace: true });
+    return { project: await requireProject(context, params, "/$slug/projects/$project") };
+  },
+  component: function ProjectOverview() {
     const { user, workspace, project } = projectRoute.useRouteContext();
+    return <ProjectOverviewScreen key={project.id} user={user} workspace={workspace} project={project} />;
+  },
+});
+
+const workItemsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/work-items",
+  validateSearch: parseSearch,
+  beforeLoad: async ({ context, params, search }) => ({ project: await requireProject(context, params, "/$slug/projects/$project/work-items", search) }),
+  component: function WorkItems() {
+    const { user, workspace, project } = workItemsRoute.useRouteContext();
     // The router keeps rejected parameters.
-    const search = parseSearch(projectRoute.useSearch());
+    const search = parseSearch(workItemsRoute.useSearch());
     return <WorkItemsScreen key={project.id} user={user} workspace={workspace} project={project} search={search} />;
   },
 });
@@ -263,6 +280,16 @@ const workItemRoute = createRoute({
   component: function WorkItemPage() {
     const { user, workspace, project } = workItemRoute.useRouteContext();
     return <WorkItemScreen user={user} workspace={workspace} project={project} code={workItemRoute.useParams().item} />;
+  },
+});
+
+const archiveRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/archive",
+  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" } => (tab === "projects" || tab === "work-items" ? { tab } : {}),
+  component: function Archive() {
+    const { user, workspace } = archiveRoute.useRouteContext();
+    return <ArchiveScreen key={workspace.id} user={user} workspace={workspace} tab={archiveRoute.useSearch().tab ?? "all"} />;
   },
 });
 
@@ -454,7 +481,9 @@ const routeTree = rootRoute.addChildren([
     dashboardRoute,
     projectsRoute,
     projectRoute,
+    workItemsRoute,
     workItemRoute,
+    archiveRoute,
     generalRoute,
     profileRoute,
     preferencesRoute,

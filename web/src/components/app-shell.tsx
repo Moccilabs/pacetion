@@ -1,8 +1,10 @@
 import {
   Add01Icon,
+  Archive01Icon,
   ArrowLeft01Icon,
   CheckmarkCircle02Icon,
   CubeIcon,
+  DashboardSquare01Icon,
   Download01Icon,
   Folder01Icon,
   Home01Icon,
@@ -16,7 +18,7 @@ import {
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
 import { instanceQuery, projectsQuery } from "../api/queries";
@@ -30,7 +32,7 @@ import { Icon, type IconSvgElement } from "./icon";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "projects" | "settings";
+type Section = "home" | "projects" | "archive" | "settings";
 
 type ShellProps = {
   user: User;
@@ -84,7 +86,7 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         activeOptions={{ exact: true }}
         params={{ slug: workspace.slug }}
         aria-label={workspace.name}
-        className={railItem(section !== "settings")}
+        className={railItem(section === "home" || section === "projects")}
       >
         <Icon icon={Folder01Icon} size={18} />
       </Link>
@@ -99,6 +101,9 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         </span>
       </button>
       <span className="h-px w-4 bg-border" />
+      <Link to="/$slug/archive" params={{ slug: workspace.slug }} aria-label="Archive" className={railItem(section === "archive")}>
+        <Icon icon={Archive01Icon} size={18} />
+      </Link>
       <Link to={firstSettingsPage(workspace)} params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
         <Icon icon={Settings01Icon} size={18} />
       </Link>
@@ -201,6 +206,11 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
             Home
           </SidebarLink>
           {withRail && (
+            <SidebarLink to="/$slug/archive" workspace={workspace} icon={Archive01Icon}>
+              Archive
+            </SidebarLink>
+          )}
+          {withRail && (
             <SidebarLink to={firstSettingsPage(workspace)} workspace={workspace} icon={Settings01Icon}>
               Settings
             </SidebarLink>
@@ -261,6 +271,8 @@ type ProjectLinksProps = {
 function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProps) {
   const query = useInfiniteQuery(projectsQuery(workspace.slug, { manage: settings }));
   const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
+  // Every other page about a project belongs to its work items.
+  const inList = !useMatchRoute()({ to: "/$slug/projects/$project" });
   if (projects.length === 0) return null;
   return (
     <div className="mt-3 flex flex-col gap-0.5">
@@ -268,6 +280,7 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
       {projects.map((project) => (
         <Fragment key={project.id}>
           <Link
+            activeOptions={{ exact: true }}
             to={settings ? "/$slug/settings/projects/$project" : "/$slug/projects/$project"}
             params={{ slug: workspace.slug, project: project.identifier }}
             className={`${sidebarLink} ${settings ? "aria-[current=page]:bg-muted aria-[current=page]:font-medium" : ""}`}
@@ -276,12 +289,12 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
             <span className="truncate">{project.name}</span>
           </Link>
           {project.id === current?.id && (
-            <div className="ml-[15px] flex flex-col border-l border-border py-0.5 pl-2.5">
-              <Link
-                to="/$slug/projects/$project"
-                params={{ slug: workspace.slug, project: project.identifier }}
-                className={`${sidebarLink} h-[30px] bg-muted font-medium`}
-              >
+            <div className="ml-[15px] flex flex-col gap-0.5 border-l border-border py-0.5 pl-2.5">
+              <Link to="/$slug/projects/$project" params={{ slug: workspace.slug, project: project.identifier }} activeOptions={{ exact: true }} className={projectPage}>
+                <Icon icon={DashboardSquare01Icon} className="text-warning" />
+                Overview
+              </Link>
+              <Link to="/$slug/projects/$project/work-items" params={{ slug: workspace.slug, project: project.identifier }} className={`${projectPage} ${inList ? "bg-muted font-medium" : ""}`}>
                 <Icon icon={CheckmarkCircle02Icon} className="text-success" />
                 <span className="flex-1">Work items</span>
                 <span className="text-[12px] font-normal text-muted-foreground">{project.item_count}</span>
@@ -299,10 +312,11 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
   );
 }
 
+const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent aria-[current=page]:bg-muted aria-[current=page]:font-medium";
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/projects" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "security"}`;
+  to: "/$slug" | "/$slug/projects" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */
@@ -368,7 +382,7 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
         <Icon icon={CheckmarkCircle02Icon} size={22} />
         Work
       </Link>
-      <button type="button" popoverTarget={accountMenuId} className={`${item} ${section === "settings" ? "" : "text-muted-foreground"}`}>
+      <button type="button" popoverTarget={accountMenuId} className={`${item} ${section === "settings" || section === "archive" ? "" : "text-muted-foreground"}`}>
         <Icon icon={UserIcon} size={22} />
         Me
       </button>
