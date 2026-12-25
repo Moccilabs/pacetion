@@ -13,7 +13,7 @@ export function open(path: string) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { path: () => router.state.location.pathname };
+  return { path: () => router.state.location.pathname, search: () => router.state.location.searchStr };
 }
 
 export const heading = (name: string) => screen.findByRole("heading", { name });

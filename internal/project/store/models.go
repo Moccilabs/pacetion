@@ -35,6 +35,7 @@ type Project struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	ArchivedAt         *time.Time
+	NextNumber         int32
 }
 
 type ProjectStatus struct {

@@ -90,6 +90,9 @@ type response struct {
 }
 
 func (r response) code() string {
+	if r.status < http.StatusBadRequest {
+		return "" // the code of a work item is something else
+	}
 	code, _ := r.body["code"].(string)
 	return code
 }

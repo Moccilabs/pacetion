@@ -7,6 +7,8 @@ export type Column = {
   /** In pixels, with the space to the next column. One column has none and takes the rest. */
   width?: number;
   align?: "center";
+  /** For columns that only some widths have room for. */
+  className?: string;
 };
 
 type TableProps = {
@@ -16,28 +18,30 @@ type TableProps = {
   minWidth: number;
   /** Without a frame of its own, for a table inside a card. */
   plain?: boolean;
+  /** With a quieter heading, and children that are `<tbody>` elements themselves. */
+  grouped?: boolean;
   children: ReactNode;
 };
 
-export function Table({ label, columns, minWidth, plain = false, children }: TableProps) {
+export function Table({ label, columns, minWidth, plain = false, grouped = false, children }: TableProps) {
   return (
     <div className={`relative w-full overflow-x-auto ${plain ? "[--inset:16px] sm:[--inset:24px]" : "rounded-lg border border-border bg-background [--inset:16px]"}`}>
       <table aria-label={label} className="w-full table-fixed border-collapse text-left text-[13px]" style={{ minWidth }}>
         <thead>
-          <tr className={`h-10 bg-sidebar ${plain ? "border-t border-border" : ""}`}>
+          <tr className={`${grouped ? "h-[38px]" : "h-10 bg-sidebar"} ${plain ? "border-t border-border" : ""}`}>
             {columns.map((column) => (
               <th
                 key={column.name}
                 scope="col"
                 style={{ width: column.width }}
-                className={`text-[12px] font-medium text-muted-foreground first:pl-(--inset) last:pr-(--inset) ${column.align ? "text-center" : ""}`}
+                className={`text-[12px] font-medium text-muted-foreground first:pl-(--inset) last:pr-(--inset) ${column.align ? "text-center" : ""} ${column.className ?? ""}`}
               >
                 {column.heading ?? column.name}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>{children}</tbody>
+        {grouped ? children : <tbody>{children}</tbody>}
       </table>
     </div>
   );

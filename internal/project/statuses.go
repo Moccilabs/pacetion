@@ -159,7 +159,7 @@ func (s *Service) deleteStatus(ctx context.Context, actor authz.Actor, ref strin
 		if isLast(list.Items, status) {
 			return errLastStatus
 		}
-		items, err := s.items.CountInStatus(ctx, c.tx, p.WorkspaceID, id)
+		items, err := s.items.CountInStatus(ctx, c.tx, p.WorkspaceID, p.ID, id)
 		if err != nil {
 			return err
 		}

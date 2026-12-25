@@ -29,6 +29,12 @@ const (
 	ProjectLead Permission = "project.lead"
 	// ProjectManage allows changing the settings, statuses and people of a project, and archiving it.
 	ProjectManage Permission = "project.manage"
+	// WorkItemCreate allows adding work items to a project.
+	WorkItemCreate Permission = "work_item.create"
+	// WorkItemEdit allows changing the fields of work items.
+	WorkItemEdit Permission = "work_item.edit"
+	// WorkItemArchive allows archiving work items and bringing them back.
+	WorkItemArchive Permission = "work_item.archive"
 	// LabelManage allows changing the labels that all projects share.
 	LabelManage Permission = "label.manage"
 	// MemberView allows seeing who belongs to the workspace.
@@ -56,23 +62,35 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		LabelManage, MemberView, MemberManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
 
 var (
 	// projectGrants hold for everyone in the projects that they may see.
-	projectGrants = []Permission{ProjectView}
+	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit}
 	// leadGrants also hold for the lead of a project.
-	leadGrants = []Permission{ProjectManage}
+	leadGrants = []Permission{ProjectManage, WorkItemArchive}
+	// creatorGrants also hold for whoever created something, as long as they see its project.
+	creatorGrants = []Permission{WorkItemArchive}
 )
 
 // Grants returns the permissions that a role has in the whole workspace. Clients use
 // them to decide what to show; the server decides with Can.
 func Grants(role Role) []Permission { return slices.Clone(workspaceGrants[role]) }
+
+// RolesWith returns the roles that have a permission in the whole workspace, for lists of people.
+func RolesWith(permission Permission) (roles []string) {
+	for _, role := range Roles() {
+		if slices.Contains(workspaceGrants[role], permission) {
+			roles = append(roles, string(role))
+		}
+	}
+	return roles
+}
 
 // GrantsIn returns the permissions that the actor has in one project, wherever they come from.
 func GrantsIn(actor Actor, resource Resource) []Permission {
@@ -105,10 +123,12 @@ type Actor struct {
 }
 
 // Resource is what the actor wants to touch. ProjectID is empty for resources
-// that belong to the workspace itself.
+// that belong to the workspace itself. CreatorID is only set for things whose creator may
+// do more with them than others.
 type Resource struct {
 	WorkspaceID uuid.UUID
 	ProjectID   uuid.UUID
+	CreatorID   uuid.UUID
 }
 
 // Can reports whether the actor may use the permission on one resource.
@@ -119,7 +139,14 @@ func Can(actor Actor, permission Permission, resource Resource) bool {
 	if slices.Contains(workspaceGrants[actor.Role], permission) {
 		return true
 	}
-	return resource.ProjectID != uuid.Nil && Scope(actor, permission).Includes(resource.ProjectID)
+	if resource.ProjectID == uuid.Nil {
+		return false
+	}
+	if resource.CreatorID != uuid.Nil && resource.CreatorID == actor.UserID && slices.Contains(creatorGrants, permission) &&
+		Scope(actor, ProjectView).Includes(resource.ProjectID) {
+		return true
+	}
+	return Scope(actor, permission).Includes(resource.ProjectID)
 }
 
 // ProjectScope is the set of projects a list, search, count or signal may cover.

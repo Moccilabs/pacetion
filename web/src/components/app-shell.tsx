@@ -1,4 +1,5 @@
 import {
+  Add01Icon,
   ArrowLeft01Icon,
   CheckmarkCircle02Icon,
   CubeIcon,
@@ -15,10 +16,11 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useRef } from "react";
-import type { User, Workspace } from "../api/client";
+import { Fragment, type ReactNode, useRef } from "react";
+import type { Project, User, Workspace } from "../api/client";
 import { projectsQuery } from "../api/queries";
 import { can } from "../roles";
+import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { useSignOut } from "../session";
 import { initials } from "./avatar";
 import { BrandMark } from "./brand";
@@ -33,6 +35,8 @@ type ShellProps = {
   workspace: Workspace;
   title: string;
   section?: Section;
+  /** The one that the page is about. */
+  project?: Project;
   /** Stands before the title in the header. */
   parent?: ReactNode;
   /** Buttons at the right end of the header. */
@@ -41,21 +45,23 @@ type ShellProps = {
 };
 
 /** The frame around every page of a workspace. Entries appear once their page exists. */
-export function AppShell({ user, workspace, title, section = "home", parent, actions, children }: ShellProps) {
+export function AppShell({ user, workspace, title, section = "home", project, parent, actions, children }: ShellProps) {
   return (
-    <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
-      <IconRail user={user} workspace={workspace} section={section} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
-        <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
-        <MobileTopBar workspace={workspace} title={title} section={section} />
-        <div className="flex min-h-0 flex-1">
-          <Sidebar workspace={workspace} section={section} className="hidden border-r border-border md:flex" />
-          <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+    <NewWorkItemProvider user={user} workspace={workspace} project={project}>
+      <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
+        <IconRail user={user} workspace={workspace} section={section} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
+          <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
+          <MobileTopBar workspace={workspace} title={title} section={section} project={project} />
+          <div className="flex min-h-0 flex-1">
+            <Sidebar workspace={workspace} section={section} project={project} className="hidden border-r border-border md:flex" />
+            <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+          </div>
         </div>
+        <TabBar workspace={workspace} section={section} />
+        <AccountMenu user={user} />
       </div>
-      <TabBar workspace={workspace} section={section} />
-      <AccountMenu user={user} />
-    </div>
+    </NewWorkItemProvider>
   );
 }
 
@@ -114,12 +120,13 @@ const firstSettingsPage = (workspace: Workspace) => (can(workspace, "workspace.m
 type SidebarProps = {
   workspace: Workspace;
   section: Section;
+  project: Project | undefined;
   /** On a phone the sidebar also has to lead to what the rail shows on larger screens. */
   withRail?: boolean;
   className?: string;
 };
 
-function Sidebar({ workspace, section, withRail = false, className }: SidebarProps) {
+function Sidebar({ workspace, section, project, withRail = false, className }: SidebarProps) {
   return (
     <nav
       aria-label={section === "settings" ? "Settings" : workspace.name}
@@ -166,6 +173,7 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
           <p className="flex h-8 items-center px-1 text-[16px] font-semibold">
             <span className="truncate">{workspace.name}</span>
           </p>
+          <NewWorkItemButton />
           <SidebarLink to="/$slug" workspace={workspace} icon={Home01Icon}>
             Home
           </SidebarLink>
@@ -180,10 +188,27 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
               Projects
             </SidebarLink>
           </div>
-          <ProjectLinks workspace={workspace} />
+          <ProjectLinks workspace={workspace} current={project} />
         </>
       )}
     </nav>
+  );
+}
+
+function NewWorkItemButton() {
+  const open = useNewWorkItem();
+  if (!open) return null;
+  return (
+    <button
+      type="button"
+      data-leaves-navigation
+      aria-keyshortcuts="C"
+      onClick={() => open()}
+      className="my-2 flex h-9 shrink-0 items-center gap-2 rounded-md border border-border bg-background px-3 text-[14px] font-medium shadow-control transition-colors duration-150 hover:bg-accent"
+    >
+      <Icon icon={Add01Icon} />
+      New work item
+    </button>
   );
 }
 
@@ -195,9 +220,11 @@ type ProjectLinksProps = {
   workspace: Workspace;
   /** Leads to their settings, and leaves out the projects whose settings the user may not change. */
   settings?: boolean;
+  /** Shows what there is in this project. */
+  current?: Project | undefined;
 };
 
-function ProjectLinks({ workspace, settings = false }: ProjectLinksProps) {
+function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProps) {
   const query = useInfiniteQuery(projectsQuery(workspace.slug, { manage: settings }));
   const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
   if (projects.length === 0) return null;
@@ -205,15 +232,29 @@ function ProjectLinks({ workspace, settings = false }: ProjectLinksProps) {
     <div className="mt-3 flex flex-col gap-0.5">
       <SidebarHeading>Projects</SidebarHeading>
       {projects.map((project) => (
-        <Link
-          key={project.id}
-          to={settings ? "/$slug/settings/projects/$project" : "/$slug/projects/$project"}
-          params={{ slug: workspace.slug, project: project.identifier }}
-          className={`${sidebarLink} aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
-        >
-          <Icon icon={CubeIcon} />
-          <span className="truncate">{project.name}</span>
-        </Link>
+        <Fragment key={project.id}>
+          <Link
+            to={settings ? "/$slug/settings/projects/$project" : "/$slug/projects/$project"}
+            params={{ slug: workspace.slug, project: project.identifier }}
+            className={`${sidebarLink} ${settings ? "aria-[current=page]:bg-muted aria-[current=page]:font-medium" : ""}`}
+          >
+            <Icon icon={CubeIcon} />
+            <span className="truncate">{project.name}</span>
+          </Link>
+          {project.id === current?.id && (
+            <div className="ml-[15px] flex flex-col border-l border-border py-0.5 pl-2.5">
+              <Link
+                to="/$slug/projects/$project"
+                params={{ slug: workspace.slug, project: project.identifier }}
+                className={`${sidebarLink} h-[30px] aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
+              >
+                <Icon icon={CheckmarkCircle02Icon} className="text-success" />
+                <span className="flex-1">Work items</span>
+                <span className="text-[12px] font-normal text-muted-foreground">{project.item_count}</span>
+              </Link>
+            </div>
+          )}
+        </Fragment>
       ))}
       {query.hasNextPage && (
         <button type="button" onClick={() => void query.fetchNextPage()} className={`${sidebarLink} text-muted-foreground`}>
@@ -249,7 +290,7 @@ function SidebarLink({ to, workspace, icon, children }: SidebarLinkProps) {
   );
 }
 
-function MobileTopBar({ workspace, title, section }: { workspace: Workspace; title: string; section: Section }) {
+function MobileTopBar({ workspace, title, section, project }: Pick<ShellProps, "workspace" | "title" | "project"> & { section: Section }) {
   const drawer = useRef<HTMLDialogElement>(null);
   const close = () => drawer.current?.close();
   return (
@@ -269,11 +310,11 @@ function MobileTopBar({ workspace, title, section }: { workspace: Workspace; tit
         ref={drawer}
         aria-label="Navigation"
         onClick={(event) => {
-          if (event.target === event.currentTarget || (event.target as Element).closest("a")) close();
+          if (event.target === event.currentTarget || (event.target as Element).closest("a, [data-leaves-navigation]")) close();
         }}
         className="open:animate-sheet m-0 h-dvh max-h-none border-r border-border bg-background text-foreground backdrop:bg-overlay"
       >
-        <Sidebar workspace={workspace} section={section} withRail />
+        <Sidebar workspace={workspace} section={section} project={project} withRail />
       </dialog>
     </header>
   );

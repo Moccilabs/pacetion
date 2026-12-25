@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
@@ -26,6 +27,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/version"
 	"github.com/Moccilabs/pacetion/internal/project"
 	"github.com/Moccilabs/pacetion/internal/readmodel"
+	"github.com/Moccilabs/pacetion/internal/workitem"
 	"github.com/Moccilabs/pacetion/internal/workspace"
 	"github.com/Moccilabs/pacetion/web"
 )
@@ -50,6 +52,7 @@ type app struct {
 	identity   *identity.Service
 	workspaces *workspace.Service
 	projects   *project.Service
+	workItems  *workitem.Service
 	readmodel  *readmodel.Service
 }
 
@@ -75,7 +78,8 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.NoItems{})
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs))
+	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil)
 	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, resetLinks, cfg.SMTP != nil); err != nil {
 		return nil, err
@@ -130,6 +134,7 @@ func (a *app) register(api huma.API) {
 	a.workspaces.Register(api, authed)
 	members := a.workspaces.MemberGroup(authed)
 	a.projects.Register(members)
+	a.workItems.Register(members)
 	a.readmodel.Register(members)
 }
 

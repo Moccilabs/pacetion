@@ -54,9 +54,9 @@ export function TextField(props: InputProps) {
   );
 }
 
-/** With `growing`, it starts as high as an input and grows with the text where the browser can do that. */
-export function TextAreaField(props: FieldProps & { growing?: boolean } & Omit<ComponentProps<"textarea">, "id">) {
-  const { label, error, help, helpTone, growing = false, ...area } = props;
+/** With `growing`, it starts as high as an input and grows with the text where the browser can do that. `tall` is for long texts. */
+export function TextAreaField(props: FieldProps & { growing?: boolean; tall?: boolean } & Omit<ComponentProps<"textarea">, "id">) {
+  const { label, error, help, helpTone, growing = false, tall = false, ...area } = props;
   return (
     <Field label={label} error={error} help={help} helpTone={helpTone}>
       {(control) => (
@@ -66,7 +66,7 @@ export function TextAreaField(props: FieldProps & { growing?: boolean } & Omit<C
             {...control}
             {...(growing && { rows: 1 })}
             className={`min-w-0 flex-1 resize-none bg-transparent px-3 text-[14px] leading-[21px] outline-none placeholder:text-muted-foreground ${
-              growing ? "field-sizing-content max-h-48 min-h-[34px] py-[6.5px]" : "h-21 py-2.5"
+              growing ? "field-sizing-content max-h-48 min-h-[34px] py-[6.5px]" : `${tall ? "h-[139px]" : "h-21"} py-2.5`
             }`}
           />
         </div>
@@ -112,10 +112,11 @@ export function SelectField(props: FieldProps & Omit<ComponentProps<typeof Selec
   );
 }
 
-export function Checkbox({ label, hideLabel = false, ...input }: { label: string; hideLabel?: boolean } & Omit<ComponentProps<"input">, "type">) {
+/** `className` is for the label, which holds the box and its text. */
+export function Checkbox({ label, hideLabel = false, className, ...input }: { label: ReactNode; hideLabel?: boolean } & Omit<ComponentProps<"input">, "type">) {
   return (
-    <label className="relative inline-flex cursor-pointer items-center gap-2 align-middle text-[13px] has-disabled:cursor-default">
-      <span className="relative flex size-4">
+    <label className={`relative inline-flex min-w-0 cursor-pointer items-center gap-2 align-middle text-[13px] has-disabled:cursor-default ${className ?? ""}`}>
+      <span className="relative flex size-4 shrink-0">
         <input
           type="checkbox"
           {...input}
@@ -127,7 +128,7 @@ export function Checkbox({ label, hideLabel = false, ...input }: { label: string
           className="pointer-events-none absolute inset-0 m-auto text-primary-foreground opacity-0 peer-checked:opacity-100"
         />
       </span>
-      <span className={hideLabel ? "sr-only" : ""}>{label}</span>
+      <span className={hideLabel ? "sr-only" : "min-w-0"}>{label}</span>
     </label>
   );
 }

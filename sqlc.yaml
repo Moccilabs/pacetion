@@ -25,6 +25,9 @@ sql:
           - db_type: timestamptz
             nullable: true
             go_type: { import: time, type: Time, pointer: true }
+          - db_type: date
+            nullable: true
+            go_type: { import: time, type: Time, pointer: true }
   - name: workspace
     engine: postgresql
     schema: migrations
@@ -45,6 +48,30 @@ sql:
       go:
         package: store
         out: internal/project/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true
+        overrides: *types
+  - name: document
+    engine: postgresql
+    schema: migrations
+    queries: internal/document/queries.sql
+    gen:
+      go:
+        package: store
+        out: internal/document/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true
+        overrides: *types
+  - name: workitem
+    engine: postgresql
+    schema: migrations
+    queries: internal/workitem/queries.sql
+    gen:
+      go:
+        package: store
+        out: internal/workitem/store
         sql_package: pgx/v5
         omit_unused_structs: true
         emit_pointers_for_null_types: true

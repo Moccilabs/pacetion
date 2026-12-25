@@ -1,5 +1,6 @@
 import type { Label, Project, ProjectItem, ProjectMember, Status, User } from "../api/client";
 import { type Answer, problem } from "./server";
+import { answerWorkItems, type FakeWorkItem } from "./work-items";
 
 /** A project with everything that belongs to it. */
 export type FakeProject = Project & { statuses: Status[]; order_version: number; people: ProjectMember[]; former: string[]; archived: boolean };
@@ -46,21 +47,23 @@ export const label = (group: Label["group"], name: string, change: Partial<Label
   ...change,
 });
 
-type State = { user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
+export type State = { workItems: FakeWorkItem[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
 type Change = Record<string, unknown> & { version: number };
 
-const conflict = () => problem(409, "version_conflict", "Someone else changed it in the meantime.");
-const notFound = () => problem(404, "not_found", "Not found.");
+export const conflict = () => problem(409, "version_conflict", "Someone else changed it in the meantime.");
+export const notFound = () => problem(404, "not_found", "Not found.");
 
 /** Answers the operations below a workspace that are about projects and labels. */
 export function answerProjects(state: State, operation: string, url: URL, body: unknown): Answer | undefined {
   const [method, path = ""] = operation.split(" ");
   const [, area, ref, part, id] = path.split("/");
   if (area === "labels") return answerLabels(state, method!, ref, url, body);
+  if (area === "work-items") return answerWorkItems(state, method!, ref, undefined, url, body);
   if (area !== "projects") return undefined;
   if (!ref) return method === "GET" ? list(state, url) : create(state, body as Partial<Project> & { lead_id?: string });
   const found = state.projects.find((p) => p.id === ref || p.identifier === ref || p.former.includes(ref));
   if (!found || (found.archived && part !== "restore")) return notFound();
+  if (part === "work-items" || part === "work-item-groups" || part === "people") return answerWorkItems(state, method!, part, found, url, body);
   const lead = (userId: unknown) => state.members.find((m) => m.user_id === userId);
 
   switch (`${method} ${part ?? ""}`) {
@@ -135,7 +138,7 @@ function list(state: State, url: URL): Answer {
   const lead = url.searchParams.get("lead");
   const items: ProjectItem[] = visible
     .filter((p) => `${p.name} ${p.identifier}`.toLowerCase().includes(search) && (!lead || p.lead?.user_id === lead))
-    .map((p) => ({ ...p, item_count: 0, percent_done: 0, updated_at: p.created_at }));
+    .map((p) => ({ ...p, item_count: state.workItems.filter((item) => item.project === p.id && !item.archived).length, percent_done: 0, updated_at: p.created_at }));
   const leads = new Map(visible.flatMap((p) => (p.lead ? [[p.lead.user_id, p.lead]] : [])));
   return { body: { items, total: visible.length, leads: [...leads.values()] } };
 }

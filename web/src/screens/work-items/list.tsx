@@ -1,0 +1,392 @@
+import { Add01Icon, ArrowUpDownIcon, CheckListIcon, CheckmarkCircle02Icon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import type { Priority, Project, Status, User, WorkItem, Workspace } from "../../api/client";
+import { statusesQuery, useAllLabels, workItemGroupsQuery, workItemsKey } from "../../api/queries";
+import { AppShell } from "../../components/app-shell";
+import { Avatar } from "../../components/avatar";
+import { Badge } from "../../components/badge";
+import { Button, buttonClass } from "../../components/button";
+import { Alert, EmptyState } from "../../components/feedback";
+import { Checkbox, SelectField } from "../../components/field";
+import { Icon } from "../../components/icon";
+import { Popover } from "../../components/popover";
+import { SearchField, useSearch } from "../../components/search-field";
+import { Switch } from "../../components/switch";
+import { type Column, Table } from "../../components/table";
+import { InviteButton } from "../members/invite-button";
+import { useAccessCheck } from "../members/table-parts";
+import { BulkBar } from "./bulk-bar";
+import type { Change } from "./changes";
+import { Assignee, PriorityIcon, roomFor, StatusIcon } from "./fields";
+import { Group, SkeletonRows } from "./group";
+import { useNewWorkItem } from "./new-work-item";
+import { AssigneeFilter, LabelFilter, OneOf, PriorityFilter, StatusFilter } from "./pickers";
+import {
+  type FilterName,
+  type Grouping,
+  groupings,
+  filtersOf,
+  type ListSearch,
+  maxTitle,
+  nobody,
+  type Order,
+  orders,
+  parseSearch,
+  priorities,
+  searchOf,
+  today,
+  type View,
+  viewOf,
+} from "./view";
+
+type ScreenProps = { user: User; workspace: Workspace; project: Project; search: ListSearch };
+
+/** The most work items that one change can cover. */
+const maxSelected = 100;
+
+/** The work items of a project, in groups. What it shows stands in the URL, so that it can be passed on. */
+export function WorkItemsScreen({ user, workspace, project, search }: ScreenProps) {
+  return (
+    <AppShell
+      user={user}
+      workspace={workspace}
+      title="Work items"
+      section="projects"
+      project={project}
+      parent={<span className="max-w-60 truncate">{project.name}</span>}
+      actions={<InviteButton workspace={workspace} />}
+    >
+      <title>{`Work items · ${project.name} · Pacetion`}</title>
+      <WorkItems user={user} workspace={workspace} project={project} view={viewOf(search)} />
+    </AppShell>
+  );
+}
+
+function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search"> & { view: View }) {
+  const { slug } = workspace;
+  const place = useMemo(() => ({ slug, project: project.id }), [slug, project.id]);
+  const navigate = useNavigate();
+  const openNew = useNewWorkItem();
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const setView = (change: Partial<View>) => {
+    // Rows that a filter hides are not selected.
+    setSelected(new Set());
+    void navigate({
+      to: "/$slug/projects/$project",
+      params: { slug, project: project.identifier },
+      search: (current: Record<string, unknown>) => searchOf({ ...viewOf(parseSearch(current)), ...change }),
+      replace: true,
+    });
+  };
+
+  const statuses = useQuery(statusesQuery(slug, project.id));
+  const labels = useAllLabels(slug);
+  const groups = useQuery({
+    ...workItemGroupsQuery(slug, project.id, { ...filtersOf(view), group_by: view.group }),
+    // While a filter changes, the old groups stay. Those of another field would have other keys.
+    placeholderData: (previous, query) => ((query?.queryKey.at(-1) as { group_by?: string } | undefined)?.group_by === view.group ? previous : undefined),
+  });
+  useAccessCheck(groups.error ?? statuses.error ?? labels.error);
+  const error = (!groups.data && groups.error) || (!statuses.data && statuses.error);
+
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const select = useCallback((id: string) => setSelected((current) => without(current, id) ?? new Set([...current, id])), []);
+  // The rows that each open group shows. Only they can be selected.
+  const [shown, setShown] = useState<Readonly<Record<string, WorkItem[]>>>({});
+  const show = useCallback((key: string, items: WorkItem[]) => setShown((current) => ({ ...current, [key]: items })), []);
+
+  const toggle = (key: string) => {
+    setCollapsed((current) => without(current, key) ?? new Set([...current, key]));
+    // Rows that nobody sees are not selected.
+    if (!collapsed.has(key)) setSelected((current) => new Set([...current].filter((id) => !shown[key]?.some((item) => item.id === id))));
+  };
+
+  const statusList = statuses.data?.items ?? [];
+  const now = today(user.timezone);
+  const inGroups = Object.values(shown).flat();
+  const rows = [...new Map(inGroups.map((item) => [item.id, item])).values()];
+  // A changed row stays where it was, until the group that it belongs to now is loaded and has it too.
+  const twice = rows.length < inGroups.length;
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (twice) void queryClient.invalidateQueries({ queryKey: workItemsKey(slug, project.id) });
+  }, [twice, queryClient, slug, project.id]);
+  const chosen = rows.filter(({ id }) => selected.has(id));
+  const all = Math.min(rows.length, maxSelected);
+  const total = groups.data?.total;
+
+  const columns: Column[] = [
+    {
+      name: "Select",
+      heading: (
+        <Checkbox
+          label="Select all"
+          hideLabel
+          disabled={rows.length === 0}
+          checked={all > 0 && chosen.length === all}
+          onChange={(event) => setSelected(new Set(event.target.checked ? rows.slice(0, maxSelected).map(({ id }) => id) : []))}
+        />
+      ),
+      width: 44,
+      className: roomFor.select,
+    },
+    { name: "Priority", heading: <span className="sr-only">Priority</span>, width: 26, className: "@max-[400px]:w-[42px]!" },
+    { name: "ID", width: 76 },
+    { name: "Status", heading: <span className="sr-only">Status</span>, width: 26 },
+    { name: "Title" },
+    { name: "Labels", heading: <span>Labels</span>, width: 182, className: roomFor.labels },
+    { name: "Due", heading: <span>Due</span>, width: 92, className: roomFor.due },
+    { name: "Assignee", heading: <span className="sr-only">Assignee</span>, width: 36 },
+    { name: "Actions", heading: <span className="sr-only">Actions</span>, width: 32 },
+  ];
+
+  return (
+    <>
+      <div className="flex min-h-[60px] shrink-0 items-center gap-2.5 border-b border-border px-4 md:px-6">
+        <Icon icon={CheckmarkCircle02Icon} size={18} className="text-success" />
+        <h1 className="truncate text-[17px] font-semibold tracking-[-0.2px]">Work items</h1>
+        {total !== undefined && <Badge>{total}</Badge>}
+        <div className="ml-auto flex shrink-0 gap-2.5">
+          <DisplayMenu view={view} onChange={setView} />
+          <Button icon={Add01Icon} onClick={() => openNew?.()} className="max-lg:hidden">
+            New work item
+          </Button>
+        </div>
+      </div>
+      <Toolbar slug={slug} project={project.id} statuses={statusList} view={view} onChange={setView} />
+      <div className="@container flex flex-1 flex-col gap-4 p-4 md:p-6">
+        {error ? (
+          <Alert
+            title="Couldn't load work items"
+            action={
+              <Button variant="outline" size="small" icon={ReloadIcon} onClick={() => void Promise.all([groups, statuses].map((query) => query.refetch()))}>
+                Try again
+              </Button>
+            }
+          >
+            {error.message}
+          </Alert>
+        ) : total === 0 ? (
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState icon={CheckListIcon} title="No work items yet" description="Work items track everything your team is doing.">
+              <Button icon={Add01Icon} onClick={() => openNew?.()}>
+                New work item
+              </Button>
+            </EmptyState>
+          </div>
+        ) : (
+          <Table label="Work items" columns={columns} minWidth={0} grouped>
+            {!groups.data && (
+              <tbody>
+                <SkeletonRows count={8} columns={columns.length} />
+              </tbody>
+            )}
+            {groups.data?.groups.map(({ key, name, count }) => {
+              const heading = headingOf(view.group, key, name, statusList);
+              return (
+                <Group
+                  key={`${view.group} ${key}`}
+                  place={place}
+                  view={view}
+                  id={key}
+                  {...heading}
+                  count={count}
+                  columns={columns.length}
+                  open={!collapsed.has(key)}
+                  onToggle={toggle}
+                  onShow={show}
+                  onAdd={openNew && (() => openNew(heading.defaults))}
+                  statuses={statusList}
+                  labels={labels.items}
+                  today={now}
+                  selected={selected}
+                  onSelect={select}
+                  full={chosen.length >= maxSelected}
+                />
+              );
+            })}
+            {groups.data?.groups.length === 0 && (
+              <tbody>
+                <tr className="border-t border-border">
+                  <td colSpan={columns.length} className="px-4 py-8 text-center text-[13px] text-muted-foreground">
+                    <p className="mb-3">No work item matches these filters.</p>
+                    <Button
+                      variant="outline"
+                      size="small"
+                      onClick={() => setView({ status: [], priority: [], assignee: [], label: [], title: "", completed: true })}
+                    >
+                      Clear filters
+                    </Button>
+                  </td>
+                </tr>
+              </tbody>
+            )}
+          </Table>
+        )}
+        {chosen.length > 0 && <BulkBar place={place} statuses={statusList} items={chosen} onClear={() => setSelected(new Set())} />}
+      </div>
+    </>
+  );
+}
+
+/** Returns nothing if the set does not have the key. */
+function without(set: ReadonlySet<string>, key: string): ReadonlySet<string> | undefined {
+  return set.has(key) ? new Set([...set].filter((other) => other !== key)) : undefined;
+}
+
+/** How a group is shown, and what a new work item in it starts with. */
+function headingOf(grouping: Grouping, key: string, name: string, statuses: Status[]): { icon: ReactNode; name: string; defaults: Change } {
+  switch (grouping) {
+    case "status": {
+      const status = statuses.find(({ id }) => id === key);
+      return { icon: <StatusIcon status={status} />, name: status?.name ?? name, defaults: { status_id: key } };
+    }
+    case "priority":
+      return { icon: <PriorityIcon priority={key as Priority} />, name: priorities[key as Priority], defaults: { priority: key as Priority } };
+    case "assignee":
+      if (key === nobody) return { icon: <Assignee person={undefined} />, name: "Nobody", defaults: {} };
+      return { icon: <Avatar id={key} name={name} size={24} />, name, defaults: { assignee: { user_id: key, name } } };
+  }
+}
+
+type ViewProps = { view: View; onChange: (change: Partial<View>) => void };
+
+function DisplayMenu({ view, onChange }: ViewProps) {
+  return (
+    <Popover
+      label="Display"
+      align="right"
+      width={260}
+      triggerClassName={buttonClass({ variant: "outline" })}
+      trigger={
+        <>
+          <Icon icon={PreferenceHorizontalIcon} />
+          Display
+        </>
+      }
+    >
+      {() => (
+        <div className="flex flex-col gap-3 p-1.5">
+          <SelectField label="Group by" value={view.group} onChange={(event) => onChange({ group: event.target.value as Grouping })}>
+            {Object.entries(groupings).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField label="Order by" value={view.sort} onChange={(event) => onChange({ sort: event.target.value as Order })}>
+            {Object.entries(orders).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </SelectField>
+          <Switch labelFirst label="Show completed" checked={view.completed} onChange={(event) => onChange({ completed: event.target.checked })} />
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+type ToolbarProps = ViewProps & { slug: string; project: string; statuses: Status[] };
+
+const filterLabels: Record<FilterName, string> = { status: "Status", priority: "Priority", assignee: "Assignee", label: "Labels" };
+
+function Toolbar(props: ToolbarProps) {
+  const { view, onChange } = props;
+  return (
+    // On a phone it scrolls sideways.
+    <div className="flex h-14 shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-4 md:px-6">
+      {(Object.keys(filterLabels) as FilterName[]).map((name) => (
+        <Popover
+          key={name}
+          label={`Filter by ${filterLabels[name].toLowerCase()}${view[name].length > 0 ? `: ${view[name].length} chosen` : ""}`}
+          triggerClassName={`flex h-[30px] shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] font-medium shadow-control hover:bg-accent ${
+            view[name].length > 0 ? "bg-muted" : "bg-background"
+          }`}
+          trigger={
+            <>
+              <Icon icon={PlusSignCircleIcon} size={14} className="text-muted-foreground" />
+              {filterLabels[name]}
+              {view[name].length > 0 && <span className="rounded-full bg-primary px-1.5 text-[11px] leading-4 text-primary-foreground">{view[name].length}</span>}
+            </>
+          }
+        >
+          {() => <Filter {...props} name={name} />}
+        </Popover>
+      ))}
+      <TitleFilter view={view} onChange={onChange} />
+      <Popover
+        label={`Order by: ${orders[view.sort]}`}
+        align="right"
+        width={200}
+        triggerClassName={buttonClass({ variant: "ghost", size: "small" })}
+        trigger={
+          <>
+            <Icon icon={ArrowUpDownIcon} size={14} />
+            {orders[view.sort]}
+          </>
+        }
+      >
+        {(close) => (
+          <OneOf
+            choices={Object.entries(orders).map(([value, name]) => ({ value, name, icon: null }))}
+            value={view.sort}
+            onPick={(sort) => {
+              onChange({ sort: sort as Order });
+              close();
+            }}
+          />
+        )}
+      </Popover>
+    </div>
+  );
+}
+
+function Filter({ slug, project, statuses, view, onChange, name }: ToolbarProps & { name: FilterName }) {
+  // How many there would be with each choice, next to the other filters.
+  const counts = useQuery(workItemGroupsQuery(slug, project, { ...filtersOf({ ...view, [name]: [] }), group_by: name }));
+  const props = {
+    values: view[name],
+    counts: counts.data && new Map(counts.data.groups.map(({ key, count }) => [key, count])),
+    onChange: (values: string[]) => onChange({ [name]: values }),
+  };
+  return (
+    <>
+      <p className="px-2 pt-1.5 pb-1 text-[13px] font-semibold">{filterLabels[name]}</p>
+      {name === "status" && <StatusFilter statuses={statuses} {...props} />}
+      {name === "priority" && <PriorityFilter {...props} />}
+      {name === "assignee" && <AssigneeFilter slug={slug} project={project} {...props} />}
+      {name === "label" && <LabelFilter slug={slug} {...props} />}
+      <hr className="-mx-1.5 my-1 border-border" />
+      <button
+        type="button"
+        disabled={view[name].length === 0}
+        onClick={() => onChange({ [name]: [] })}
+        className="flex h-8 w-full items-center rounded-sm px-2 text-[14px] text-muted-foreground focus-visible:outline-offset-[-2px] enabled:hover:bg-accent disabled:opacity-50"
+      >
+        Clear
+      </button>
+    </>
+  );
+}
+
+function TitleFilter({ view, onChange }: ViewProps) {
+  const { search, ...field } = useSearch(view.title);
+  const apply = useEffectEvent((title: string) => {
+    if (title !== view.title) onChange({ title });
+  });
+  useEffect(() => apply(search), [search]);
+  // The filter can also go away with "Clear filters".
+  const clear = useEffectEvent(() => {
+    if (field.typed.trim() === search) field.setTyped("");
+  });
+  useEffect(() => {
+    if (!view.title) clear();
+  }, [view.title]);
+  return (
+    <SearchField label="Filter by title" placeholder="Filter work items…" search={field} maxLength={maxTitle} className="ml-auto h-8 w-[260px] shrink-0 text-[14px]" />
+  );
+}

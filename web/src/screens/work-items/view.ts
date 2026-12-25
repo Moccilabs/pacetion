@@ -1,0 +1,84 @@
+import type { Priority } from "../../api/client";
+
+/** The most urgent first, as the server sorts them. */
+export const priorities: Record<Priority, string> = { urgent: "Urgent", high: "High", medium: "Medium", low: "Low", none: "No priority" };
+
+export const groupings = { status: "Status", priority: "Priority", assignee: "Assignee" };
+export type Grouping = keyof typeof groupings;
+
+export const orders = { due_date: "Due date", priority: "Priority", created: "Created", updated: "Last updated", manual: "Manual" };
+export type Order = keyof typeof orders;
+
+/** Stands for work items without an assignee, for the server too. */
+export const nobody = "none";
+
+const filterNames = ["status", "priority", "assignee", "label"] as const;
+export type FilterName = (typeof filterNames)[number];
+
+/** What the list shows, as it stands in the URL. Everything that is missing is as usual. */
+export type ListSearch = { group?: Grouping; sort?: Order; title?: string; completed?: false } & Partial<Record<FilterName, string>>;
+
+/** The same with all values, for the page. */
+export type View = { group: Grouping; sort: Order; title: string; completed: boolean } & Record<FilterName, string[]>;
+
+export const maxTitle = 255;
+
+const isKey = <T extends object>(object: T, key: unknown): key is keyof T => typeof key === "string" && Object.hasOwn(object, key);
+
+/** Reads the URL. What nobody could have chosen on the page is ignored. */
+export function parseSearch(search: Record<string, unknown>): ListSearch {
+  const parsed: ListSearch = {};
+  if (isKey(groupings, search.group) && search.group !== "status") parsed.group = search.group;
+  if (isKey(orders, search.sort) && search.sort !== "due_date") parsed.sort = search.sort;
+  for (const name of filterNames) {
+    const values = typeof search[name] === "string" ? search[name].split(",") : [];
+    const known = values.filter((value) => (name === "priority" ? isKey(priorities, value) : /^[\w-]{1,64}$/.test(value)));
+    if (known.length > 0) parsed[name] = [...new Set(known)].join(",");
+  }
+  // The router reads a title of digits as a number.
+  const title = String(search.title ?? "").trim().slice(0, maxTitle);
+  if (title) parsed.title = title;
+  if (search.completed === false) parsed.completed = false;
+  return parsed;
+}
+
+export const viewOf = (search: ListSearch): View => ({
+  group: search.group ?? "status",
+  sort: search.sort ?? "due_date",
+  title: search.title ?? "",
+  completed: search.completed ?? true,
+  status: search.status?.split(",") ?? [],
+  priority: search.priority?.split(",") ?? [],
+  assignee: search.assignee?.split(",") ?? [],
+  label: search.label?.split(",") ?? [],
+});
+
+/** The parameters of the URL for a view, without those that are as usual. */
+export const searchOf = (view: View): ListSearch =>
+  parseSearch({ ...view, ...Object.fromEntries(filterNames.map((name) => [name, view[name].join(",")])) });
+
+/** The filters for the server. */
+export const filtersOf = (view: View) => ({
+  ...(view.status.length > 0 && { status: view.status }),
+  ...(view.priority.length > 0 && { priority: view.priority as Priority[] }),
+  ...(view.assignee.length > 0 && { assignee: view.assignee }),
+  ...(view.label.length > 0 && { label: view.label }),
+  ...(view.title && { title: view.title }),
+  ...(!view.completed && { completed: false }),
+});
+
+/** Today where the user is, or where the browser is for someone who has not chosen a timezone. */
+export function today(timezone: string, now = new Date()): string {
+  const format = (timeZone?: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  try {
+    return format(timezone || undefined);
+  } catch {
+    return format(); // the server knows more timezones than this browser
+  }
+}
+
+/** "12 Nov", or "12 Nov ’27" when the year is another one than in `now`. A due date is the same day everywhere. */
+export function shortDate(date: string, now: string): string {
+  const day = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+  return date.slice(0, 4) === now.slice(0, 4) ? day : `${day} ’${date.slice(2, 4)}`;
+}

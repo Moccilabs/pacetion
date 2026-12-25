@@ -35,7 +35,7 @@ type projectItemBody struct {
 	Identifier  string      `json:"identifier" example:"WEB"`
 	Visibility  string      `json:"visibility" enum:"workspace,private"`
 	Lead        *personBody `json:"lead,omitempty" doc:"Missing when nobody leads the project."`
-	ItemCount   int         `json:"item_count" doc:"How many work items the project has."`
+	ItemCount   int         `json:"item_count" doc:"How many work items the project has, without archived ones."`
 	PercentDone int         `json:"percent_done" minimum:"0" maximum:"100"`
 	UpdatedAt   time.Time   `json:"updated_at" doc:"When something in the project last changed."`
 }
@@ -141,13 +141,28 @@ func (s *Service) listProjects(ctx context.Context, actor authz.Actor, in *listP
 	}
 	body.Items = make([]projectItemBody, len(rows))
 	for n, row := range rows {
-		// There are no work items yet, so the counts stay 0.
-		body.Items[n] = projectItemBody{ID: row.ID, Name: row.Name, Identifier: row.Identifier, Visibility: row.Visibility, UpdatedAt: row.UpdatedAt.UTC()}
+		body.Items[n] = projectItemBody{
+			ID: row.ID, Name: row.Name, Identifier: row.Identifier, Visibility: row.Visibility, UpdatedAt: row.UpdatedAt.UTC(), ItemCount: int(row.ItemCount),
+		}
+		if row.ItemCount > 0 {
+			body.Items[n].PercentDone = int(100 * row.DoneCount / row.ItemCount) // rounded down, so 100 means all
+		}
 		if row.LeadID != nil {
 			body.Items[n].Lead = &personBody{UserID: *row.LeadID, Name: row.LeadName}
 		}
 	}
 	return body, nil
+}
+
+// findProject returns a project that the actor may see. For any other the answer is the same
+// as if it did not exist (INV-1).
+func findProject(ctx context.Context, q *store.Queries, actor authz.Actor, ref string) (store.FindProjectRow, error) {
+	scope := authz.Scope(actor, authz.ProjectView)
+	p, err := q.FindProject(ctx, store.FindProjectParams{WorkspaceID: actor.WorkspaceID, AllProjects: scope.All, Projects: scope.Projects, Ref: ref})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, httpapi.NotFound()
+	}
+	return p, err
 }
 
 func (s *Service) listProjectMembers(ctx context.Context, actor authz.Actor, in *listProjectMembersInput) (projectMemberListBody, error) {
@@ -158,19 +173,15 @@ func (s *Service) listProjectMembers(ctx context.Context, actor authz.Actor, in 
 	var rows []store.ListProjectMembersRow
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) (err error) {
 		q := store.New(tx)
-		scope := authz.Scope(actor, authz.ProjectView)
-		id, err := q.FindProject(ctx, store.FindProjectParams{WorkspaceID: actor.WorkspaceID, AllProjects: scope.All, Projects: scope.Projects, Ref: in.Project})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpapi.NotFound()
-		}
+		p, err := findProject(ctx, q, actor, in.Project)
 		if err != nil {
 			return err
 		}
-		if !authz.Can(actor, authz.ProjectManage, authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: id}) {
+		if !authz.Can(actor, authz.ProjectManage, authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID}) {
 			return httpapi.Forbidden()
 		}
 		rows, err = q.ListProjectMembers(ctx, store.ListProjectMembersParams{
-			WorkspaceID: actor.WorkspaceID, ProjectID: id, Role: in.Role, After: after, MaxRows: int32(in.Limit + 1),
+			WorkspaceID: actor.WorkspaceID, ProjectID: p.ID, Role: in.Role, After: after, MaxRows: int32(in.Limit + 1),
 		})
 		return err
 	})

@@ -3,16 +3,23 @@ import type { Status } from "../api/client";
 /** Stored by name, so that they fit every theme. */
 export type Color = Status["color"];
 
-const colors: Record<Color, { name: string; dot: string }> = {
-  "chart-1": { name: "Blue", dot: "bg-chart-1" },
-  "chart-2": { name: "Orange", dot: "bg-chart-2" },
-  "chart-3": { name: "Green", dot: "bg-chart-3" },
-  "chart-5": { name: "Violet", dot: "bg-chart-5" },
-  destructive: { name: "Red", dot: "bg-destructive" },
-  "muted-foreground": { name: "Grey", dot: "bg-muted-foreground" },
+const colors: Record<Color, { name: string; dot: string; text: string }> = {
+  "chart-1": { name: "Blue", dot: "bg-chart-1", text: "text-chart-1" },
+  "chart-2": { name: "Orange", dot: "bg-chart-2", text: "text-chart-2" },
+  "chart-3": { name: "Green", dot: "bg-chart-3", text: "text-chart-3" },
+  "chart-5": { name: "Violet", dot: "bg-chart-5", text: "text-chart-5" },
+  destructive: { name: "Red", dot: "bg-destructive", text: "text-destructive" },
+  "muted-foreground": { name: "Grey", dot: "bg-muted-foreground", text: "text-muted-foreground" },
 };
 
-export const ColorDot = ({ color }: { color: Color }) => <span className={`size-3 shrink-0 rounded-full ${colors[color].dot}`} />;
+/** For icons that are drawn in the color. */
+export const colorText = (color: Color) => colors[color].text;
+
+const dotSizes = { default: "size-3", medium: "size-2.5", small: "size-1.5" };
+
+export const ColorDot = ({ color, size = "default" }: { color: Color; size?: keyof typeof dotSizes }) => (
+  <span className={`${dotSizes[size]} shrink-0 rounded-full ${colors[color].dot}`} />
+);
 
 export function ColorField({ value, onChange }: { value: Color; onChange: (color: Color) => void }) {
   return (

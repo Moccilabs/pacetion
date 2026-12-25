@@ -2,19 +2,23 @@ import { type ComponentProps, createContext, type ReactNode, use, useId, useRef 
 
 const MenuId = createContext("");
 
+/** Puts something that a button opens next to it: below, or above near the lower end of the window. */
+export function place(panel: HTMLElement, button: HTMLElement, align: "left" | "right" = "right", width = 0) {
+  const { top, bottom, left, right } = button.getBoundingClientRect();
+  const space = document.documentElement.clientWidth;
+  if (align === "right") panel.style.right = `${Math.max(8, Math.min(space - right, space - width - 8))}px`;
+  else panel.style.left = `${Math.max(8, Math.min(left, space - width - 8))}px`;
+  const below = bottom < window.innerHeight * (width ? 0.55 : 0.7);
+  panel.style.top = below ? `${bottom + 4}px` : "auto";
+  panel.style.bottom = below ? "auto" : `${window.innerHeight - top + 4}px`;
+}
+
 type MenuProps = { label: string; trigger: ReactNode; triggerClassName: string; disabled?: boolean; children: ReactNode };
 
 /** A button that opens a list of actions. The browser closes it on Escape and on a click elsewhere. */
 export function Menu({ label, trigger, triggerClassName, disabled, children }: MenuProps) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
-  const place = (menu: HTMLElement) => {
-    const { top, bottom, right } = button.current!.getBoundingClientRect();
-    menu.style.right = `${Math.max(8, document.documentElement.clientWidth - right)}px`;
-    const below = bottom < window.innerHeight * 0.7;
-    menu.style.top = below ? `${bottom + 4}px` : "auto";
-    menu.style.bottom = below ? "auto" : `${window.innerHeight - top + 4}px`;
-  };
   return (
     <>
       <button ref={button} type="button" popoverTarget={id} aria-label={label} disabled={disabled} className={triggerClassName}>
@@ -23,7 +27,7 @@ export function Menu({ label, trigger, triggerClassName, disabled, children }: M
       <div
         id={id}
         popover="auto"
-        onBeforeToggle={(event) => event.newState === "open" && place(event.currentTarget)}
+        onBeforeToggle={(event) => event.newState === "open" && place(event.currentTarget, button.current!)}
         className="open:animate-menu inset-auto m-0 min-w-40 rounded-md border border-border bg-card p-1 text-foreground shadow-menu"
       >
         <MenuId value={id}>{children}</MenuId>

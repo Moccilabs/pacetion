@@ -1,7 +1,8 @@
-import { infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { type InfiniteData, infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Role } from "../roles";
 import { api, ApiError, type Label } from "./client";
+import type { operations } from "./schema";
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -58,13 +59,26 @@ export const membersQuery = (slug: string, { search, role }: ListFilter) =>
     getNextPageParam: (page) => page.next_cursor,
   });
 
-/** Every member, however many pages that takes, for a choice among them. */
-export function useEveryone(slug: string) {
-  const { data, error, hasNextPage, isFetching, fetchNextPage } = useInfiniteQuery(membersQuery(slug, { search: "", role: "" }));
+type Pages<T> = {
+  data: InfiniteData<{ items: T[] }> | undefined;
+  error: Error | null;
+  hasNextPage: boolean;
+  isFetching: boolean;
+  fetchNextPage: () => Promise<unknown>;
+};
+
+/** Loads all pages of a list, however many there are, for a choice among its items. */
+function useAllPages<T>({ data, error, hasNextPage, isFetching, fetchNextPage }: Pages<T>) {
   useEffect(() => {
     if (hasNextPage && !isFetching && !error) void fetchNextPage();
   }, [hasNextPage, isFetching, error, fetchNextPage]);
-  return { members: data?.pages.flatMap((page) => page.items) ?? [], error, isComplete: data !== undefined && !hasNextPage };
+  return { items: data?.pages.flatMap((page) => page.items) ?? [], error, isComplete: data !== undefined && !hasNextPage };
+}
+
+/** Every member of the workspace. */
+export function useEveryone(slug: string) {
+  const { items, ...rest } = useAllPages(useInfiniteQuery(membersQuery(slug, { search: "", role: "" })));
+  return { members: items, ...rest };
 }
 
 export const rolesQuery = (slug: string) =>
@@ -181,6 +195,59 @@ export const labelsQuery = (slug: string, group: Label["group"], search: string)
     queryFn: async ({ signal, pageParam }) => {
       const query = { group, ...(search && { search }), ...(pageParam && { cursor: pageParam }) };
       return (await api.GET("/api/v1/workspaces/{slug}/labels", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** Of both groups. */
+const allLabelsQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "labels", slug, "all"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/labels", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All labels of the workspace, for choosing some of them. */
+export const useAllLabels = (slug: string) => useAllPages(useInfiniteQuery(allLabelsQuery(slug)));
+
+const projectPeopleQuery = (slug: string, project: string) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "project", slug, project, "people"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/people", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** Everyone who sees a project: the people that work items can be assigned to. */
+export const useProjectPeople = (slug: string, project: string) => useAllPages(useInfiniteQuery(projectPeopleQuery(slug, project)));
+
+type GroupQuery = NonNullable<operations["list-work-item-groups"]["parameters"]["query"]>;
+type ListQuery = NonNullable<operations["list-work-items"]["parameters"]["query"]>;
+
+/** Everything about the work items of a workspace, or of one project. */
+export const workItemsKey = (slug: string, ...project: [] | [string] | [string, "list"]) => ["workspaces", "work-items", slug, ...project];
+
+export const workItemGroupsQuery = (slug: string, project: string, query: GroupQuery) =>
+  queryOptions({
+    queryKey: [...workItemsKey(slug, project), "groups", query],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/work-item-groups", { params: { path: { slug, project }, query }, signal })).data!,
+  });
+
+export const workItemsQuery = (slug: string, project: string, query: Omit<ListQuery, "cursor">) =>
+  infiniteQueryOptions({
+    queryKey: [...workItemsKey(slug, project, "list"), query],
+    queryFn: async ({ signal, pageParam }) => {
+      const params = { path: { slug, project }, query: { ...query, ...(pageParam && { cursor: pageParam }) } };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/work-items", { params, signal })).data!;
     },
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor,

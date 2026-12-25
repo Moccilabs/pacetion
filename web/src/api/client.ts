@@ -14,6 +14,11 @@ export type ProjectItem = components["schemas"]["ProjectItemBody"];
 export type ProjectMember = components["schemas"]["ProjectMemberBody"];
 export type Status = components["schemas"]["StatusBody"];
 export type Label = components["schemas"]["LabelItemBody"];
+export type WorkItem = components["schemas"]["ListedWorkItemBody"];
+export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
+export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
+export type Priority = WorkItem["priority"];
+export type Person = components["schemas"]["PersonBody"];
 type Problem = components["schemas"]["Problem"];
 
 /** Every failed request, including the ones that never reached the server. */
@@ -24,6 +29,8 @@ export class ApiError extends Error {
   readonly requestId: string | undefined;
   /** Messages for single fields, by field name. */
   readonly fields: Readonly<Record<string, string>>;
+  /** What is stored now, when someone else changed it first. */
+  readonly current: unknown;
   readonly request: string;
   readonly at = new Date();
 
@@ -34,6 +41,7 @@ export class ApiError extends Error {
     this.code = problem.code ?? "unknown_error";
     this.requestId = problem.request_id;
     this.fields = Object.fromEntries((problem.errors ?? []).map((e) => [e.location.replace(/^body\./, ""), e.message]));
+    this.current = problem.current;
     this.request = `${request.method} ${new URL(request.url).pathname}`;
   }
 }
@@ -41,6 +49,7 @@ export class ApiError extends Error {
 /** The caller asks for the current origin on each request, so tests can replace fetch. */
 export const api = createClient<paths>({
   baseUrl: window.location.origin,
+  querySerializer: { array: { style: "form", explode: false } },
   fetch: (request) => globalThis.fetch(request),
 });
 

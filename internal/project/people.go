@@ -51,9 +51,10 @@ func (s *Service) addPerson(ctx context.Context, actor authz.Actor, ref string, 
 	})
 }
 
-// removePerson ends what addPerson did.
+// removePerson ends what addPerson did. Work items that the person can no longer see are
+// nobody's afterwards.
 func (s *Service) removePerson(ctx context.Context, actor authz.Actor, ref string, userID uuid.UUID) error {
-	return s.changeProject(ctx, actor, ref, nil, false, func(c change, p store.Project) error {
+	return s.changeProject(ctx, actor, ref, []uuid.UUID{userID}, false, func(c change, p store.Project) error {
 		if p.LeadID != nil && *p.LeadID == userID {
 			return errLeadStays
 		}
@@ -64,7 +65,10 @@ func (s *Service) removePerson(ctx context.Context, actor authz.Actor, ref strin
 		if removed == 0 {
 			return httpapi.NotFound()
 		}
-		return s.publishPerson(ctx, c.tx, c.actor, event.ProjectMemberRemoved, p.ID, userID)
+		if err := s.publishPerson(ctx, c.tx, c.actor, event.ProjectMemberRemoved, p.ID, userID); err != nil {
+			return err
+		}
+		return s.unassignHidden(ctx, c.tx, c.actor, userID, c.roles[userID])
 	})
 }
 
@@ -72,19 +76,35 @@ func (s *Service) publishPerson(ctx context.Context, tx pgx.Tx, actor authz.Acto
 	return s.publish(ctx, tx, actor, projectID, t, "project_member", userID, nil)
 }
 
-// RoleChanged takes the projects away from a lead whose new role cannot lead any. They stay
-// in the projects that they were added to. tx is the one that changes the role.
-func (s *Service) RoleChanged(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, role authz.Role) error {
-	if require(authz.Actor{WorkspaceID: actor.WorkspaceID, Role: role}, authz.ProjectLead) == nil {
-		return nil
+// unassignHidden takes the work items away from someone that they can no longer see.
+func (s *Service) unassignHidden(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, role authz.Role) error {
+	person, err := withAccess(ctx, store.New(tx), authz.Actor{UserID: userID, WorkspaceID: actor.WorkspaceID, Role: role}, true)
+	if err != nil {
+		return err
 	}
-	return s.clearLead(ctx, tx, actor, userID)
+	return s.items.Unassign(ctx, tx, actor, userID, authz.Scope(person, authz.ProjectView))
 }
 
-// MemberLeaves takes someone out of all projects, also archived ones. tx is the one that
+// RoleChanged takes the projects away from a lead whose new role cannot lead any, and the
+// work items that someone with the new role does not see. They stay in the projects that they
+// were added to. tx is the one that changes the role.
+func (s *Service) RoleChanged(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, role authz.Role) error {
+	if require(authz.Actor{WorkspaceID: actor.WorkspaceID, Role: role}, authz.ProjectLead) != nil {
+		if err := s.clearLead(ctx, tx, actor, userID); err != nil {
+			return err
+		}
+	}
+	return s.unassignHidden(ctx, tx, actor, userID, role)
+}
+
+// MemberLeaves takes someone out of all projects, also archived ones, and their work items
+// away from them. tx is the one that
 // ends the membership, and calls this first.
 func (s *Service) MemberLeaves(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID) error {
 	if err := s.clearLead(ctx, tx, actor, userID); err != nil {
+		return err
+	}
+	if err := s.items.Unassign(ctx, tx, actor, userID, authz.ProjectScope{}); err != nil {
 		return err
 	}
 	projects, err := store.New(tx).RemoveFromAllProjects(ctx, store.RemoveFromAllProjectsParams{WorkspaceID: actor.WorkspaceID, UserID: userID})

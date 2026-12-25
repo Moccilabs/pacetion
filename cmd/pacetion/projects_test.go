@@ -1,20 +1,13 @@
 package main
 
 import (
-	"context"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-
-	"github.com/Moccilabs/pacetion/internal/identity"
-	"github.com/Moccilabs/pacetion/internal/platform/authz"
-	"github.com/Moccilabs/pacetion/internal/project"
-	"github.com/Moccilabs/pacetion/internal/workspace"
 )
 
 const (
@@ -365,37 +358,23 @@ func TestStatuses(t *testing.T) {
 	}
 }
 
-// fakeItems stands for the module with the work items.
-type fakeItems struct {
-	inStatus map[string]int
-	moved    [][2]string
-}
-
-func (f *fakeItems) CountInStatus(_ context.Context, _ pgx.Tx, _, statusID uuid.UUID) (int, error) {
-	return f.inStatus[statusID.String()], nil
-}
-
-func (f *fakeItems) ChangeStatus(_ context.Context, _ pgx.Tx, _ authz.Actor, _, from, to uuid.UUID) error {
-	f.moved = append(f.moved, [2]string{from.String(), to.String()})
-	return nil
-}
-
 // E02-REQ-05
 func TestDeleteStatus(t *testing.T) {
 	t.Parallel()
 	tm := startTeam(t)
-	items := &fakeItems{inStatus: map[string]int{}}
-	tm.app.projects = project.New(tm.app.db, tm.app.jobs, workspace.Directory{}, identity.Directory{}, items)
-	server := httptest.NewServer(tm.app.handler())
-	t.Cleanup(server.Close)
-	rafi := &client{t: t, url: server.URL, http: tm.rafi.http}
+	rafi := tm.rafi
 	rafi.createProject("WEB")
 	rafi.createProject("OPS")
 	id := func(name string) string { return rafi.status(webProject, name)["id"].(string) }
 	path := func(name string) string { return webProject + "/statuses/" + id(name) }
 
 	backlog, notStarted := id("Backlog"), id("Not started")
-	items.inStatus[backlog] = 3
+	var items []string
+	for range 3 {
+		items = append(items, rafi.createItem("WEB", "Something")["id"].(string))
+	}
+	other := rafi.createItem("OPS", "Elsewhere")
+	rafi.archive(items[2]) // it still has the status when it comes back
 	r := rafi.delete(path("Backlog")).want(t, http.StatusConflict, "status_in_use")
 	if !strings.Contains(r.raw, "3 work items have this status") {
 		t.Errorf("no number in %s", r.raw)
@@ -403,12 +382,22 @@ func TestDeleteStatus(t *testing.T) {
 	for _, replacement := range []string{backlog, uuid.NewString(), rafi.status(projects+"/OPS", "Backlog")["id"].(string)} {
 		rafi.delete(path("Backlog")+"?replacement="+replacement).wantProblem(t, "query.replacement")
 	}
-	if len(items.moved) != 0 {
-		t.Errorf("moved %v", items.moved)
+	if got := rafi.item(items[0]); got["status_id"] != backlog || got["version"] != 1.0 {
+		t.Errorf("a refused deletion left %v", got)
 	}
 	rafi.delete(path("Backlog")+"?replacement="+notStarted).want(t, http.StatusNoContent, "")
-	if len(items.moved) != 1 || items.moved[0] != [2]string{backlog, notStarted} {
-		t.Errorf("moved %v", items.moved)
+	rafi.restore(items[2])
+	for _, id := range items {
+		if got := rafi.item(id); got["status_id"] != notStarted || got["version"] != 2.0 {
+			t.Errorf("after the deletion there is %v", got)
+		}
+		tm.wantEvent(t, "work_item.updated", id)
+	}
+	if got := rafi.item(other["id"].(string)); got["version"] != 1.0 {
+		t.Errorf("the deletion changed %v in another project", got)
+	}
+	if changes := tm.changesOf(t, "work_item.updated"); changes["status_id"]["old"] != backlog || changes["status_id"]["new"] != notStarted {
+		t.Errorf("changes = %v", changes)
 	}
 	tm.wantEvent(t, "project_status.deleted", backlog)
 	if changes := tm.changesOf(t, "project_status.deleted"); changes["name"]["old"] != "Backlog" || changes["replacement_id"]["new"] != notStarted {
@@ -428,9 +417,9 @@ func TestDeleteStatus(t *testing.T) {
 	rafi.delete(webProject+"/statuses/"+backlog).want(t, http.StatusNotFound, "not_found")
 
 	// Two people cannot delete the last two open statuses at the same moment.
-	other := rafi.post(webProject+"/statuses", object{"name": "Next", "category": "open", "color": "chart-1"}).want(t, http.StatusCreated, "").body["id"].(string)
+	next := rafi.post(webProject+"/statuses", object{"name": "Next", "category": "open", "color": "chart-1"}).want(t, http.StatusCreated, "").body["id"].(string)
 	got := parallel(
-		func() response { return rafi.delete(webProject + "/statuses/" + other) },
+		func() response { return rafi.delete(webProject + "/statuses/" + next) },
 		func() response { return rafi.delete(webProject + "/statuses/" + notStarted) },
 	)
 	if got[http.StatusNoContent] != 1 || got[http.StatusConflict] != 1 {
@@ -505,7 +494,7 @@ func TestShareWithAGuest(t *testing.T) {
 	tm.maya.put(webProject+"/members/"+ben, nil).want(t, http.StatusNoContent, "") // twice is fine
 	tm.wantEvent(t, "project_member.added", ben)
 	got := tm.ben.get(webProject).want(t, http.StatusOK, "").body
-	if len(got["permissions"].([]any)) != 1 || got["permissions"].([]any)[0] != "project.view" {
+	if want := []any{"project.view", "work_item.create", "work_item.edit"}; !slices.Equal(got["permissions"].([]any), want) {
 		t.Errorf("ben has the permissions %v", got["permissions"])
 	}
 	if got := tm.ben.identifiers(""); got != "WEB" {
@@ -733,10 +722,13 @@ func TestProjectsOfOtherWorkspacesAreInvisible(t *testing.T) {
 	tm.rafi.put(webProject+"/members/"+ben, nil).want(t, http.StatusNoContent, "")
 	status := tm.rafi.status(webProject, "Backlog")["id"].(string)
 	label := tm.rafi.post(labels, object{"group": "type", "name": "Bug", "color": "chart-1"}).want(t, http.StatusCreated, "").body["id"].(string)
+	item := tm.rafi.createItem("WEB", "Secret", object{"label_ids": []string{label}, "assignee_id": ben, "description": "Hidden"})
 	eve := tm.addUser(t, "eve@example.com")
 	const beta = "/api/v1/workspaces/beta"
 	eve.post("/api/v1/workspaces", object{"name": "Beta", "slug": "beta"}).want(t, http.StatusCreated, "")
 	eve.post(beta+"/projects", object{"name": "Own", "identifier": "OWN"}).want(t, http.StatusCreated, "")
+	own := eve.post(beta+"/projects/OWN/work-items", object{"title": "Own"}).want(t, http.StatusCreated, "").body["id"].(string)
+	itemID := item["id"].(string)
 
 	id := created["id"].(string)
 	for _, base := range []string{acme, beta} {
@@ -762,6 +754,16 @@ func TestProjectsOfOtherWorkspacesAreInvisible(t *testing.T) {
 			{http.MethodDelete, "/projects/OWN/members/" + ben, nil},
 			{http.MethodPatch, "/labels/" + label, object{"version": 1, "name": "X"}},
 			{http.MethodDelete, "/labels/" + label, nil},
+			{http.MethodGet, "/projects/" + id + "/work-items", nil},
+			{http.MethodPost, "/projects/" + id + "/work-items", object{"title": "X"}},
+			{http.MethodGet, "/projects/" + id + "/work-item-groups", nil},
+			{http.MethodGet, "/projects/" + id + "/people", nil},
+			{http.MethodGet, "/work-items/" + itemID, nil},
+			{http.MethodGet, "/work-items/WEB-1", nil},
+			{http.MethodPatch, "/work-items/" + itemID, object{"version": 1, "title": "Eve's"}},
+			{http.MethodPatch, "/work-items", object{"items": []object{{"id": itemID, "version": 1}}, "priority": "low"}},
+			{http.MethodPost, "/work-items/archive", object{"ids": []string{itemID}}},
+			{http.MethodPost, "/work-items/restore", object{"ids": []string{itemID}}},
 		} {
 			if r := eve.do(call.method, base+call.path, call.body); r.status != http.StatusNotFound || r.code() != "not_found" {
 				t.Errorf("%s %s%s = %d %s", call.method, base, call.path, r.status, r.raw)
@@ -774,6 +776,17 @@ func TestProjectsOfOtherWorkspacesAreInvisible(t *testing.T) {
 	}
 	eve.put(beta+"/projects/OWN/members/"+ben, nil).wantProblem(t, "path.user_id")
 	eve.patch(beta+"/projects/OWN", object{"version": 1, "lead_id": ben}).wantProblem(t, "body.lead_id")
+	for field, value := range map[string]any{"status_id": status, "assignee_id": ben, "label_ids": []string{label}} {
+		eve.patch(beta+"/work-items/"+own, object{"version": 1, field: value}).wantProblem(t, "body."+field)
+	}
+	for _, filter := range []string{"status=" + status, "assignee=" + ben, "label=" + label, "group_by=status&group=" + status} {
+		if r := eve.get(beta+"/projects/OWN/work-items?"+filter).want(t, http.StatusOK, ""); len(r.items(t)) != 0 {
+			t.Errorf("%s finds %s", filter, r.raw)
+		}
+	}
+	if got := tm.rafi.item(itemID); got["title"] != "Secret" || got["version"] != 1.0 {
+		t.Errorf("the work item is now %v", got)
+	}
 	if r := eve.get(beta + "/projects"); r.body["total"] != 1.0 || strings.Contains(r.raw, id) {
 		t.Errorf("beta lists %s", r.raw)
 	}
@@ -786,7 +799,7 @@ func TestProjectsOfOtherWorkspacesAreInvisible(t *testing.T) {
 
 	// Row-Level Security hides the rows again, also from a query that forgets the workspace.
 	if err := tm.app.db.InGlobal(t.Context(), func(tx pgx.Tx) error {
-		for _, table := range []string{"projects", "project_identifiers", "project_members", "project_statuses", "labels"} {
+		for _, table := range []string{"projects", "project_identifiers", "project_members", "project_statuses", "labels", "work_items", "work_item_labels", "documents"} {
 			var n int
 			if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
 				return err

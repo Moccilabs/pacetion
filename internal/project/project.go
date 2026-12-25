@@ -36,26 +36,17 @@ type Users interface {
 	Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
-// Items is what this module needs to know about work items. Both methods run inside the
-// transaction of the caller, which holds the lock on the project.
+// Items is what this module needs to know about work items. All methods run inside the
+// transaction of the caller, which holds the lock on the project, or on the whole workspace.
+// They cover archived items too, because those come back as they are.
 type Items interface {
-	// CountInStatus also counts archived items: they still have the status when they come back.
-	CountInStatus(ctx context.Context, tx pgx.Tx, workspaceID, statusID uuid.UUID) (int, error)
+	CountInStatus(ctx context.Context, tx pgx.Tx, workspaceID, projectID, statusID uuid.UUID) (int, error)
 	// ChangeStatus gives all items with one status another one of the same project.
 	ChangeStatus(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, from, to uuid.UUID) error
-}
-
-// NoItems stands for an installation without work items.
-type NoItems struct{}
-
-// CountInStatus implements Items.
-func (NoItems) CountInStatus(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) (int, error) {
-	return 0, nil
-}
-
-// ChangeStatus implements Items.
-func (NoItems) ChangeStatus(context.Context, pgx.Tx, authz.Actor, uuid.UUID, uuid.UUID, uuid.UUID) error {
-	return nil
+	// Assignees returns everyone who has an item of the project.
+	Assignees(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) ([]uuid.UUID, error)
+	// Unassign takes the items away from someone, except in the projects that they still see.
+	Unassign(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, except authz.ProjectScope) error
 }
 
 // Service manages projects and labels.

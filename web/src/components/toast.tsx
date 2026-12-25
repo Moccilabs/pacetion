@@ -1,7 +1,9 @@
+import { AlertCircleIcon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons";
 import { createContext, type ReactNode, use, useEffect, useEffectEvent, useState } from "react";
 import { Button } from "./button";
+import { Icon } from "./icon";
 
-type Toast = { title: string; description: string; action?: { label: string; run: () => void } };
+type Toast = { title: string; description: string; failed?: boolean; action?: { label: string; run: () => void } };
 
 const ShowToast = createContext<(toast: Toast) => void>(() => {});
 
@@ -29,7 +31,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function ToastCard({ title, description, action, onClose }: Toast & { onClose: () => void }) {
+function ToastCard({ title, description, failed = false, action, onClose }: Toast & { onClose: () => void }) {
   // It does not leave while someone points at it or is about to press its button.
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -48,6 +50,7 @@ function ToastCard({ title, description, action, onClose }: Toast & { onClose: (
       onBlur={() => setFocused(false)}
       className="animate-toast pointer-events-auto flex w-full max-w-[380px] items-center gap-3 rounded-lg border border-border bg-card px-4 py-3.5 shadow-toast"
     >
+      <Icon icon={failed ? AlertCircleIcon : CheckmarkCircle02Icon} size={18} className={failed ? "text-destructive" : "text-success"} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className="text-[14px] font-semibold break-words">{title}</p>
         <p className="text-[13px] leading-normal text-muted-foreground">{description}</p>

@@ -107,6 +107,7 @@ test("the password can be shown", async () => {
 test.each([
   ["/acme", "/acme"],
   ["/invite/AZaz09_-x", "/invite/AZaz09_-x"],
+  ["/acme/projects?a=//evil.example", "/acme/projects"],
   ["//evil.example", "/other"],
   ["https://evil.example", "/other"],
   ["/\\evil.example", "/other"],

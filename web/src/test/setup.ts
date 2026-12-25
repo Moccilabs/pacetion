@@ -12,4 +12,46 @@ HTMLDialogElement.prototype.close = function close() {
   this.removeAttribute("open");
 };
 
+// Nor popovers, but it does hide closed ones. This is what a click on their button and the script calls do.
+const togglePopover = (panel: HTMLElement, newState: "open" | "closed") => {
+  const oldState = panel.hasAttribute("data-open") ? "open" : "closed";
+  if (oldState === newState) return;
+  const announce = (type: string) => panel.dispatchEvent(Object.assign(new Event(type), { oldState, newState }));
+  announce("beforetoggle");
+  panel.toggleAttribute("data-open", newState === "open");
+  panel.style.display = newState === "open" ? "block" : "";
+  announce("toggle");
+};
+HTMLElement.prototype.hidePopover = function hidePopover() {
+  togglePopover(this, "closed");
+};
+document.addEventListener("click", (event) => {
+  const button = (event.target as Element).closest("button[popovertarget]");
+  const panel = button && document.getElementById(button.getAttribute("popovertarget")!);
+  if (panel) togglePopover(panel, button.getAttribute("popovertargetaction") === "hide" || panel.hasAttribute("data-open") ? "closed" : "open");
+});
+
+// Without a layout, everything is in view.
+globalThis.IntersectionObserver = class {
+  readonly root = null;
+  readonly rootMargin = "";
+  readonly scrollMargin = "";
+  readonly thresholds = [];
+  readonly #callback: IntersectionObserverCallback;
+  #active = true;
+  constructor(callback: IntersectionObserverCallback) {
+    this.#callback = callback;
+  }
+  observe() {
+    queueMicrotask(() => this.#active && this.#callback([{ isIntersecting: true } as IntersectionObserverEntry], this));
+  }
+  disconnect() {
+    this.#active = false;
+  }
+  unobserve() {}
+  takeRecords() {
+    return [];
+  }
+};
+
 afterEach(cleanup);

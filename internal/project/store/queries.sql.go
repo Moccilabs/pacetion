@@ -127,7 +127,7 @@ func (q *Queries) CreateLabel(ctx context.Context, arg CreateLabelParams) (Label
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (id, workspace_id, name, identifier, description, lead_id, visibility)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at
+RETURNING id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number
 `
 
 type CreateProjectParams struct {
@@ -164,6 +164,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.NextNumber,
 	)
 	return i, err
 }
@@ -239,7 +240,7 @@ func (q *Queries) DeleteStatus(ctx context.Context, arg DeleteStatusParams) erro
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at FROM projects
+SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number FROM projects
 WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL
   AND ($3::boolean OR id = ANY ($4::uuid[]))
 `
@@ -272,6 +273,7 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.NextNumber,
 	)
 	return i, err
 }
@@ -406,7 +408,7 @@ func (q *Queries) LockLabel(ctx context.Context, arg LockLabelParams) (Label, er
 }
 
 const lockProject = `-- name: LockProject :one
-SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at FROM projects WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number FROM projects WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type LockProjectParams struct {
@@ -431,6 +433,7 @@ func (q *Queries) LockProject(ctx context.Context, arg LockProjectParams) (Proje
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.NextNumber,
 	)
 	return i, err
 }
@@ -554,6 +557,83 @@ func (q *Queries) SetStatusOrder(ctx context.Context, arg SetStatusOrderParams) 
 	return err
 }
 
+const shareLabels = `-- name: ShareLabels :many
+SELECT id, label_group FROM labels WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR KEY SHARE
+`
+
+type ShareLabelsParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+type ShareLabelsRow struct {
+	ID         uuid.UUID
+	LabelGroup string
+}
+
+// The labels cannot be deleted until the transaction ends.
+func (q *Queries) ShareLabels(ctx context.Context, arg ShareLabelsParams) ([]ShareLabelsRow, error) {
+	rows, err := q.db.Query(ctx, shareLabels, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ShareLabelsRow
+	for rows.Next() {
+		var i ShareLabelsRow
+		if err := rows.Scan(&i.ID, &i.LabelGroup); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const shareProject = `-- name: ShareProject :one
+SELECT identifier FROM projects WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL FOR SHARE
+`
+
+type ShareProjectParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// The project, its statuses and who sees it stay as they are until the transaction ends.
+// Several transactions can hold this at once. An archived project returns no row.
+func (q *Queries) ShareProject(ctx context.Context, arg ShareProjectParams) (string, error) {
+	row := q.db.QueryRow(ctx, shareProject, arg.WorkspaceID, arg.ID)
+	var identifier string
+	err := row.Scan(&identifier)
+	return identifier, err
+}
+
+const takeNumber = `-- name: TakeNumber :one
+UPDATE projects SET next_number = next_number + 1
+WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL
+RETURNING (next_number - 1)::int AS number, identifier
+`
+
+type TakeNumberParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type TakeNumberRow struct {
+	Number     int32
+	Identifier string
+}
+
+// Also holds the project like LockProject. The number is free again if the transaction fails.
+func (q *Queries) TakeNumber(ctx context.Context, arg TakeNumberParams) (TakeNumberRow, error) {
+	row := q.db.QueryRow(ctx, takeNumber, arg.WorkspaceID, arg.ID)
+	var i TakeNumberRow
+	err := row.Scan(&i.Number, &i.Identifier)
+	return i, err
+}
+
 const updateLabel = `-- name: UpdateLabel :one
 UPDATE labels SET name = $1, description = $2, color = $3, version = version + 1, updated_at = now()
 WHERE workspace_id = $4 AND id = $5
@@ -595,7 +675,7 @@ const updateProject = `-- name: UpdateProject :one
 UPDATE projects SET name = $1, identifier = $2, description = $3, lead_id = $4,
     visibility = $5, version = version + 1, updated_at = now()
 WHERE workspace_id = $6 AND id = $7
-RETURNING id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at
+RETURNING id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number
 `
 
 type UpdateProjectParams struct {
@@ -632,6 +712,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ArchivedAt,
+		&i.NextNumber,
 	)
 	return i, err
 }

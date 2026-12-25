@@ -3,9 +3,9 @@ import { useEffect, useState } from "react";
 import { Icon } from "./icon";
 
 /** What someone types into a search field. The search follows once the typing pauses. */
-export function useSearch() {
-  const [typed, setTyped] = useState("");
-  const [search, setSearch] = useState("");
+export function useSearch(initial = "") {
+  const [typed, setTyped] = useState(initial);
+  const [search, setSearch] = useState(initial);
   useEffect(() => {
     const timer = setTimeout(() => setSearch(typed.trim()), 300);
     return () => clearTimeout(timer);

@@ -680,6 +680,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/projects/{project}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List everyone who sees a project
+         * @description These are the people that a work item can be assigned to.
+         */
+        get: operations["list-project-people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/projects/{project}/restore": {
         parameters: {
             query?: never;
@@ -765,6 +785,50 @@ export interface paths {
         patch: operations["update-status"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/projects/{project}/work-item-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the work items of a project
+         * @description By the value of one field, with the same filters as the list.
+         */
+        get: operations["list-work-item-groups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the work items of a project
+         * @description Several values of one filter mean any of them; different filters have to match all. IDs that do not exist, or that the signed-in user may not know about, find nothing.
+         */
+        get: operations["list-work-items"];
+        put?: never;
+        /**
+         * Create a work item
+         * @description For everyone who sees the project. It gets the next number of the project, and goes to the end of the list.
+         */
+        post: operations["create-work-item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/roles": {
         parameters: {
             query?: never;
@@ -800,6 +864,87 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change up to 100 work items at once
+         * @description They all get the same values. Either all of them change or none. When one is not there or not allowed, `errors` says which. Conflicts work as for one work item; `current` is then the list of the work items that were changed by someone else.
+         */
+        patch: operations["update-work-items"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive up to 100 work items
+         * @description For owners, admins, the lead of the project and whoever created the work item. Either all of them change or none. When one is not there or not allowed, `errors` says which. They disappear from lists and counts, and can be restored for 90 days.
+         */
+        post: operations["archive-work-items"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring archived work items back
+         * @description For those who may archive them. They come back as they were. Either all of them change or none. When one is not there or not allowed, `errors` says which.
+         */
+        post: operations["restore-work-items"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a work item */
+        get: operations["get-work-item"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a work item
+         * @description For everyone who sees the project. Fields that are missing stay as they are. If someone else has changed one of the same fields since `version`, the answer is 409 with the code `version_conflict`, and `current` is the work item as it is now. Changes of other fields are no conflict.
+         */
+        patch: operations["update-work-item"];
         trace?: never;
     };
 }
@@ -891,6 +1036,13 @@ export interface components {
             /** @description The last part of an invite or join link. */
             token: string;
         };
+        ItemIDsInputBody: {
+            ids: string[];
+        };
+        ItemPersonBody: {
+            name: string;
+            user_id: string;
+        };
         JoinLinkBody: {
             /** Format: date-time */
             expires_at: string;
@@ -966,6 +1118,41 @@ export interface components {
         LeadBody: {
             name: string;
             user_id: string;
+        };
+        ListedWorkItemBody: {
+            /** @description Missing when it is nobody's. */
+            assignee?: components["schemas"]["PersonBody"];
+            /** @description Whether the signed-in user may archive it. */
+            can_archive: boolean;
+            /** @example WEB-12 */
+            code: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Missing when the account is gone. */
+            created_by?: components["schemas"]["PersonBody"];
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            /**
+             * Format: int32
+             * @description In points.
+             */
+            estimate?: number;
+            id: string;
+            label_ids: string[];
+            /** @enum {string} */
+            priority: "none" | "low" | "medium" | "high" | "urgent";
+            status_id: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * Format: int32
+             * @description Send it along when you change the work item.
+             */
+            version: number;
         };
         LoginBody: {
             email: string;
@@ -1057,6 +1244,29 @@ export interface components {
             color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
             name: string;
         };
+        NewWorkItemBody: {
+            /** @description Someone who can see the project. */
+            assignee_id?: string;
+            /** @description Plain text. Every line becomes a paragraph. */
+            description?: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            /** Format: int32 */
+            estimate?: number;
+            /** @description Only one of the group type. */
+            label_ids?: string[];
+            /**
+             * @default none
+             * @enum {string}
+             */
+            priority: "none" | "low" | "medium" | "high" | "urgent";
+            /** @description A status of the project. Without it, the first open one. */
+            status_id?: string;
+            title: string;
+        };
         NewWorkspaceBody: {
             name: string;
             slug: string;
@@ -1073,6 +1283,11 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        PeopleListBody: {
+            items: components["schemas"]["PersonBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
         PersonBody: {
             name: string;
             user_id: string;
@@ -1083,9 +1298,11 @@ export interface components {
              * @example not_found
              */
             code: string;
+            /** @description With 409, for some operations: what is stored now, in the form that the operation answers with. */
+            current?: unknown;
             /** @description What went wrong, for people. */
             detail?: string;
-            /** @description The fields that failed validation. */
+            /** @description The fields that failed validation, or the things in a list that the problem is about. */
             errors?: components["schemas"]["FieldProblem"][];
             /** @description Find the request in the server log with this ID. */
             request_id?: string;
@@ -1157,7 +1374,7 @@ export interface components {
             identifier: string;
             /**
              * Format: int64
-             * @description How many work items the project has.
+             * @description How many work items the project has, without archived ones.
              */
             item_count: number;
             /** @description Missing when nobody leads the project. */
@@ -1355,6 +1572,127 @@ export interface components {
             timezone: string;
             /** @description A job title, or empty. */
             title: string;
+        };
+        WorkItemBody: {
+            /** @description Missing when it is nobody's. */
+            assignee?: components["schemas"]["ItemPersonBody"];
+            /** @description Whether the signed-in user may archive it. */
+            can_archive: boolean;
+            /**
+             * @description Stays the same until the project gets another identifier. Codes from before still lead here.
+             * @example WEB-12
+             */
+            code: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Missing when the account is gone. */
+            created_by?: components["schemas"]["ItemPersonBody"];
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            /**
+             * Format: int32
+             * @description In points.
+             */
+            estimate?: number;
+            id: string;
+            label_ids: string[];
+            /** @enum {string} */
+            priority: "none" | "low" | "medium" | "high" | "urgent";
+            status_id: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * Format: int32
+             * @description Send it along when you change the work item.
+             */
+            version: number;
+        };
+        WorkItemChangeBody: {
+            /** @description Someone who can see the project. null leaves it to nobody. */
+            assignee_id?: string | null;
+            /**
+             * Format: date
+             * @description null removes it.
+             * @example 2026-11-12
+             */
+            due_date?: string | null;
+            /**
+             * Format: int32
+             * @description null removes it.
+             */
+            estimate?: number | null;
+            /** @description All labels that it has afterwards. Only one of the group type. */
+            label_ids?: string[];
+            /** @enum {string} */
+            priority?: "none" | "low" | "medium" | "high" | "urgent";
+            /** @description A status of the project. */
+            status_id?: string;
+            title?: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on.
+             */
+            version: number;
+        };
+        WorkItemGroupBody: {
+            /** Format: int64 */
+            count: number;
+            /** @description The ID of the status, person or label, the priority, or none for work items of nobody. */
+            key: string;
+            /** @description Empty for nobody. */
+            name: string;
+        };
+        WorkItemGroupsBody: {
+            /** @description Only those with work items, in the order in which to show them. */
+            groups: components["schemas"]["WorkItemGroupBody"][];
+            /**
+             * Format: int64
+             * @description How many work items the project has, whatever the filters.
+             */
+            total: number;
+        };
+        WorkItemListBody: {
+            items: components["schemas"]["ListedWorkItemBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        WorkItemVersionBody: {
+            id: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on.
+             */
+            version: number;
+        };
+        WorkItemsBody: {
+            /** @description In the order of the request. */
+            items: components["schemas"]["WorkItemBody"][];
+        };
+        WorkItemsChangeBody: {
+            /** @description Someone who can see the project. null leaves it to nobody. */
+            assignee_id?: string | null;
+            /**
+             * Format: date
+             * @description null removes it.
+             * @example 2026-11-12
+             */
+            due_date?: string | null;
+            /**
+             * Format: int32
+             * @description null removes it.
+             */
+            estimate?: number | null;
+            items: components["schemas"]["WorkItemVersionBody"][];
+            /** @description All labels that it has afterwards. Only one of the group type. */
+            label_ids?: string[];
+            /** @enum {string} */
+            priority?: "none" | "low" | "medium" | "high" | "urgent";
+            /** @description A status of the project. */
+            status_id?: string;
         };
         WorkspaceBody: {
             /** Format: date-time */
@@ -3655,6 +3993,64 @@ export interface operations {
             };
         };
     };
+    "list-project-people": {
+        parameters: {
+            query?: {
+                /** @description Part of a name. */
+                search?: string;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeopleListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "restore-project": {
         parameters: {
             query?: never;
@@ -4009,6 +4405,192 @@ export interface operations {
             };
         };
     };
+    "list-work-item-groups": {
+        parameters: {
+            query?: {
+                /** @description Only work items with one of these statuses. */
+                status?: string[];
+                priority?: ("none" | "low" | "medium" | "high" | "urgent")[];
+                /** @description IDs of people, or none for work items of nobody. */
+                assignee?: string[];
+                /** @description Only work items with at least one of these labels. */
+                label?: string[];
+                /** @description Part of the title. */
+                title?: string;
+                /** @description Whether work items in a status that means done are listed too. */
+                completed?: boolean;
+                /** @description A work item with several labels counts for each of them. */
+                group_by?: "status" | "priority" | "assignee" | "label";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemGroupsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-work-items": {
+        parameters: {
+            query?: {
+                /** @description Only work items with one of these statuses. */
+                status?: string[];
+                priority?: ("none" | "low" | "medium" | "high" | "urgent")[];
+                /** @description IDs of people, or none for work items of nobody. */
+                assignee?: string[];
+                /** @description Only work items with at least one of these labels. */
+                label?: string[];
+                /** @description Part of the title. */
+                title?: string;
+                /** @description Whether work items in a status that means done are listed too. */
+                completed?: boolean;
+                /** @description Together with group: only one group of the list. */
+                group_by?: "status" | "priority" | "assignee";
+                /** @description The key of a group from list-work-item-groups. */
+                group?: string;
+                /** @description Work items without a due date come last, urgent ones and those created or updated last come first. */
+                sort?: "due_date" | "priority" | "created" | "updated" | "manual";
+                /** @description next_cursor of the previous page. It belongs to one order. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-work-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWorkItemBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "list-roles": {
         parameters: {
             query?: never;
@@ -4084,6 +4666,281 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkItemsChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemsBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "archive-work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemIDsInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "restore-work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemIDsInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-work-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-work-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkItemChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

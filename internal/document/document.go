@@ -1,0 +1,72 @@
+// Package document owns the formatted texts of other things, such as the descriptions of
+// work items. They are BlockNote blocks (AD-6). Until people can edit them together, the
+// server writes them itself.
+package document
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Moccilabs/pacetion/internal/document/store"
+)
+
+// Texts creates documents for other modules, inside their transactions.
+type Texts struct{}
+
+// block is the part of a BlockNote block that a paragraph uses, with the editor's defaults.
+type block struct {
+	ID       uuid.UUID         `json:"id"`
+	Type     string            `json:"type"`
+	Props    map[string]string `json:"props"`
+	Content  []inline          `json:"content"`
+	Children []block           `json:"children"`
+}
+
+type inline struct {
+	Type   string          `json:"type"`
+	Text   string          `json:"text"`
+	Styles map[string]bool `json:"styles"`
+}
+
+// paragraphs turns every line into a paragraph.
+func paragraphs(text string) ([]block, error) {
+	lines := strings.Split(text, "\n")
+	blocks := make([]block, len(lines))
+	for n, line := range lines {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return nil, err
+		}
+		blocks[n] = block{
+			ID: id, Type: "paragraph", Content: []inline{}, Children: []block{},
+			Props: map[string]string{"textColor": "default", "backgroundColor": "default", "textAlignment": "left"},
+		}
+		if line != "" {
+			blocks[n].Content = append(blocks[n].Content, inline{Type: "text", Text: line, Styles: map[string]bool{}})
+		}
+	}
+	return blocks, nil
+}
+
+// CreatePlain stores a text without formatting and returns the ID of its document.
+func (Texts) CreatePlain(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ownerType string, ownerID uuid.UUID, text string) (uuid.UUID, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	blocks, err := paragraphs(text)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	encoded, err := json.Marshal(blocks)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id, store.New(tx).CreateDocument(ctx, store.CreateDocumentParams{
+		ID: id, WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID, Blocks: encoded, PlainText: text,
+	})
+}

@@ -220,6 +220,11 @@ func (s *Service) update(ctx context.Context, actor authz.Actor, ref string, in 
 			if err := s.publish(ctx, c.tx, c.actor, row.ID, event.ProjectUpdated, "project", row.ID, changed); err != nil {
 				return err
 			}
+			if _, ok := changed["visibility"]; ok && Visibility(row.Visibility) == Private {
+				if err := s.unassignOutsiders(ctx, c, row); err != nil {
+					return err
+				}
+			}
 			// The change may have been about the actor.
 			if c.actor, err = withAccess(ctx, c.q, c.actor, false); err != nil {
 				return err
@@ -229,6 +234,25 @@ func (s *Service) update(ctx context.Context, actor authz.Actor, ref string, in 
 		return err
 	})
 	return p, err
+}
+
+// unassignOutsiders takes the work items of a project that became private away from everyone
+// who does not see it anymore.
+func (s *Service) unassignOutsiders(ctx context.Context, c change, p store.Project) error {
+	people, err := s.items.Assignees(ctx, c.tx, p.WorkspaceID, p.ID)
+	if err != nil {
+		return err
+	}
+	roles, err := s.members.HoldRoles(ctx, c.tx, p.WorkspaceID, people...)
+	if err != nil {
+		return err
+	}
+	for _, id := range people {
+		if err := s.unassignHidden(ctx, c.tx, c.actor, id, roles[id]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func equal[T comparable](a, b *T) bool {

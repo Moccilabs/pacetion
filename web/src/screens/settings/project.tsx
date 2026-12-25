@@ -211,7 +211,7 @@ function DangerZone({ workspace, project }: Omit<ProjectProps, "user">) {
       await api.POST("/api/v1/workspaces/{slug}/projects/{project}/restore", { params });
       showToast({ title: `${project.name} is back`, description: "Everything in it is as it was." });
     } catch (error) {
-      showToast({ title: `Couldn't restore ${project.name}`, description: (error as Error).message, action: { label: "Try again", run: () => void undo() } });
+      showToast({ failed: true, title: `Couldn't restore ${project.name}`, description: (error as Error).message, action: { label: "Try again", run: () => void undo() } });
     }
     await refresh();
   };

@@ -99,3 +99,18 @@ RETURNING *;
 
 -- name: DeleteLabel :exec
 DELETE FROM labels WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ShareProject :one
+-- The project, its statuses and who sees it stay as they are until the transaction ends.
+-- Several transactions can hold this at once. An archived project returns no row.
+SELECT identifier FROM projects WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL FOR SHARE;
+
+-- name: TakeNumber :one
+-- Also holds the project like LockProject. The number is free again if the transaction fails.
+UPDATE projects SET next_number = next_number + 1
+WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL
+RETURNING (next_number - 1)::int AS number, identifier;
+
+-- name: ShareLabels :many
+-- The labels cannot be deleted until the transaction ends.
+SELECT id, label_group FROM labels WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR KEY SHARE;

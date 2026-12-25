@@ -13,7 +13,6 @@ import { GetStartedScreen } from "./screens/get-started";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
-import { ProjectScreen } from "./screens/projects/project";
 import { ProjectsScreen } from "./screens/projects/projects";
 import { ResetPasswordScreen } from "./screens/reset-password";
 import { GeneralScreen } from "./screens/settings/general";
@@ -24,6 +23,8 @@ import { ProjectSettingsScreen } from "./screens/settings/project";
 import { SecurityScreen } from "./screens/settings/security";
 import { SetupScreen } from "./screens/setup";
 import { SignInScreen } from "./screens/sign-in";
+import { WorkItemsScreen } from "./screens/work-items/list";
+import { type ListSearch, parseSearch } from "./screens/work-items/view";
 import { safeNext } from "./session";
 import { applyTheme } from "./theme";
 
@@ -158,7 +159,7 @@ const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$slug",
   beforeLoad: async ({ context, location, params }) => {
-    const user = await requireUser(context, location.pathname);
+    const user = await requireUser(context, location.pathname + location.searchStr);
     const workspace = await findWorkspace(context.queryClient, params.slug);
     if (!workspace) throw notFound();
     return { user, workspace };
@@ -183,8 +184,10 @@ const projectsRoute = createRoute({
   },
 });
 
-/** Returns the project. Its former identifiers also lead to it. */
-async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: "/$slug/projects/$project" | "/$slug/settings/projects/$project") {
+type ProjectPage = "/$slug/projects/$project" | "/$slug/settings/projects/$project";
+
+/** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch = {}) {
   let project: Project;
   try {
     project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
@@ -192,17 +195,20 @@ async function requireProject({ queryClient }: Context, params: { slug: string; 
     if (error instanceof ApiError && error.status === 404) throw notFound();
     throw error;
   }
-  if (project.identifier !== params.project) throw redirect({ to, params: { slug: params.slug, project: project.identifier }, replace: true });
+  if (project.identifier !== params.project) throw redirect({ to, params: { slug: params.slug, project: project.identifier }, search, replace: true });
   return project;
 }
 
 const projectRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/projects/$project",
-  beforeLoad: async ({ context, params }) => ({ project: await requireProject(context, params, "/$slug/projects/$project") }),
-  component: function OneProject() {
+  validateSearch: parseSearch,
+  beforeLoad: async ({ context, params, search }) => ({ project: await requireProject(context, params, "/$slug/projects/$project", search) }),
+  component: function WorkItems() {
     const { user, workspace, project } = projectRoute.useRouteContext();
-    return <ProjectScreen user={user} workspace={workspace} project={project} />;
+    // The router keeps rejected parameters.
+    const search = parseSearch(projectRoute.useSearch());
+    return <WorkItemsScreen key={project.id} user={user} workspace={workspace} project={project} search={search} />;
   },
 });
 

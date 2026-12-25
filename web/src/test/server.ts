@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { Instance, Invite, Label, Member, Session, User, Workspace } from "../api/client";
 import { answerProjects, type FakeProject } from "./projects";
+import type { FakeWorkItem } from "./work-items";
 
 export type Answer = { status?: number; body?: unknown };
 type Handler = (request: { url: URL; body: unknown }) => Answer | Promise<Answer>;
@@ -72,7 +73,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[] } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[] } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -83,8 +84,9 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     joinToken: "team-token",
     projects: initial.projects ?? [],
     labels: initial.labels ?? [],
+    workItems: initial.workItems ?? [],
   };
-  const calls: { operation: string; body: unknown }[] = [];
+  const calls: { operation: string; query: string; body: unknown }[] = [];
   const signedIn = (answer: () => Answer) => () => (state.user ? answer() : problem(401, "unauthenticated"));
 
   const handlers: Record<string, Handler> = {
@@ -188,7 +190,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     const text = await request.text();
     const body: unknown = text ? JSON.parse(text) : undefined;
     const operation = `${request.method} ${url.pathname}`;
-    calls.push({ operation, body });
+    calls.push({ operation, query: decodeURIComponent(url.search), body });
     const handler = handlers[operation];
     const found = state.workspaces.find((w) => url.pathname === `/api/v1/workspaces/${w.slug}`);
     const outer = state.workspaces.find((w) => url.pathname.startsWith(`/api/v1/workspaces/${w.slug}/`));
@@ -207,6 +209,8 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     state,
     calls,
     on: (operation: string, handler: Handler) => void (handlers[operation] = handler),
+    /** The query parameters of all requests, as they were sent. */
+    asked: (operation: string) => calls.filter((call) => call.operation === operation).map((call) => call.query),
     sent: (operation: string) => calls.filter((call) => call.operation === operation).map((call) => call.body),
   };
 }

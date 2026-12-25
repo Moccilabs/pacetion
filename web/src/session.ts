@@ -34,7 +34,10 @@ export function useSignOut(afterwards?: () => Promise<void>) {
   });
 }
 
-/** Accepts only paths on this site, so a crafted link cannot send users elsewhere after signing in. */
+/**
+ * Accepts only paths on this site, so a crafted link cannot send users elsewhere after signing
+ * in. What follows the path, such as the filters of a list, cannot change the site anymore.
+ */
 export function safeNext(next: unknown): string | undefined {
-  return typeof next === "string" && /^\/[A-Za-z0-9][A-Za-z0-9_/-]*$/.test(next) ? next : undefined;
+  return typeof next === "string" && /^\/[A-Za-z0-9][A-Za-z0-9_/-]*(\?[^#\s]*)?$/.test(next) ? next : undefined;
 }

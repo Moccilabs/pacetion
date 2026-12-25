@@ -7,7 +7,10 @@ import { Icon } from "../../components/icon";
 import { Cell, type Column, Row, Table } from "../../components/table";
 import { roles } from "../../roles";
 
-/** Permissions in the order of the list. One without a page to use it on has no label yet, and is left out. */
+/**
+ * Permissions in the order of the list. One without a label is left out: there is no page to
+ * use it on yet, or it depends on the project and not on the role, such as changing work items.
+ */
 const labels: Record<string, string> = {
   "workspace.view": "Open the workspace",
   "workspace.manage": "Change the workspace settings",
@@ -17,6 +20,7 @@ const labels: Record<string, string> = {
   "project.lead": "Lead projects",
   "project.view": "See private projects",
   "project.manage": "Change & archive every project",
+  "work_item.archive": "Archive every work item",
   "label.manage": "Create, change & delete labels",
   "member.view": "See members",
   "member.manage": "Invite & remove members, change roles",

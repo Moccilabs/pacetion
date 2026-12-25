@@ -3,13 +3,14 @@ import type { ReactNode } from "react";
 import { Spinner } from "./button";
 import { Icon, type IconSvgElement } from "./icon";
 
-export function Alert({ title, children }: { title: string; children?: ReactNode }) {
+export function Alert({ title, action, children }: { title: string; action?: ReactNode; children?: ReactNode }) {
   return (
     <div role="alert" className="flex w-full gap-3 rounded-lg border border-destructive-border bg-destructive-muted p-4">
       <Icon icon={AlertCircleIcon} size={18} className="text-destructive" />
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-[14px] font-semibold text-destructive">{title}</p>
         {children && <p className="text-[13px] leading-normal opacity-80">{children}</p>}
+        {action && <div className="mt-2">{action}</div>}
       </div>
     </div>
   );

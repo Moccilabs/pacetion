@@ -60,12 +60,14 @@ func (s *Service) listLabels(ctx context.Context, actor authz.Actor, in *listLab
 	if err != nil {
 		return labelListBody{}, err
 	}
+	scope := authz.Scope(actor, authz.ProjectView)
 	var rows []store.ListLabelsRow
 	var total int64
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) (err error) {
 		q := store.New(tx)
 		if rows, err = q.ListLabels(ctx, store.ListLabelsParams{
 			WorkspaceID: actor.WorkspaceID, After: after, LabelGroup: in.Group, Search: in.Search, MaxRows: int32(in.Limit + 1),
+			AllProjects: scope.All, Projects: scope.Projects,
 		}); err != nil {
 			return err
 		}
@@ -82,7 +84,9 @@ func (s *Service) listLabels(ctx context.Context, actor authz.Actor, in *listLab
 	}
 	body.Items = make([]labelItemBody, len(rows))
 	for n, row := range rows {
-		body.Items[n] = labelItemBody{ID: row.ID, Group: row.LabelGroup, Name: row.Name, Description: row.Description, Color: row.Color, Version: row.Version}
+		body.Items[n] = labelItemBody{
+			ID: row.ID, Group: row.LabelGroup, Name: row.Name, Description: row.Description, Color: row.Color, Version: row.Version, ItemCount: int(row.ItemCount),
+		}
 	}
 	return body, nil
 }

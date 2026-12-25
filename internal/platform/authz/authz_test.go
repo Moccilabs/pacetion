@@ -10,7 +10,8 @@ import (
 func TestCan(t *testing.T) {
 	home, other := uuid.New(), uuid.New()
 	shared, hidden, led := uuid.New(), uuid.New(), uuid.New()
-	guest := Actor{WorkspaceID: home, Role: Guest, Projects: []uuid.UUID{shared}}
+	ben, someone := uuid.New(), uuid.New()
+	guest := Actor{UserID: ben, WorkspaceID: home, Role: Guest, Projects: []uuid.UUID{shared}}
 	member := Actor{WorkspaceID: home, Role: Member, Projects: []uuid.UUID{shared, led}, Leads: []uuid.UUID{led}}
 
 	for name, tc := range map[string]struct {
@@ -19,37 +20,48 @@ func TestCan(t *testing.T) {
 		resource   Resource
 		want       bool
 	}{
-		"owner opens workspace":        {Actor{WorkspaceID: home, Role: Owner}, WorkspaceView, Resource{WorkspaceID: home}, true},
-		"admin sees any project":       {Actor{WorkspaceID: home, Role: Admin}, ProjectView, Resource{home, hidden}, true},
-		"member sees open project":     {member, ProjectView, Resource{home, shared}, true},
-		"member misses private one":    {member, ProjectView, Resource{home, hidden}, false},
-		"member creates projects":      {member, ProjectCreate, Resource{WorkspaceID: home}, true},
-		"guest creates no projects":    {guest, ProjectCreate, Resource{WorkspaceID: home}, false},
-		"guest leads no projects":      {guest, ProjectLead, Resource{WorkspaceID: home}, false},
-		"admin manages any project":    {Actor{WorkspaceID: home, Role: Admin}, ProjectManage, Resource{home, hidden}, true},
-		"lead manages own project":     {member, ProjectManage, Resource{home, led}, true},
-		"lead leaves others alone":     {member, ProjectManage, Resource{home, shared}, false},
-		"guest manages no project":     {guest, ProjectManage, Resource{home, shared}, false},
-		"admin manages labels":         {Actor{WorkspaceID: home, Role: Admin}, LabelManage, Resource{WorkspaceID: home}, true},
-		"lead manages no labels":       {member, LabelManage, Resource{WorkspaceID: home}, false},
-		"guest opens workspace":        {guest, WorkspaceView, Resource{WorkspaceID: home}, true},
-		"guest sees shared project":    {guest, ProjectView, Resource{home, shared}, true},
-		"guest misses other project":   {guest, ProjectView, Resource{home, hidden}, false},
-		"guest misses project list":    {guest, ProjectView, Resource{WorkspaceID: home}, false},
-		"admin manages members":        {Actor{WorkspaceID: home, Role: Admin}, ToManage(Admin), Resource{WorkspaceID: home}, true},
-		"admin leaves owners alone":    {Actor{WorkspaceID: home, Role: Admin}, ToManage(Owner), Resource{WorkspaceID: home}, false},
-		"owner manages owners":         {Actor{WorkspaceID: home, Role: Owner}, ToManage(Owner), Resource{WorkspaceID: home}, true},
-		"admin changes settings":       {Actor{WorkspaceID: home, Role: Admin}, WorkspaceManage, Resource{WorkspaceID: home}, true},
-		"member changes no settings":   {Actor{WorkspaceID: home, Role: Member}, WorkspaceManage, Resource{WorkspaceID: home}, false},
-		"owner deletes the workspace":  {Actor{WorkspaceID: home, Role: Owner}, WorkspaceDelete, Resource{WorkspaceID: home}, true},
-		"admin deletes no workspace":   {Actor{WorkspaceID: home, Role: Admin}, WorkspaceDelete, Resource{WorkspaceID: home}, false},
-		"member sees members":          {Actor{WorkspaceID: home, Role: Member}, MemberView, Resource{WorkspaceID: home}, true},
-		"member manages nobody":        {Actor{WorkspaceID: home, Role: Member}, ToManage(Guest), Resource{WorkspaceID: home}, false},
-		"guest misses the member list": {guest, MemberView, Resource{WorkspaceID: home}, false},
-		"owner of another workspace":   {Actor{WorkspaceID: other, Role: Owner}, WorkspaceView, Resource{WorkspaceID: home}, false},
-		"unknown role":                 {Actor{WorkspaceID: home, Role: "root"}, WorkspaceView, Resource{WorkspaceID: home}, false},
-		"unknown permission":           {Actor{WorkspaceID: home, Role: Owner}, "workspace.explode", Resource{WorkspaceID: home}, false},
-		"zero actor and zero resource": {Actor{Role: Owner}, WorkspaceView, Resource{}, false},
+		"owner opens workspace":         {Actor{WorkspaceID: home, Role: Owner}, WorkspaceView, Resource{WorkspaceID: home}, true},
+		"admin sees any project":        {Actor{WorkspaceID: home, Role: Admin}, ProjectView, Resource{WorkspaceID: home, ProjectID: hidden}, true},
+		"member sees open project":      {member, ProjectView, Resource{WorkspaceID: home, ProjectID: shared}, true},
+		"member misses private one":     {member, ProjectView, Resource{WorkspaceID: home, ProjectID: hidden}, false},
+		"member creates projects":       {member, ProjectCreate, Resource{WorkspaceID: home}, true},
+		"guest creates no projects":     {guest, ProjectCreate, Resource{WorkspaceID: home}, false},
+		"guest leads no projects":       {guest, ProjectLead, Resource{WorkspaceID: home}, false},
+		"admin manages any project":     {Actor{WorkspaceID: home, Role: Admin}, ProjectManage, Resource{WorkspaceID: home, ProjectID: hidden}, true},
+		"lead manages own project":      {member, ProjectManage, Resource{WorkspaceID: home, ProjectID: led}, true},
+		"lead leaves others alone":      {member, ProjectManage, Resource{WorkspaceID: home, ProjectID: shared}, false},
+		"guest manages no project":      {guest, ProjectManage, Resource{WorkspaceID: home, ProjectID: shared}, false},
+		"guest creates items":           {guest, WorkItemCreate, Resource{WorkspaceID: home, ProjectID: shared}, true},
+		"guest edits shared items":      {guest, WorkItemEdit, Resource{WorkspaceID: home, ProjectID: shared, CreatorID: someone}, true},
+		"guest edits no hidden items":   {guest, WorkItemEdit, Resource{WorkspaceID: home, ProjectID: hidden}, false},
+		"guest archives no items":       {guest, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: shared, CreatorID: someone}, false},
+		"guest archives own items":      {guest, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: shared, CreatorID: ben}, true},
+		"not in a project they lost":    {guest, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: hidden, CreatorID: ben}, false},
+		"creator gets nothing else":     {guest, ProjectManage, Resource{WorkspaceID: home, ProjectID: shared, CreatorID: ben}, false},
+		"member archives no items":      {member, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: shared, CreatorID: someone}, false},
+		"lead archives items":           {member, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: led, CreatorID: someone}, true},
+		"admin archives items":          {Actor{WorkspaceID: home, Role: Admin}, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: hidden}, true},
+		"nobody is the unknown creator": {Actor{WorkspaceID: home, Role: Guest, Projects: []uuid.UUID{shared}}, WorkItemArchive, Resource{WorkspaceID: home, ProjectID: shared}, false},
+		"admin manages labels":          {Actor{WorkspaceID: home, Role: Admin}, LabelManage, Resource{WorkspaceID: home}, true},
+		"lead manages no labels":        {member, LabelManage, Resource{WorkspaceID: home}, false},
+		"guest opens workspace":         {guest, WorkspaceView, Resource{WorkspaceID: home}, true},
+		"guest sees shared project":     {guest, ProjectView, Resource{WorkspaceID: home, ProjectID: shared}, true},
+		"guest misses other project":    {guest, ProjectView, Resource{WorkspaceID: home, ProjectID: hidden}, false},
+		"guest misses project list":     {guest, ProjectView, Resource{WorkspaceID: home}, false},
+		"admin manages members":         {Actor{WorkspaceID: home, Role: Admin}, ToManage(Admin), Resource{WorkspaceID: home}, true},
+		"admin leaves owners alone":     {Actor{WorkspaceID: home, Role: Admin}, ToManage(Owner), Resource{WorkspaceID: home}, false},
+		"owner manages owners":          {Actor{WorkspaceID: home, Role: Owner}, ToManage(Owner), Resource{WorkspaceID: home}, true},
+		"admin changes settings":        {Actor{WorkspaceID: home, Role: Admin}, WorkspaceManage, Resource{WorkspaceID: home}, true},
+		"member changes no settings":    {Actor{WorkspaceID: home, Role: Member}, WorkspaceManage, Resource{WorkspaceID: home}, false},
+		"owner deletes the workspace":   {Actor{WorkspaceID: home, Role: Owner}, WorkspaceDelete, Resource{WorkspaceID: home}, true},
+		"admin deletes no workspace":    {Actor{WorkspaceID: home, Role: Admin}, WorkspaceDelete, Resource{WorkspaceID: home}, false},
+		"member sees members":           {Actor{WorkspaceID: home, Role: Member}, MemberView, Resource{WorkspaceID: home}, true},
+		"member manages nobody":         {Actor{WorkspaceID: home, Role: Member}, ToManage(Guest), Resource{WorkspaceID: home}, false},
+		"guest misses the member list":  {guest, MemberView, Resource{WorkspaceID: home}, false},
+		"owner of another workspace":    {Actor{WorkspaceID: other, Role: Owner}, WorkspaceView, Resource{WorkspaceID: home}, false},
+		"unknown role":                  {Actor{WorkspaceID: home, Role: "root"}, WorkspaceView, Resource{WorkspaceID: home}, false},
+		"unknown permission":            {Actor{WorkspaceID: home, Role: Owner}, "workspace.explode", Resource{WorkspaceID: home}, false},
+		"zero actor and zero resource":  {Actor{Role: Owner}, WorkspaceView, Resource{}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := Can(tc.actor, tc.permission, tc.resource); got != tc.want {
@@ -73,15 +85,24 @@ func TestScope(t *testing.T) {
 	if s := Scope(member, ProjectManage); s.All || !s.Includes(led) || s.Includes(shared) {
 		t.Errorf("scope of a lead = %+v", s)
 	}
-	if got := GrantsIn(member, Resource{home, led}); !slices.Equal(got, []Permission{ProjectView, ProjectManage}) {
+	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: led}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, ProjectManage, WorkItemArchive}) {
 		t.Errorf("a lead has %v", got)
 	}
-	if got := GrantsIn(member, Resource{home, shared}); !slices.Equal(got, []Permission{ProjectView}) {
+	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: shared}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit}) {
 		t.Errorf("a member has %v", got)
 	}
 	for _, actor := range []Actor{{}, {Role: Owner}, {WorkspaceID: home, Role: "root", Projects: []uuid.UUID{shared}}} {
 		if s := Scope(actor, ProjectView); s.All || len(s.Projects) > 0 {
 			t.Errorf("Scope(%+v) = %+v, want nothing", actor, s)
 		}
+	}
+}
+
+func TestRolesWith(t *testing.T) {
+	if got := RolesWith(ProjectView); !slices.Equal(got, []string{"owner", "admin"}) {
+		t.Errorf("see every project: %v", got)
+	}
+	if got := RolesWith(ProjectViewOpen); !slices.Equal(got, []string{"owner", "admin", "member"}) {
+		t.Errorf("see open projects: %v", got)
 	}
 }

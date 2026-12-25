@@ -69,6 +69,14 @@ const (
 	LabelCreated Type = "label.created"
 	LabelUpdated Type = "label.updated"
 	LabelDeleted Type = "label.deleted"
+
+	// WorkItemUpdated lists the fields that changed. It is also published for every item that
+	// loses its status or assignee because of a change elsewhere. Deleting a label is no
+	// change of the items that had it: LabelDeleted stands for all of them.
+	WorkItemCreated  Type = "work_item.created"
+	WorkItemUpdated  Type = "work_item.updated"
+	WorkItemArchived Type = "work_item.archived"
+	WorkItemRestored Type = "work_item.restored"
 )
 
 // InstanceType names a fact about the installation, which belongs to no workspace.
@@ -102,10 +110,13 @@ type Event struct {
 	ActorID     uuid.UUID // empty when the system acted
 	SubjectType string
 	SubjectID   uuid.UUID
-	Changes     map[string]Change
-	CauseID     uuid.UUID // empty when a person or schedule started it
-	Depth       int
-	CreatedAt   time.Time
+	// SubjectVersion is the version that the subject got with this change. It is 0 for
+	// subjects that refuse every change based on an old version, and makes ChangedSince work.
+	SubjectVersion int32
+	Changes        map[string]Change
+	CauseID        uuid.UUID // empty when a person or schedule started it
+	Depth          int
+	CreatedAt      time.Time
 }
 
 // CausedBy marks the event as triggered by another one.
@@ -122,34 +133,68 @@ type Publisher struct {
 // NewPublisher returns a publisher that queues dispatch jobs with the client.
 func NewPublisher(jobs *river.Client[pgx.Tx]) *Publisher { return &Publisher{jobs: jobs} }
 
-// Publish records the event and queues its dispatch. tx must be the transaction
-// that changes the data, opened with tenancy.InWorkspace.
-func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, e Event) error {
-	if e.Depth > MaxDepth {
-		return ErrTooDeep
+// Publish records events and queues their dispatch. tx must be the transaction that
+// changes the data, opened with tenancy.InWorkspace.
+func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) error {
+	if len(events) == 0 {
+		return nil
 	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
+	var rows pgx.Batch
+	jobs := make([]river.InsertManyParams, len(events))
+	for n, e := range events {
+		if e.Depth > MaxDepth {
+			return ErrTooDeep
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		if e.Changes == nil {
+			e.Changes = map[string]Change{}
+		}
+		changes, err := json.Marshal(e.Changes)
+		if err != nil {
+			return fmt.Errorf("encode changes of %s: %w", e.Type, err)
+		}
+		var version *int32
+		if e.SubjectVersion != 0 {
+			version = &e.SubjectVersion
+		}
+		rows.Queue(`
+			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth)
+		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id}
 	}
-	if e.Changes == nil {
-		e.Changes = map[string]Change{}
+	if err := tx.SendBatch(ctx, &rows).Close(); err != nil {
+		return fmt.Errorf("record %s: %w", events[0].Type, err)
 	}
-	changes, err := json.Marshal(e.Changes)
-	if err != nil {
-		return fmt.Errorf("encode changes of %s: %w", e.Type, err)
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, changes, nullable(e.CauseID), e.Depth)
-	if err != nil {
-		return fmt.Errorf("record %s: %w", e.Type, err)
-	}
-	if _, err := p.jobs.InsertTx(ctx, tx, dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id}, nil); err != nil {
-		return fmt.Errorf("queue dispatch of %s: %w", e.Type, err)
+	if _, err := p.jobs.InsertManyTx(ctx, tx, jobs); err != nil {
+		return fmt.Errorf("queue dispatch of %s: %w", events[0].Type, err)
 	}
 	return nil
+}
+
+// ChangedSince returns the fields of a subject that changed after the version since, up to
+// the version now. ok is false when the events do not cover every version in between.
+func ChangedSince(ctx context.Context, tx pgx.Tx, workspaceID, subjectID uuid.UUID, since, now int32) (fields map[string]bool, ok bool, err error) {
+	rows, err := tx.Query(ctx, `
+		SELECT changes FROM events
+		WHERE workspace_id = $1 AND subject_id = $2 AND subject_version > $3 AND subject_version <= $4`, workspaceID, subjectID, since, now)
+	if err != nil {
+		return nil, false, err
+	}
+	events, err := pgx.CollectRows(rows, pgx.RowTo[map[string]json.RawMessage])
+	if err != nil {
+		return nil, false, fmt.Errorf("read the changes since version %d: %w", since, err)
+	}
+	fields = map[string]bool{}
+	for _, changes := range events {
+		for field := range changes {
+			fields[field] = true
+		}
+	}
+	return fields, len(events) == int(now-since), nil
 }
 
 // RecordFirst stores when something happened for the first time in this
@@ -171,10 +216,11 @@ func RecordFirst(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UU
 func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	var e Event
 	var projectID, actorID, causeID *uuid.UUID
+	var version *int32
 	err := tx.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at
+		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, created_at
 		FROM events WHERE id = $1`, id).
-		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &e.Changes, &causeID, &e.Depth, &e.CreatedAt)
+		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &e.CreatedAt)
 	if projectID != nil {
 		e.ProjectID = *projectID
 	}
@@ -183,6 +229,9 @@ func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	}
 	if causeID != nil {
 		e.CauseID = *causeID
+	}
+	if version != nil {
+		e.SubjectVersion = *version
 	}
 	return e, err
 }

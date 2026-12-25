@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -30,7 +31,8 @@ type Problem struct {
 	Detail    string         `json:"detail,omitempty" doc:"What went wrong, for people."`
 	Code      string         `json:"code" example:"not_found" doc:"What went wrong, for programs. Codes never change."`
 	RequestID string         `json:"request_id,omitempty" doc:"Find the request in the server log with this ID."`
-	Errors    []FieldProblem `json:"errors,omitempty" nullable:"false" doc:"The fields that failed validation."`
+	Errors    []FieldProblem `json:"errors,omitempty" nullable:"false" doc:"The fields that failed validation, or the things in a list that the problem is about."`
+	Current   any            `json:"current,omitempty" doc:"With 409, for some operations: what is stored now, in the form that the operation answers with."`
 }
 
 // FieldProblem describes one invalid input. It never repeats the value, which could be a password.
@@ -47,6 +49,13 @@ func NewProblem(status int, code, detail string) *Problem {
 // NotFound is the answer for everything that does not exist or that the user may not know about.
 func NotFound() *Problem {
 	return NewProblem(http.StatusNotFound, CodeNotFound, "Not found.")
+}
+
+// About returns a copy that says which part of the input it is about.
+func (p *Problem) About(location, message string) *Problem {
+	cp := *p
+	cp.Errors = append(slices.Clone(p.Errors), FieldProblem{Location: location, Message: message})
+	return &cp
 }
 
 // Forbidden is the answer when the user may know about something but not do this with it.
