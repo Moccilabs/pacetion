@@ -22,12 +22,14 @@
   --destructive: #dc2626;
   --destructive-muted: #fef2f2;
   --destructive-glow: #dc262650;
+  --on-destructive: #ffffff;
   --success: #16a34a;
   --success-muted: #f0fdf4;
   --warning: #d97706;
   --info: #2563eb;
   --info-muted: #eff6ff;
   --violet: #8b5cf6;
+  --warning-muted: #fffbeb;
   --glow: #c7d2fee6;
   --hover-overlay: #ffffff1a;
   --overlay: #0000004d;
@@ -54,12 +56,14 @@
     --destructive: #f87171;
     --destructive-muted: #ef44441f;
     --destructive-glow: #f8717160;
+    --on-destructive: #171717;
     --success: #4ade80;
     --success-muted: #22c55e1f;
     --warning: #fbbf24;
     --info: #60a5fa;
     --info-muted: #3b82f61f;
     --violet: #a78bfa;
+    --warning-muted: #f59e0b1f;
     --glow: #6366f140;
     --hover-overlay: #0000001f;
     --overlay: #000000a6;
@@ -71,6 +75,7 @@
   --brand-from: #38bdf8;
   --brand-to: #2563eb;
   --on-brand: #ffffff;
+  --violet-muted: #8b5cf61f;
   --destructive-border: #ef444433;
   --showcase: #0b1020;
   --showcase-pink: #ec489966;
@@ -80,6 +85,7 @@
   --shadow-card: 0 12px 32px #0000000f, 0 1px 2px #0000000d;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-dropdown-open: 250ms;
+  --motion-modal-open: 250ms;
   --motion-panel-open: 400ms;
 }
 
@@ -103,12 +109,15 @@
   --color-destructive: var(--destructive);
   --color-destructive-muted: var(--destructive-muted);
   --color-destructive-border: var(--destructive-border);
+  --color-on-destructive: var(--on-destructive);
   --color-success: var(--success);
   --color-success-muted: var(--success-muted);
   --color-warning: var(--warning);
+  --color-warning-muted: var(--warning-muted);
   --color-info: var(--info);
   --color-info-muted: var(--info-muted);
   --color-violet: var(--violet);
+  --color-violet-muted: var(--violet-muted);
   --color-on-brand: var(--on-brand);
   --color-overlay: var(--overlay);
 
@@ -195,6 +204,10 @@
   animation: menu-in var(--motion-dropdown-open) var(--motion-ease);
 }
 
+@utility animate-modal {
+  animation: modal-in var(--motion-modal-open) var(--motion-ease);
+}
+
 @utility animate-sheet {
   animation: sheet-in var(--motion-panel-open) var(--motion-ease);
 }
@@ -203,6 +216,13 @@
   from {
     opacity: 0;
     scale: 0.97;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
   }
 }
 

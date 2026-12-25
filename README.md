@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, and back up and restore the installation.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people and manage their roles, and back up and restore the installation.
 
 ## Install
 
@@ -92,7 +92,7 @@ If the restore is refused or fails, it says why and leaves the installation as i
 | Already contains data or files | Use a new server, or another folder and `COMPOSE_PROJECT_NAME` |
 | Damaged | Use another copy of the file |
 | The backup is newer | Install at least the version that the message names |
-| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again |
+| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again, and open invites and join links end |
 
 If the server loses power or the restore is killed, start again with empty volumes.
 
@@ -102,17 +102,25 @@ With your own PostgreSQL instead of the one in `compose.yaml`, the owner role ne
 
 Put a reverse proxy with a certificate in front of the port, such as Caddy, nginx or Traefik, and set `PACETION_BASE_URL` to the `https://` address. Without HTTPS, passwords travel unencrypted. Use plain `http://` only to try Pacetion on your own machine.
 
+### Email
+
+Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites by email. Without them, whoever invites someone gets a link to pass on.
+
+The connection to the mail server is always encrypted: `smtp://` uses STARTTLS and fails if the server does not offer it, `smtps://` uses TLS from the start. Sign-in uses the user name and password from the URL. Write special characters in them percent-encoded, for example `%40` for `@`.
+
 ### Configuration
 
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PACETION_BASE_URL` | app | Public address, for example `https://pacetion.example.com` |
-| `PACETION_SECRET_KEY` | app, backup, restore | Encrypts stored credentials, at least 32 characters. Back it up separately |
+| `PACETION_SECRET_KEY` | app, backup, restore | Encrypts stored credentials and signs invite links, at least 32 characters. Back it up separately. Changing it ends all open invites and join links |
 | `PACETION_INTERNAL_SECRET` | app | Authenticates internal services, at least 32 characters |
 | `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
 | `PACETION_OWNER_DATABASE_URL` | migrate, backup, restore | PostgreSQL URL of the role that owns the tables |
 | `PACETION_DATA_DIR` | backup, restore | Optional, default `/var/lib/pacetion`: local files |
 | `PACETION_BACKUP_DIR` | backup | Optional, default `/backups`. In `.env`: the folder on the server, default `./backups` |
+| `PACETION_SMTP_URL` | app, worker | Optional mail server, for example `smtp://user:password@smtp.example.com:587` |
+| `PACETION_MAIL_FROM` | app, worker | Sender of all email, for example `Pacetion <pacetion@example.com>`. Required with `PACETION_SMTP_URL` |
 | `PACETION_LISTEN_ADDR` | app | Optional, default `:8080` |
 | `PACETION_LOG_LEVEL` | all | Optional: `debug`, `info`, `warn` or `error` |
 
@@ -136,7 +144,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except the two below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds the image, starts it with empty volumes and walks through the first run in a browser |
+| `make e2e` | Builds the image, starts it with empty volumes and walks through the first run and an invite in a browser |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make generate` | Updates the SQL code, `openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
 
@@ -147,8 +155,9 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 | Path | Content |
 |---|---|
 | `cmd/pacetion` | Commands, and the wiring between modules |
-| `internal/platform` | What all modules share: database access, permissions, events, HTTP |
+| `internal/platform` | What all modules share: database access, permissions, events, HTTP, email |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
+| `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |
 | `web` | React app |
 | `ee` | Paid features |

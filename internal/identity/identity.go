@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -18,11 +17,13 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/riverqueue/river"
 
 	"github.com/Moccilabs/pacetion/internal/identity/store"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
 
@@ -34,21 +35,34 @@ const (
 	shortSession      = 24 * time.Hour
 
 	maxUserAgentLength = 255
+
+	// activityInterval limits how often a user's last activity is written.
+	activityInterval = 5 * time.Minute
 )
+
+// Invites lets people without an account in. It is implemented by the workspace module.
+type Invites interface {
+	// InvitedTo returns the workspace a link leads to, and the invited address, which is
+	// empty when the link is for anyone. The error is a Problem if the link is not valid.
+	InvitedTo(ctx context.Context, token string) (workspaceID uuid.UUID, email string, err error)
+	// Join uses the link for a new account. tx is inside the workspace from InvitedTo.
+	Join(ctx context.Context, tx pgx.Tx, token string, userID uuid.UUID, email string) error
+}
 
 // Service signs users in and out.
 type Service struct {
-	db     *tenancy.DB
-	hasher *hasher
+	db      *tenancy.DB
+	hasher  *hasher
+	invites Invites
 }
 
 // New returns the service.
-func New(db *tenancy.DB) (*Service, error) {
+func New(db *tenancy.DB, invites Invites) (*Service, error) {
 	h, err := newHasher()
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, hasher: h}, nil
+	return &Service{db: db, hasher: h, invites: invites}, nil
 }
 
 // User is an account.
@@ -77,6 +91,8 @@ var (
 		"Wrong email or password.")
 	errRegistrationClosed = httpapi.NewProblem(http.StatusForbidden, "registration_closed",
 		"Sign-up is closed. Ask an admin for an invite.")
+	errEmailTaken = httpapi.NewProblem(http.StatusConflict, "email_taken",
+		"This address already has an account. Sign in to join.")
 	errInvalidEmail = &huma.ErrorDetail{Location: "body.email", Message: "enter a valid email address"}
 	errEmptyName    = &huma.ErrorDetail{Location: "body.name", Message: "enter a name"}
 )
@@ -127,25 +143,11 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 	if err := s.db.InGlobal(ctx, func(tx pgx.Tx) error { return checkSetup(ctx, store.New(tx), in.Token) }); err != nil {
 		return NewSession{}, err
 	}
-	user := User{Name: strings.TrimSpace(in.Name), IsInstanceAdmin: true}
-	var problems []error
-	if user.Name == "" {
-		problems = append(problems, errEmptyName)
-	}
-	var ok bool
-	if user.Email, ok = parseEmail(in.Email); !ok {
-		problems = append(problems, errInvalidEmail)
-	}
-	if len(problems) > 0 {
-		return NewSession{}, huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
-	}
-	passwordHash, err := s.hasher.hash(ctx, in.Password)
+	user, passwordHash, err := s.newUser(ctx, in.Name, in.Email, in.Password)
 	if err != nil {
 		return NewSession{}, err
 	}
-	if user.ID, err = uuid.NewV7(); err != nil {
-		return NewSession{}, err
-	}
+	user.IsInstanceAdmin = true
 
 	var session NewSession
 	err = s.db.InGlobal(ctx, func(tx pgx.Tx) error {
@@ -171,6 +173,78 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 		session, err = createSession(ctx, q, user, in.UserAgent, shortSession)
 		return err
 	})
+	return session, err
+}
+
+// newUser checks the input of a new account and hashes its password, which takes too
+// long to do inside a transaction.
+func (s *Service) newUser(ctx context.Context, name, email, password string) (user User, passwordHash string, err error) {
+	user.Name = strings.TrimSpace(name)
+	var problems []error
+	if user.Name == "" {
+		problems = append(problems, errEmptyName)
+	}
+	var ok bool
+	if user.Email, ok = mail.ParseAddress(email); !ok {
+		problems = append(problems, errInvalidEmail)
+	}
+	if len(problems) > 0 {
+		return User{}, "", huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
+	}
+	if passwordHash, err = s.hasher.hash(ctx, password); err != nil {
+		return User{}, "", err
+	}
+	user.ID, err = uuid.NewV7()
+	return user, passwordHash, err
+}
+
+// SignUpInput describes the account of someone who was invited.
+type SignUpInput struct {
+	Token, Name, Email, Password, UserAgent string
+}
+
+// SignUp creates an account for someone who holds an invite or a join link, adds it
+// to that workspace and signs it in.
+func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error) {
+	if in.Token == "" {
+		return NewSession{}, errRegistrationClosed
+	}
+	workspaceID, invited, err := s.invites.InvitedTo(ctx, in.Token)
+	if err != nil {
+		return NewSession{}, err
+	}
+	if invited != "" {
+		if in.Email != "" && mail.NormalizeAddress(in.Email) != invited {
+			return NewSession{}, huma.Error422UnprocessableEntity("Check the highlighted fields.",
+				&huma.ErrorDetail{Location: "body.email", Message: "this invite is for " + invited})
+		}
+		in.Email = invited
+	}
+	user, passwordHash, err := s.newUser(ctx, in.Name, in.Email, in.Password)
+	if err != nil {
+		return NewSession{}, err
+	}
+
+	var session NewSession
+	err = s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		if err := q.CreateUser(ctx, store.CreateUserParams{
+			ID: user.ID, Name: user.Name, Email: user.Email, PasswordHash: passwordHash,
+		}); err != nil {
+			return err
+		}
+		// The link may have been used or revoked while the password was hashed. This
+		// checks it again, and an error takes the account back.
+		if err := s.invites.Join(ctx, tx, in.Token, user.ID, user.Email); err != nil {
+			return err
+		}
+		session, err = createSession(ctx, q, user, in.UserAgent, shortSession)
+		return err
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "users_email_key" {
+		return NewSession{}, errEmailTaken
+	}
 	return session, err
 }
 
@@ -205,7 +279,7 @@ type LoginInput struct {
 // Login checks the password and creates a session. An unknown email and a wrong
 // password give the same error after the same amount of work.
 func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) {
-	email := normalizeEmail(in.Email)
+	email := mail.NormalizeAddress(in.Email)
 	attemptID, err := uuid.NewV7()
 	if err != nil {
 		return NewSession{}, err
@@ -295,8 +369,12 @@ func (s *Service) Logout(ctx context.Context, sessionID uuid.UUID) error {
 func (s *Service) Authenticate(ctx context.Context, token string) (httpapi.User, bool, error) {
 	var user store.GetSessionUserRow
 	err := s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
-		user, err = store.New(tx).GetSessionUser(ctx, hashToken(token))
-		return err
+		q := store.New(tx)
+		user, err = q.GetSessionUser(ctx, store.GetSessionUserParams{ActivityInterval: activityInterval, TokenHash: hashToken(token)})
+		if err != nil || !user.ActivityDue {
+			return err
+		}
+		return q.RecordActivity(ctx, store.RecordActivityParams{ID: user.ID, ActivityInterval: activityInterval})
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpapi.User{}, false, nil
@@ -367,15 +445,6 @@ func newToken() string {
 func hashToken(token string) []byte {
 	sum := sha256.Sum256([]byte(token))
 	return sum[:]
-}
-
-func normalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-
-// parseEmail accepts a bare address, not "Name <address>".
-func parseEmail(s string) (string, bool) {
-	email := normalizeEmail(s)
-	addr, err := mail.ParseAddress(email)
-	return email, err == nil && addr.Address == email
 }
 
 func cleanUserAgent(s string) string {

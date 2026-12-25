@@ -4,9 +4,12 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	netmail "net/mail"
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/Moccilabs/pacetion/internal/platform/mail"
 )
 
 const minSecretLength = 32
@@ -20,6 +23,14 @@ type App struct {
 	DatabaseURL    string
 	ListenAddr     string
 	LogLevel       slog.Level
+	// SMTP is nil when the installation sends no email.
+	SMTP *SMTP
+}
+
+// SMTP names the mail server and the sender of all emails.
+type SMTP struct {
+	URL  *url.URL
+	From netmail.Address
 }
 
 // Migrate configures `migrate`.
@@ -90,6 +101,33 @@ func (r *reader) logLevel() slog.Level {
 	return level
 }
 
+func (r *reader) smtp() *SMTP {
+	server, from := strings.TrimSpace(r.getenv("PACETION_SMTP_URL")), strings.TrimSpace(r.getenv("PACETION_MAIL_FROM"))
+	switch {
+	case server == "" && from == "":
+		return nil
+	case server == "":
+		r.problems = append(r.problems, "PACETION_MAIL_FROM needs PACETION_SMTP_URL; set both or neither")
+		return nil
+	case from == "":
+		r.problems = append(r.problems, "PACETION_SMTP_URL needs PACETION_MAIL_FROM; set both or neither")
+		return nil
+	}
+	// The messages never quote the URL, because it can contain a password.
+	u, err := url.Parse(server)
+	if err != nil || (u.Scheme != mail.SchemeSTARTTLS && u.Scheme != mail.SchemeTLS) || u.Hostname() == "" ||
+		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		r.problems = append(r.problems, "PACETION_SMTP_URL must look like smtp://user:password@mail.example.com:587 or smtps://…, "+
+			"with special characters in the password written as %XX")
+	}
+	address, err := netmail.ParseAddress(from)
+	if err != nil {
+		r.problems = append(r.problems, "PACETION_MAIL_FROM must be an email address, such as Pacetion <pacetion@example.com>")
+		return nil
+	}
+	return &SMTP{URL: u, From: *address}
+}
+
 func (r *reader) err() error {
 	var parts []string
 	if len(r.missing) > 0 {
@@ -114,6 +152,7 @@ func loadApp(getenv func(string) string) (App, error) {
 		DatabaseURL:    r.required("PACETION_DATABASE_URL"),
 		ListenAddr:     getenv("PACETION_LISTEN_ADDR"),
 		LogLevel:       r.logLevel(),
+		SMTP:           r.smtp(),
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8080"

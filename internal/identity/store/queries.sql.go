@@ -126,21 +126,33 @@ func (q *Queries) DeleteSetupToken(ctx context.Context) error {
 }
 
 const getSessionUser = `-- name: GetSessionUser :one
-SELECT u.id, u.is_instance_admin, s.id AS session_id
+SELECT u.id, u.is_instance_admin, s.id AS session_id,
+       (u.last_active_at IS NULL OR u.last_active_at <= now() - $1::interval)::boolean AS activity_due
 FROM sessions s JOIN users u ON u.id = s.user_id
-WHERE s.token_hash = $1 AND s.expires_at > now()
+WHERE s.token_hash = $2 AND s.expires_at > now()
 `
+
+type GetSessionUserParams struct {
+	ActivityInterval time.Duration
+	TokenHash        []byte
+}
 
 type GetSessionUserRow struct {
 	ID              uuid.UUID
 	IsInstanceAdmin bool
 	SessionID       uuid.UUID
+	ActivityDue     bool
 }
 
-func (q *Queries) GetSessionUser(ctx context.Context, tokenHash []byte) (GetSessionUserRow, error) {
-	row := q.db.QueryRow(ctx, getSessionUser, tokenHash)
+func (q *Queries) GetSessionUser(ctx context.Context, arg GetSessionUserParams) (GetSessionUserRow, error) {
+	row := q.db.QueryRow(ctx, getSessionUser, arg.ActivityInterval, arg.TokenHash)
 	var i GetSessionUserRow
-	err := row.Scan(&i.ID, &i.IsInstanceAdmin, &i.SessionID)
+	err := row.Scan(
+		&i.ID,
+		&i.IsInstanceAdmin,
+		&i.SessionID,
+		&i.ActivityDue,
+	)
 	return i, err
 }
 
@@ -214,6 +226,64 @@ func (q *Queries) HasUsers(ctx context.Context) (bool, error) {
 	return exists, err
 }
 
+const listUserIDsByEmail = `-- name: ListUserIDsByEmail :many
+SELECT id, email FROM users WHERE email = ANY ($1::text[])
+`
+
+type ListUserIDsByEmailRow struct {
+	ID    uuid.UUID
+	Email string
+}
+
+func (q *Queries) ListUserIDsByEmail(ctx context.Context, emails []string) ([]ListUserIDsByEmailRow, error) {
+	rows, err := q.db.Query(ctx, listUserIDsByEmail, emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUserIDsByEmailRow
+	for rows.Next() {
+		var i ListUserIDsByEmailRow
+		if err := rows.Scan(&i.ID, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserNames = `-- name: ListUserNames :many
+SELECT id, name FROM users WHERE id = ANY ($1::uuid[])
+`
+
+type ListUserNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) ListUserNames(ctx context.Context, ids []uuid.UUID) ([]ListUserNamesRow, error) {
+	rows, err := q.db.Query(ctx, listUserNames, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUserNamesRow
+	for rows.Next() {
+		var i ListUserNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockLoginAttempts = `-- name: LockLoginAttempts :exec
 SELECT pg_advisory_xact_lock(hashtext('pacetion.login'), hashtext($1::text))
 `
@@ -256,6 +326,22 @@ func (q *Queries) LoginRetryAfter(ctx context.Context, arg LoginRetryAfterParams
 	var seconds int32
 	err := row.Scan(&seconds)
 	return seconds, err
+}
+
+const recordActivity = `-- name: RecordActivity :exec
+UPDATE users SET last_active_at = now()
+WHERE id = $1 AND (last_active_at IS NULL OR last_active_at <= now() - $2::interval)
+`
+
+type RecordActivityParams struct {
+	ID               uuid.UUID
+	ActivityInterval time.Duration
+}
+
+// Requests that arrive together write once.
+func (q *Queries) RecordActivity(ctx context.Context, arg RecordActivityParams) error {
+	_, err := q.db.Exec(ctx, recordActivity, arg.ID, arg.ActivityInterval)
+	return err
 }
 
 const setSetupToken = `-- name: SetSetupToken :exec

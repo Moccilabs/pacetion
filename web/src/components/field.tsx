@@ -1,9 +1,12 @@
-import { ArrowDown01Icon, Tick02Icon, ViewIcon, ViewOffIcon } from "@hugeicons/core-free-icons";
+import { Tick02Icon, ViewIcon, ViewOffIcon } from "@hugeicons/core-free-icons";
 import { type ComponentProps, type ReactNode, useId, useState } from "react";
 import { Icon } from "./icon";
+import { Select } from "./select";
 
 type FieldProps = {
   label: string;
+  /** Leaves the label to screen readers, for a field that explains itself. */
+  hideLabel?: boolean;
   /** Replaces help. */
   error?: string | undefined;
   help?: ReactNode;
@@ -12,12 +15,12 @@ type FieldProps = {
 
 /** Label, control and one line of help or error, connected for screen readers. */
 function Field(props: FieldProps & { children: (control: { id: string; "aria-describedby": string; "aria-invalid": boolean }) => ReactNode }) {
-  const { label, error, help, helpTone = "muted", children } = props;
+  const { label, hideLabel, error, help, helpTone = "muted", children } = props;
   const id = useId();
   const tone = error ? "text-destructive" : helpTone === "success" ? "text-success" : "text-muted-foreground";
   return (
-    <div className="flex w-full flex-col gap-2">
-      <label htmlFor={id} className="text-[13px] font-medium">
+    <div className="flex w-full min-w-0 flex-col gap-2">
+      <label htmlFor={id} className={hideLabel ? "sr-only" : "text-[13px] font-medium"}>
         {label}
       </label>
       {children({ id, "aria-describedby": `${id}-help`, "aria-invalid": Boolean(error) })}
@@ -34,9 +37,9 @@ type InputProps = FieldProps & { prefix?: string } & Omit<ComponentProps<"input"
 const inputClass = "h-full min-w-0 flex-1 bg-transparent px-3 text-[14px] outline-none placeholder:text-muted-foreground";
 
 export function TextField(props: InputProps) {
-  const { label, error, help, helpTone, prefix, ...input } = props;
+  const { label, hideLabel = false, error, help, helpTone, prefix, ...input } = props;
   return (
-    <Field label={label} error={error} help={help} helpTone={helpTone}>
+    <Field label={label} hideLabel={hideLabel} error={error} help={help} helpTone={helpTone}>
       {(control) => (
         <div className="control flex h-9 w-full items-center overflow-hidden" data-invalid={control["aria-invalid"]}>
           {prefix && (
@@ -75,34 +78,27 @@ export function PasswordField(props: Omit<InputProps, "prefix" | "type">) {
   );
 }
 
-export function SelectField(props: FieldProps & Omit<ComponentProps<"select">, "id">) {
+export function SelectField(props: FieldProps & Omit<ComponentProps<typeof Select>, "id">) {
   const { label, error, help, helpTone, children, ...select } = props;
   return (
     <Field label={label} error={error} help={help} helpTone={helpTone}>
       {(control) => (
-        <div className="control relative flex h-9 w-full items-center" data-invalid={control["aria-invalid"]}>
-          <select
-            {...select}
-            {...control}
-            className={`h-full w-full appearance-none rounded-md bg-transparent pr-9 pl-3 text-[14px] outline-none ${select.value === "" ? "text-muted-foreground" : ""}`}
-          >
-            {children}
-          </select>
-          <Icon icon={ArrowDown01Icon} size={14} className="pointer-events-none absolute right-3 text-muted-foreground" />
-        </div>
+        <Select {...select} {...control}>
+          {children}
+        </Select>
       )}
     </Field>
   );
 }
 
-export function Checkbox({ label, ...input }: { label: string } & Omit<ComponentProps<"input">, "type">) {
+export function Checkbox({ label, hideLabel = false, ...input }: { label: string; hideLabel?: boolean } & Omit<ComponentProps<"input">, "type">) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-[13px]">
+    <label className="relative inline-flex cursor-pointer items-center gap-2 align-middle text-[13px] has-disabled:cursor-default">
       <span className="relative flex size-4">
         <input
           type="checkbox"
           {...input}
-          className="peer size-4 cursor-pointer appearance-none rounded-[4px] border border-input bg-background transition-colors duration-150 outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="peer size-4 cursor-pointer appearance-none rounded-[4px] border border-input bg-background transition-colors duration-150 outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40"
         />
         <Icon
           icon={Tick02Icon}
@@ -110,7 +106,7 @@ export function Checkbox({ label, ...input }: { label: string } & Omit<Component
           className="pointer-events-none absolute inset-0 m-auto text-primary-foreground opacity-0 peer-checked:opacity-100"
         />
       </span>
-      {label}
+      <span className={hideLabel ? "sr-only" : ""}>{label}</span>
     </label>
   );
 }

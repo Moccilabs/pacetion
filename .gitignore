@@ -1,9 +1,9 @@
-# Dokumen internal, jangan dipublikasikan
+# Internal documents, never publish them
 /_bmad/
 /_bmad-output/
 /design/
 
-# Rahasia lokal
+# Local secrets
 .env
 .env.*
 !.env.example
@@ -13,7 +13,7 @@
 /backups/*
 !/backups/.gitkeep
 
-# Hasil build
+# Build output
 /bin/
 /web/dist/*
 !/web/dist/.gitkeep

@@ -1,45 +1,61 @@
-import { Folder01Icon, Home01Icon, Logout01Icon, Menu01Icon, UserIcon } from "@hugeicons/core-free-icons";
+import { ArrowLeft01Icon, Folder01Icon, Home01Icon, Logout01Icon, Menu01Icon, Settings01Icon, UserIcon, UserMultipleIcon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
 import type { User, Workspace } from "../api/client";
+import { can } from "../roles";
 import { useSignOut } from "../session";
+import { initials } from "./avatar";
 import { BrandMark } from "./brand";
-import { Icon } from "./icon";
+import { Icon, type IconSvgElement } from "./icon";
 
 const accountMenuId = "account-menu";
 
-type ShellProps = { user: User; workspace: Workspace; title: string; children: ReactNode };
+type Section = "home" | "settings";
+
+type ShellProps = {
+  user: User;
+  workspace: Workspace;
+  title: string;
+  section?: Section;
+  /** Buttons at the right end of the header. */
+  actions?: ReactNode;
+  children: ReactNode;
+};
 
 /** The frame around every page of a workspace. Entries appear once their page exists. */
-export function AppShell({ user, workspace, title, children }: ShellProps) {
+export function AppShell({ user, workspace, title, section = "home", actions, children }: ShellProps) {
   return (
     <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
-      <IconRail user={user} workspace={workspace} />
+      <IconRail user={user} workspace={workspace} section={section} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
-        <Header workspace={workspace} title={title} />
-        <MobileTopBar workspace={workspace} title={title} />
+        <Header workspace={workspace} title={title} section={section} actions={actions} />
+        <MobileTopBar workspace={workspace} title={title} section={section} />
         <div className="flex min-h-0 flex-1">
-          <Sidebar workspace={workspace} className="hidden border-r border-border md:flex" />
+          <Sidebar workspace={workspace} section={section} className="hidden border-r border-border md:flex" />
           <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
         </div>
       </div>
-      <TabBar workspace={workspace} />
+      <TabBar workspace={workspace} section={section} />
       <AccountMenu user={user} />
     </div>
   );
 }
 
-function IconRail({ user, workspace }: { user: User; workspace: Workspace }) {
+const railItem = (active: boolean) =>
+  `flex size-10 items-center justify-center rounded-[10px] ${active ? "border border-border bg-background text-info" : "text-muted-foreground"}`;
+
+function IconRail({ user, workspace, section }: { user: User; workspace: Workspace; section: Section }) {
   return (
     <nav aria-label="Main" className="hidden w-12 shrink-0 flex-col items-center gap-1.5 py-1 md:flex">
-      <Link to="/$slug" params={{ slug: workspace.slug }} aria-label="Pacetion home" className="mb-4 rounded-[10px]">
+      <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} aria-label="Pacetion home" className="mb-4 rounded-[10px]">
         <BrandMark size={40} radius={10} />
       </Link>
       <Link
         to="/$slug"
+        activeOptions={{ exact: true }}
         params={{ slug: workspace.slug }}
         aria-label={workspace.name}
-        className="flex size-10 items-center justify-center rounded-[10px] border border-border bg-background text-info"
+        className={railItem(section === "home")}
       >
         <Icon icon={Folder01Icon} size={18} />
       </Link>
@@ -53,39 +69,98 @@ function IconRail({ user, workspace }: { user: User; workspace: Workspace }) {
           {initials(user.name)}
         </span>
       </button>
+      {can(workspace, "member.view") && (
+        <>
+          <span className="h-px w-4 bg-border" />
+          <Link to="/$slug/settings/members" params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
+            <Icon icon={Settings01Icon} size={18} />
+          </Link>
+        </>
+      )}
     </nav>
   );
 }
 
-function Header({ workspace, title }: { workspace: Workspace; title: string }) {
+function Header({ workspace, title, section, actions }: { workspace: Workspace; title: string; section: Section; actions: ReactNode }) {
   return (
     <header className="hidden h-[60px] shrink-0 items-center gap-1 border-b border-border px-4 text-[15px] md:flex">
       <span className="truncate text-muted-foreground">{workspace.name}</span>
+      {section === "settings" && <span className="text-muted-foreground">/ Settings</span>}
       <span className="text-muted-foreground">/</span>
       <span className="font-medium">{title}</span>
+      {actions && <div className="ml-auto flex gap-2">{actions}</div>}
     </header>
   );
 }
 
-function Sidebar({ workspace, className }: { workspace: Workspace; className?: string }) {
+type SidebarProps = {
+  workspace: Workspace;
+  section: Section;
+  /** On a phone the sidebar also has to lead to what the rail shows on larger screens. */
+  withRail?: boolean;
+  className?: string;
+};
+
+function Sidebar({ workspace, section, withRail = false, className }: SidebarProps) {
   return (
-    <nav aria-label={workspace.name} className={`w-56 shrink-0 flex-col gap-0.5 bg-background px-3 py-3.5 ${className ?? "flex"}`}>
-      <p className="flex h-8 items-center px-1 text-[16px] font-semibold">
-        <span className="truncate">{workspace.name}</span>
-      </p>
-      <Link
-        to="/$slug"
-        params={{ slug: workspace.slug }}
-        className="flex h-8 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent"
-      >
-        <Icon icon={Home01Icon} />
-        Home
-      </Link>
+    <nav
+      aria-label={section === "settings" ? "Settings" : workspace.name}
+      className={`w-56 shrink-0 flex-col gap-0.5 bg-background px-3 py-3.5 ${className ?? "flex"}`}
+    >
+      {section === "settings" ? (
+        <>
+          <p className="mb-2.5 flex h-8 items-center gap-2 px-1 text-[16px] font-semibold">
+            <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} aria-label={`Back to ${workspace.name}`} className="rounded-sm">
+              <Icon icon={ArrowLeft01Icon} />
+            </Link>
+            Settings
+          </p>
+          <p className="flex h-8 items-center px-2 text-[11px] font-medium tracking-[0.6px] text-muted-foreground uppercase">Workspace</p>
+          <SidebarLink to="/$slug/settings/members" workspace={workspace} icon={UserMultipleIcon} active>
+            Members
+          </SidebarLink>
+        </>
+      ) : (
+        <>
+          <p className="flex h-8 items-center px-1 text-[16px] font-semibold">
+            <span className="truncate">{workspace.name}</span>
+          </p>
+          <SidebarLink to="/$slug" workspace={workspace} icon={Home01Icon}>
+            Home
+          </SidebarLink>
+          {withRail && can(workspace, "member.view") && (
+            <SidebarLink to="/$slug/settings/members" workspace={workspace} icon={Settings01Icon}>
+              Settings
+            </SidebarLink>
+          )}
+        </>
+      )}
     </nav>
   );
 }
 
-function MobileTopBar({ workspace, title }: { workspace: Workspace; title: string }) {
+type SidebarLinkProps = {
+  to: "/$slug" | "/$slug/settings/members";
+  workspace: Workspace;
+  icon: IconSvgElement;
+  active?: boolean;
+  children: ReactNode;
+};
+
+function SidebarLink({ to, workspace, icon, active = false, children }: SidebarLinkProps) {
+  return (
+    <Link
+      to={to}
+      params={{ slug: workspace.slug }}
+      className={`flex h-8 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent ${active ? "bg-muted font-medium" : ""}`}
+    >
+      <Icon icon={icon} />
+      {children}
+    </Link>
+  );
+}
+
+function MobileTopBar({ workspace, title, section }: { workspace: Workspace; title: string; section: Section }) {
   const drawer = useRef<HTMLDialogElement>(null);
   const close = () => drawer.current?.close();
   return (
@@ -109,17 +184,17 @@ function MobileTopBar({ workspace, title }: { workspace: Workspace; title: strin
         }}
         className="open:animate-sheet m-0 h-dvh max-h-none border-r border-border bg-background text-foreground backdrop:bg-overlay"
       >
-        <Sidebar workspace={workspace} />
+        <Sidebar workspace={workspace} section={section} withRail />
       </dialog>
     </header>
   );
 }
 
-function TabBar({ workspace }: { workspace: Workspace }) {
+function TabBar({ workspace, section }: { workspace: Workspace; section: Section }) {
   const item = "flex flex-1 flex-col items-center gap-1 py-1 text-[10px] font-medium";
   return (
     <nav aria-label="Main" className="flex h-[84px] shrink-0 border-t border-border bg-background px-2 pt-2 pb-7 md:hidden">
-      <Link to="/$slug" params={{ slug: workspace.slug }} className={item}>
+      <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" ? "" : "text-muted-foreground"}`}>
         <Icon icon={Home01Icon} size={22} />
         Home
       </Link>
@@ -160,10 +235,4 @@ function AccountMenu({ user }: { user: User }) {
       )}
     </div>
   );
-}
-
-function initials(name: string) {
-  const words = name.trim().split(/\s+/);
-  const letters = words.length > 1 ? [words[0], words.at(-1)] : [words[0]];
-  return letters.map((word) => Array.from(word ?? "")[0]?.toUpperCase()).join("");
 }

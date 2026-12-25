@@ -1,0 +1,24 @@
+import type { Member, Workspace } from "./api/client";
+
+export type Role = Workspace["role"];
+
+/** The most powerful role first. `phrase` completes "join … as". */
+export const roles: Record<Role, { name: string; phrase: string }> = {
+  owner: { name: "Owner", phrase: "an Owner" },
+  admin: { name: "Admin", phrase: "an Admin" },
+  member: { name: "Member", phrase: "a Member" },
+  guest: { name: "Guest", phrase: "a Guest" },
+};
+
+type Permission = "member.view" | "member.manage" | "owner.manage";
+
+/** What the signed-in user may do. Only for deciding what to show: the server checks every request. */
+export const can = (workspace: Workspace, permission: Permission) => workspace.permissions.includes(permission);
+
+/** The roles the signed-in user may give, change and take away. */
+export function manageableRoles(workspace: Workspace): Role[] {
+  if (!can(workspace, "member.manage")) return [];
+  return (Object.keys(roles) as Role[]).filter((role) => role !== "owner" || can(workspace, "owner.manage"));
+}
+
+export const canManage = (workspace: Workspace, person: Pick<Member, "role">) => manageableRoles(workspace).includes(person.role);

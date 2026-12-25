@@ -1,0 +1,52 @@
+import type { ComponentProps, ReactNode } from "react";
+
+export type Column = {
+  /** Unique; also the heading, unless `heading` replaces it. */
+  name: string;
+  heading?: ReactNode;
+  /** In pixels, with the space to the next column. One column has none and takes the rest. */
+  width?: number;
+  align?: "center";
+};
+
+type TableProps = {
+  label: string;
+  columns: Column[];
+  /** Below this width the table scrolls sideways inside its frame. */
+  minWidth: number;
+  /** Without a frame of its own, for a table inside a card. */
+  plain?: boolean;
+  children: ReactNode;
+};
+
+export function Table({ label, columns, minWidth, plain = false, children }: TableProps) {
+  return (
+    <div className={`relative w-full overflow-x-auto ${plain ? "[--inset:16px] sm:[--inset:24px]" : "rounded-lg border border-border bg-background [--inset:16px]"}`}>
+      <table aria-label={label} className="w-full table-fixed border-collapse text-left text-[13px]" style={{ minWidth }}>
+        <thead>
+          <tr className={`h-10 bg-sidebar ${plain ? "border-t border-border" : ""}`}>
+            {columns.map((column) => (
+              <th
+                key={column.name}
+                scope="col"
+                style={{ width: column.width }}
+                className={`text-[12px] font-medium text-muted-foreground first:pl-(--inset) last:pr-(--inset) ${column.align ? "text-center" : ""}`}
+              >
+                {column.heading ?? column.name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+export function Row({ selected = false, className, ...row }: { selected?: boolean } & ComponentProps<"tr">) {
+  return <tr {...row} className={`border-t border-border ${selected ? "bg-muted" : ""} ${className ?? "h-[60px]"}`} />;
+}
+
+export function Cell({ className, ...cell }: ComponentProps<"td">) {
+  return <td {...cell} className={`first:pl-(--inset) last:pr-(--inset) ${className ?? ""}`} />;
+}

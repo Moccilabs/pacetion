@@ -18,6 +18,12 @@ sql:
             go_type: time.Time
           - db_type: pg_catalog.interval
             go_type: time.Duration
+          - db_type: uuid
+            nullable: true
+            go_type: { import: github.com/google/uuid, type: UUID, pointer: true }
+          - db_type: timestamptz
+            nullable: true
+            go_type: { import: time, type: Time, pointer: true }
   - name: workspace
     engine: postgresql
     schema: migrations
@@ -26,6 +32,18 @@ sql:
       go:
         package: store
         out: internal/workspace/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true
+        overrides: *types
+  - name: readmodel
+    engine: postgresql
+    schema: migrations
+    queries: internal/readmodel/queries.sql
+    gen:
+      go:
+        package: store
+        out: internal/readmodel/store
         sql_package: pgx/v5
         omit_unused_structs: true
         emit_pointers_for_null_types: true

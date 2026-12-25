@@ -2,19 +2,22 @@ import type { ComponentProps, ReactNode } from "react";
 import { Icon, type IconSvgElement } from "./icon";
 
 type Look = {
-  variant?: "default" | "outline";
-  size?: "default" | "large";
+  variant?: keyof typeof variants;
+  size?: keyof typeof sizes;
   icon?: IconSvgElement;
   children: ReactNode;
 };
 
 const base =
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md px-3 text-[14px] font-medium whitespace-nowrap transition-colors duration-150";
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md px-3 font-medium whitespace-nowrap transition-colors duration-150";
 const variants = {
   default: "bg-primary text-primary-foreground enabled:hover:[background-image:linear-gradient(var(--hover-overlay),var(--hover-overlay))]",
   outline: "border border-border bg-background text-foreground shadow-control enabled:hover:bg-accent",
+  destructive: "bg-destructive text-on-destructive enabled:hover:[background-image:linear-gradient(var(--hover-overlay),var(--hover-overlay))]",
+  ghost: "text-foreground enabled:hover:bg-accent",
+  destructiveGhost: "text-destructive enabled:hover:bg-destructive-muted",
 };
-const sizes = { default: "h-9", large: "h-10" };
+const sizes = { small: "h-8 text-[13px]", default: "h-9 text-[14px]", large: "h-10 text-[14px]" };
 
 /** Classes for elements that look like a button but are links. */
 export function buttonClass({ variant = "default", size = "default" }: Pick<Look, "variant" | "size">) {

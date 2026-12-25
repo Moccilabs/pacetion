@@ -332,6 +332,8 @@ func TestRefusedRestoreChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Cut in the data, which comes last: by then, part of the backup is already in the database.
+	half := dump[:len(dump)-100]
 	newer := testManifest(t)
 	newer.AppVersion, newer.SchemaVersion = "7.8.9", newer.SchemaVersion+1
 
@@ -373,8 +375,8 @@ func TestRefusedRestoreChangesNothing(t *testing.T) {
 		"newer":                        {file: file("newer", handmade(t, newer, entry{name: dumpName, content: string(dump)})), want: "7.8.9"},
 		"no such file":                 {file: filepath.Join(dir, "missing"), want: "no such file"},
 		"no real dump":                 {file: file("garbage", handmade(t, testManifest(t), entry{name: dumpName, content: "garbage"})), want: "pg_restore"},
-		"truncated dump":               {file: file("half", handmade(t, testManifest(t), entry{name: dumpName, content: string(dump[:len(dump)*2/3])})), want: "psql"},
-		"truncated dump, new database": {file: filepath.Join(dir, "half"), blank: true, want: "psql"},
+		"truncated dump":               {file: file("half", handmade(t, testManifest(t), entry{name: dumpName, content: string(half)})), want: "end of file"},
+		"truncated dump, new database": {file: filepath.Join(dir, "half"), blank: true, want: "end of file"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			role := newRole(t)

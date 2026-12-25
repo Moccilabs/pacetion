@@ -17,6 +17,12 @@ const (
 	WorkspaceView Permission = "workspace.view"
 	// ProjectView allows seeing a project and what is in it.
 	ProjectView Permission = "project.view"
+	// MemberView allows seeing who belongs to the workspace.
+	MemberView Permission = "member.view"
+	// MemberManage allows inviting and removing people and changing their roles.
+	MemberManage Permission = "member.manage"
+	// OwnerManage allows the same for owners, and making someone an owner.
+	OwnerManage Permission = "owner.manage"
 )
 
 // Role is a named set of permissions.
@@ -29,17 +35,33 @@ const (
 	Guest  Role = "guest"
 )
 
+// Roles lists every role, the most powerful first.
+func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
+
 // Permissions that hold in the whole workspace. A role or permission that is not
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
-	Owner:  {WorkspaceView, ProjectView},
-	Admin:  {WorkspaceView, ProjectView},
-	Member: {WorkspaceView, ProjectView},
+	Owner:  {WorkspaceView, ProjectView, MemberView, MemberManage, OwnerManage},
+	Admin:  {WorkspaceView, ProjectView, MemberView, MemberManage},
+	Member: {WorkspaceView, ProjectView, MemberView},
 	Guest:  {WorkspaceView},
 }
 
 // Permissions a guest has inside the projects shared with them.
 var sharedProjectGrants = []Permission{ProjectView}
+
+// Grants returns the permissions that a role has in the whole workspace. Clients use
+// them to decide what to show; the server decides with Can.
+func Grants(role Role) []Permission { return slices.Clone(workspaceGrants[role]) }
+
+// ToManage returns the permission that is needed to give someone a role, or to change
+// or remove someone who has it.
+func ToManage(role Role) Permission {
+	if role == Owner {
+		return OwnerManage
+	}
+	return MemberManage
+}
 
 // Actor is a user acting inside one workspace.
 type Actor struct {

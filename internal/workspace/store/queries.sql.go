@@ -12,6 +12,88 @@ import (
 	"github.com/google/uuid"
 )
 
+const addMember = `-- name: AddMember :execrows
+INSERT INTO memberships (id, workspace_id, user_id, role)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (workspace_id, user_id) DO NOTHING
+`
+
+type AddMemberParams struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Role        string
+}
+
+func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addMember,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Role,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countInvites = `-- name: CountInvites :one
+SELECT count(*) FROM invites WHERE workspace_id = $1
+`
+
+func (q *Queries) CountInvites(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countInvites, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOwners = `-- name: CountOwners :one
+SELECT count(*) FROM memberships WHERE workspace_id = $1 AND role = 'owner'
+`
+
+func (q *Queries) CountOwners(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOwners, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createInvite = `-- name: CreateInvite :one
+INSERT INTO invites (id, workspace_id, email, role, invited_by, expires_at)
+VALUES ($1, $2, $3, $4, $5::uuid, now() + $6::interval)
+RETURNING created_at, expires_at
+`
+
+type CreateInviteParams struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	Email       string
+	Role        string
+	InvitedBy   uuid.UUID
+	Lifetime    time.Duration
+}
+
+type CreateInviteRow struct {
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (CreateInviteRow, error) {
+	row := q.db.QueryRow(ctx, createInvite,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.Email,
+		arg.Role,
+		arg.InvitedBy,
+		arg.Lifetime,
+	)
+	var i CreateInviteRow
+	err := row.Scan(&i.CreatedAt, &i.ExpiresAt)
+	return i, err
+}
+
 const createMembership = `-- name: CreateMembership :exec
 INSERT INTO memberships (id, workspace_id, user_id, role)
 VALUES ($1, $2, $3, $4)
@@ -61,6 +143,195 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 	return created_at, err
 }
 
+const deleteInvite = `-- name: DeleteInvite :execrows
+DELETE FROM invites WHERE workspace_id = $1 AND id = $2
+`
+
+type DeleteInviteParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) DeleteInvite(ctx context.Context, arg DeleteInviteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteInvite, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteInvitesByEmail = `-- name: DeleteInvitesByEmail :many
+DELETE FROM invites WHERE workspace_id = $1 AND email = ANY ($2::text[])
+RETURNING id, email, role
+`
+
+type DeleteInvitesByEmailParams struct {
+	WorkspaceID uuid.UUID
+	Emails      []string
+}
+
+type DeleteInvitesByEmailRow struct {
+	ID    uuid.UUID
+	Email string
+	Role  string
+}
+
+func (q *Queries) DeleteInvitesByEmail(ctx context.Context, arg DeleteInvitesByEmailParams) ([]DeleteInvitesByEmailRow, error) {
+	rows, err := q.db.Query(ctx, deleteInvitesByEmail, arg.WorkspaceID, arg.Emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeleteInvitesByEmailRow
+	for rows.Next() {
+		var i DeleteInvitesByEmailRow
+		if err := rows.Scan(&i.ID, &i.Email, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteJoinLink = `-- name: DeleteJoinLink :one
+DELETE FROM join_links WHERE workspace_id = $1 RETURNING id
+`
+
+func (q *Queries) DeleteJoinLink(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, deleteJoinLink, workspaceID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const deleteMembership = `-- name: DeleteMembership :exec
+DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2
+`
+
+type DeleteMembershipParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+}
+
+func (q *Queries) DeleteMembership(ctx context.Context, arg DeleteMembershipParams) error {
+	_, err := q.db.Exec(ctx, deleteMembership, arg.WorkspaceID, arg.UserID)
+	return err
+}
+
+const expireInvites = `-- name: ExpireInvites :many
+UPDATE invites i SET expires_at = now()
+FROM invites before
+WHERE i.workspace_id = $1 AND i.role = ANY ($2::text[]) AND i.expires_at > now()
+  AND before.id = i.id
+RETURNING i.id, before.expires_at AS old_expires_at, i.expires_at
+`
+
+type ExpireInvitesParams struct {
+	WorkspaceID uuid.UUID
+	Roles       []string
+}
+
+type ExpireInvitesRow struct {
+	ID           uuid.UUID
+	OldExpiresAt time.Time
+	ExpiresAt    time.Time
+}
+
+func (q *Queries) ExpireInvites(ctx context.Context, arg ExpireInvitesParams) ([]ExpireInvitesRow, error) {
+	rows, err := q.db.Query(ctx, expireInvites, arg.WorkspaceID, arg.Roles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExpireInvitesRow
+	for rows.Next() {
+		var i ExpireInvitesRow
+		if err := rows.Scan(&i.ID, &i.OldExpiresAt, &i.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getInvite = `-- name: GetInvite :one
+SELECT id, email, role, invited_by, created_at, expires_at, (expires_at <= now())::boolean AS expired
+FROM invites WHERE workspace_id = $1 AND id = $2
+`
+
+type GetInviteParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type GetInviteRow struct {
+	ID        uuid.UUID
+	Email     string
+	Role      string
+	InvitedBy *uuid.UUID
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	Expired   bool
+}
+
+func (q *Queries) GetInvite(ctx context.Context, arg GetInviteParams) (GetInviteRow, error) {
+	row := q.db.QueryRow(ctx, getInvite, arg.WorkspaceID, arg.ID)
+	var i GetInviteRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Role,
+		&i.InvitedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.Expired,
+	)
+	return i, err
+}
+
+const getJoinLink = `-- name: GetJoinLink :one
+SELECT id, expires_at FROM join_links WHERE workspace_id = $1 AND expires_at > now()
+`
+
+type GetJoinLinkRow struct {
+	ID        uuid.UUID
+	ExpiresAt time.Time
+}
+
+func (q *Queries) GetJoinLink(ctx context.Context, workspaceID uuid.UUID) (GetJoinLinkRow, error) {
+	row := q.db.QueryRow(ctx, getJoinLink, workspaceID)
+	var i GetJoinLinkRow
+	err := row.Scan(&i.ID, &i.ExpiresAt)
+	return i, err
+}
+
+const getMember = `-- name: GetMember :one
+SELECT role, version FROM memberships WHERE workspace_id = $1 AND user_id = $2
+`
+
+type GetMemberParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+}
+
+type GetMemberRow struct {
+	Role    string
+	Version int32
+}
+
+func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error) {
+	row := q.db.QueryRow(ctx, getMember, arg.WorkspaceID, arg.UserID)
+	var i GetMemberRow
+	err := row.Scan(&i.Role, &i.Version)
+	return i, err
+}
+
 const getMemberWorkspace = `-- name: GetMemberWorkspace :one
 SELECT w.id, w.name, w.slug, w.created_at, m.role
 FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
@@ -91,6 +362,121 @@ func (q *Queries) GetMemberWorkspace(ctx context.Context, arg GetMemberWorkspace
 		&i.Role,
 	)
 	return i, err
+}
+
+const getWorkspace = `-- name: GetWorkspace :one
+SELECT id, name, slug, created_at FROM workspaces WHERE id = $1
+`
+
+type GetWorkspaceRow struct {
+	ID        uuid.UUID
+	Name      string
+	Slug      string
+	CreatedAt time.Time
+}
+
+func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (GetWorkspaceRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspace, id)
+	var i GetWorkspaceRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listInvites = `-- name: ListInvites :many
+SELECT id, email, role, invited_by, created_at, expires_at, (expires_at <= now())::boolean AS expired
+FROM invites
+WHERE workspace_id = $1 AND ($2::uuid = '00000000-0000-0000-0000-000000000000' OR id < $2::uuid)
+  AND ($3::text = '' OR role = $3::text)
+  AND strpos(email, lower($4::text)) > 0
+ORDER BY id DESC
+LIMIT $5::int
+`
+
+type ListInvitesParams struct {
+	WorkspaceID uuid.UUID
+	Before      uuid.UUID
+	Role        string
+	Search      string
+	MaxRows     int32
+}
+
+type ListInvitesRow struct {
+	ID        uuid.UUID
+	Email     string
+	Role      string
+	InvitedBy *uuid.UUID
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	Expired   bool
+}
+
+// strpos compares literally, so % and _ in the search mean themselves.
+func (q *Queries) ListInvites(ctx context.Context, arg ListInvitesParams) ([]ListInvitesRow, error) {
+	rows, err := q.db.Query(ctx, listInvites,
+		arg.WorkspaceID,
+		arg.Before,
+		arg.Role,
+		arg.Search,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInvitesRow
+	for rows.Next() {
+		var i ListInvitesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Role,
+			&i.InvitedBy,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.Expired,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemberIDs = `-- name: ListMemberIDs :many
+SELECT user_id FROM memberships WHERE workspace_id = $1 AND user_id = ANY ($2::uuid[])
+`
+
+type ListMemberIDsParams struct {
+	WorkspaceID uuid.UUID
+	UserIds     []uuid.UUID
+}
+
+func (q *Queries) ListMemberIDs(ctx context.Context, arg ListMemberIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listMemberIDs, arg.WorkspaceID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMemberWorkspaces = `-- name: ListMemberWorkspaces :many
@@ -143,6 +529,71 @@ func (q *Queries) ListMemberWorkspaces(ctx context.Context, arg ListMemberWorksp
 	return items, nil
 }
 
+const lockJoinLink = `-- name: LockJoinLink :execrows
+SELECT id FROM join_links WHERE workspace_id = $1 AND id = $2 AND expires_at > now() FOR SHARE
+`
+
+type LockJoinLinkParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// Someone who joins and an admin who resets the link take turns.
+func (q *Queries) LockJoinLink(ctx context.Context, arg LockJoinLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, lockJoinLink, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const lockWorkspace = `-- name: LockWorkspace :exec
+SELECT FROM workspaces WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Changes to members and invites of one workspace take turns. Without this, two owners
+// could demote each other at the same moment. New rows that refer to the workspace
+// do not have to wait.
+func (q *Queries) LockWorkspace(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockWorkspace, id)
+	return err
+}
+
+const setJoinLink = `-- name: SetJoinLink :one
+INSERT INTO join_links (workspace_id, id, expires_at)
+VALUES ($1, $2, now() + $3::interval)
+ON CONFLICT (workspace_id) DO UPDATE SET id = excluded.id, created_at = now(), expires_at = excluded.expires_at
+RETURNING expires_at
+`
+
+type SetJoinLinkParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+	Lifetime    time.Duration
+}
+
+func (q *Queries) SetJoinLink(ctx context.Context, arg SetJoinLinkParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, setJoinLink, arg.WorkspaceID, arg.ID, arg.Lifetime)
+	var expires_at time.Time
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
+const setMemberRole = `-- name: SetMemberRole :exec
+UPDATE memberships SET role = $1, version = version + 1 WHERE workspace_id = $2 AND user_id = $3
+`
+
+type SetMemberRoleParams struct {
+	Role        string
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+}
+
+func (q *Queries) SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error {
+	_, err := q.db.Exec(ctx, setMemberRole, arg.Role, arg.WorkspaceID, arg.UserID)
+	return err
+}
+
 const slugTaken = `-- name: SlugTaken :one
 SELECT EXISTS (SELECT FROM workspaces WHERE slug = $1)
 `
@@ -152,4 +603,27 @@ func (q *Queries) SlugTaken(ctx context.Context, slug string) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const takeInvite = `-- name: TakeInvite :one
+DELETE FROM invites WHERE workspace_id = $1 AND id = $2 AND expires_at > now()
+RETURNING email, role
+`
+
+type TakeInviteParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type TakeInviteRow struct {
+	Email string
+	Role  string
+}
+
+// Deletes the invite if it can still be used, so that only one person gets it.
+func (q *Queries) TakeInvite(ctx context.Context, arg TakeInviteParams) (TakeInviteRow, error) {
+	row := q.db.QueryRow(ctx, takeInvite, arg.WorkspaceID, arg.ID)
+	var i TakeInviteRow
+	err := row.Scan(&i.Email, &i.Role)
+	return i, err
 }

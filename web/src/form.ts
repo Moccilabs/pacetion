@@ -1,6 +1,9 @@
 import { type FormEvent, useState } from "react";
 import { ApiError } from "./api/client";
 
+/** The server refuses shorter passwords too. */
+export const minPasswordLength = 10;
+
 export type FieldErrors = Record<string, string | undefined>;
 
 /** Returns the message of every empty field. */

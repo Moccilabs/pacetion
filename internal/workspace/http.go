@@ -13,15 +13,19 @@ import (
 )
 
 type workspaceBody struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	Slug      string    `json:"slug" doc:"The workspace's part of the URL."`
-	Role      string    `json:"role" enum:"owner,admin,member,guest" doc:"The role of the signed-in user."`
-	CreatedAt time.Time `json:"created_at"`
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Slug string    `json:"slug" doc:"The workspace's part of the URL."`
+	Role string    `json:"role" enum:"owner,admin,member,guest" doc:"The role of the signed-in user."`
+	// Clients choose by these names what to show, so they need no table of roles.
+	Permissions []authz.Permission `json:"permissions" nullable:"false" doc:"What the signed-in user may do in the whole workspace. Clients ignore names they do not know."`
+	CreatedAt   time.Time          `json:"created_at"`
 }
 
 func toBody(w Workspace) workspaceBody {
-	return workspaceBody{ID: w.ID, Name: w.Name, Slug: w.Slug, Role: string(w.Role), CreatedAt: w.CreatedAt.UTC()}
+	return workspaceBody{
+		ID: w.ID, Name: w.Name, Slug: w.Slug, Role: string(w.Role), Permissions: authz.Grants(w.Role), CreatedAt: w.CreatedAt.UTC(),
+	}
 }
 
 type workspaceOutput struct {
@@ -68,7 +72,7 @@ type availabilityOutput struct {
 }
 
 // Register adds the operations. authed is a group from httpapi.RequireUser.
-func (s *Service) Register(authed huma.API) {
+func (s *Service) Register(api, authed huma.API) {
 	huma.Register(authed, huma.Operation{
 		OperationID: "list-workspaces", Method: http.MethodGet, Path: "/workspaces", Tags: []string{"Workspaces"},
 		Summary: "List the user's workspaces", Errors: []int{http.StatusBadRequest, http.StatusUnprocessableEntity},
@@ -120,6 +124,10 @@ func (s *Service) Register(authed huma.API) {
 		}
 		return &workspaceOutput{Body: toBody(w)}, nil
 	})
+
+	s.registerMembers(members)
+	s.registerInvites(members)
+	s.registerJoin(api, authed)
 }
 
 // memberInput documents the path parameter. MemberGroup has already used it.

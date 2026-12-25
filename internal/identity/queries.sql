@@ -22,6 +22,12 @@ VALUES (@id, @name, @email, @password_hash, @is_instance_admin);
 -- name: GetUser :one
 SELECT id, name, email, is_instance_admin FROM users WHERE id = @id;
 
+-- name: ListUserIDsByEmail :many
+SELECT id, email FROM users WHERE email = ANY (sqlc.arg(emails)::text[]);
+
+-- name: ListUserNames :many
+SELECT id, name FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
+
 -- name: GetUserByEmail :one
 SELECT id, name, email, is_instance_admin, password_hash FROM users WHERE email = @email;
 
@@ -30,9 +36,15 @@ INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at)
 VALUES (@id, @user_id, @token_hash, @user_agent, now() + sqlc.arg(lifetime)::interval);
 
 -- name: GetSessionUser :one
-SELECT u.id, u.is_instance_admin, s.id AS session_id
+SELECT u.id, u.is_instance_admin, s.id AS session_id,
+       (u.last_active_at IS NULL OR u.last_active_at <= now() - sqlc.arg(activity_interval)::interval)::boolean AS activity_due
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = @token_hash AND s.expires_at > now();
+
+-- name: RecordActivity :exec
+-- Requests that arrive together write once.
+UPDATE users SET last_active_at = now()
+WHERE id = @id AND (last_active_at IS NULL OR last_active_at <= now() - sqlc.arg(activity_interval)::interval);
 
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE id = @id;

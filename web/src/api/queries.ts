@@ -1,4 +1,5 @@
-import { queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useQuery } from "@tanstack/react-query";
+import type { Role } from "../roles";
 import { api, ApiError } from "./client";
 
 export const instanceQuery = queryOptions({
@@ -41,3 +42,61 @@ export const slugAvailabilityQuery = (slug: string) =>
     queryFn: async ({ signal }) =>
       (await api.GET("/api/v1/workspace-slug-availability", { params: { query: { slug } }, signal })).data!,
   });
+
+/** Members and pending invites are searched the same way. */
+export type ListFilter = { search: string; role: Role | "" };
+
+export const membersQuery = (slug: string, { search, role }: ListFilter) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "members", slug, search, role],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { ...(search && { search }), ...(role && { role }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/members", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+export const rolesQuery = (slug: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "roles", slug],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/roles", { params: { path: { slug } }, signal })).data!.items,
+  });
+
+export const invitesQuery = (slug: string, { search, role }: ListFilter) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "invites", slug, search, role],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { ...(search && { search }), ...(role && { role }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/invites", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** The link that lets anyone join. The server makes one if there is none. */
+export const joinLinkQuery = (slug: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "join-link", slug],
+    queryFn: async ({ signal }) => (await api.PUT("/api/v1/workspaces/{slug}/join-link", { params: { path: { slug } }, signal })).data!,
+  });
+
+/** What a link from an invite leads to, or null when it no longer works. */
+export const invitationQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["invitation", token],
+    queryFn: async ({ signal }) => {
+      try {
+        return (await api.POST("/api/v1/invites/lookup", { body: { token }, signal })).data!;
+      } catch (error) {
+        // 422: longer than any token.
+        if (error instanceof ApiError && (error.status === 410 || error.status === 422)) return null;
+        throw error;
+      }
+    },
+  });
+
+/** Whether this installation sends invites by email. Without it, people pass the links on. */
+export function useSendsEmail(): boolean {
+  return useQuery({ ...instanceQuery, staleTime: 60_000 }).data?.features.includes("email") ?? false;
+}
