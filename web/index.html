@@ -6,6 +6,8 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Pacetion</title>
+    <!-- Not a module: it has to run before the first paint. A file, because the server's Content-Security-Policy refuses inline scripts. -->
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="root"></div>

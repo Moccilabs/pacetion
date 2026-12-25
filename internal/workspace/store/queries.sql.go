@@ -38,6 +38,17 @@ func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const archiveWorkspace = `-- name: ArchiveWorkspace :one
+UPDATE workspaces SET archived_at = now(), updated_at = now() WHERE id = $1 RETURNING archived_at
+`
+
+func (q *Queries) ArchiveWorkspace(ctx context.Context, id uuid.UUID) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, archiveWorkspace, id)
+	var archived_at *time.Time
+	err := row.Scan(&archived_at)
+	return archived_at, err
+}
+
 const countInvites = `-- name: CountInvites :one
 SELECT count(*) FROM invites WHERE workspace_id = $1
 `
@@ -117,9 +128,9 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 }
 
 const createWorkspace = `-- name: CreateWorkspace :one
-INSERT INTO workspaces (id, name, slug, team_size, use_cases)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING created_at
+INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at
 `
 
 type CreateWorkspaceParams struct {
@@ -128,19 +139,34 @@ type CreateWorkspaceParams struct {
 	Slug     string
 	TeamSize *string
 	UseCases []string
+	Timezone string
 }
 
-func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams) (time.Time, error) {
+func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams) (Workspace, error) {
 	row := q.db.QueryRow(ctx, createWorkspace,
 		arg.ID,
 		arg.Name,
 		arg.Slug,
 		arg.TeamSize,
 		arg.UseCases,
+		arg.Timezone,
 	)
-	var created_at time.Time
-	err := row.Scan(&created_at)
-	return created_at, err
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.TeamSize,
+		&i.UseCases,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.Timezone,
+		&i.WeekStart,
+		&i.Version,
+		&i.ArchivedAt,
+	)
+	return i, err
 }
 
 const deleteInvite = `-- name: DeleteInvite :execrows
@@ -260,6 +286,35 @@ func (q *Queries) ExpireInvites(ctx context.Context, arg ExpireInvitesParams) ([
 	return items, nil
 }
 
+const getArchivedWorkspace = `-- name: GetArchivedWorkspace :one
+SELECT id, name, archived_at, (archived_at <= now() - $1::interval)::boolean AS expired
+FROM workspaces WHERE slug = $2
+`
+
+type GetArchivedWorkspaceParams struct {
+	Retention time.Duration
+	Slug      string
+}
+
+type GetArchivedWorkspaceRow struct {
+	ID         uuid.UUID
+	Name       string
+	ArchivedAt *time.Time
+	Expired    bool
+}
+
+func (q *Queries) GetArchivedWorkspace(ctx context.Context, arg GetArchivedWorkspaceParams) (GetArchivedWorkspaceRow, error) {
+	row := q.db.QueryRow(ctx, getArchivedWorkspace, arg.Retention, arg.Slug)
+	var i GetArchivedWorkspaceRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ArchivedAt,
+		&i.Expired,
+	)
+	return i, err
+}
+
 const getInvite = `-- name: GetInvite :one
 SELECT id, email, role, invited_by, created_at, expires_at, (expires_at <= now())::boolean AS expired
 FROM invites WHERE workspace_id = $1 AND id = $2
@@ -333,9 +388,9 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMember
 }
 
 const getMemberWorkspace = `-- name: GetMemberWorkspace :one
-SELECT w.id, w.name, w.slug, w.created_at, m.role
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, m.role
 FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
-WHERE w.slug = $1 AND m.user_id = $2
+WHERE w.slug = $1 AND m.user_id = $2 AND w.archived_at IS NULL
 `
 
 type GetMemberWorkspaceParams struct {
@@ -344,10 +399,7 @@ type GetMemberWorkspaceParams struct {
 }
 
 type GetMemberWorkspaceRow struct {
-	ID        uuid.UUID
-	Name      string
-	Slug      string
-	CreatedAt time.Time
+	Workspace Workspace
 	Role      string
 }
 
@@ -355,34 +407,43 @@ func (q *Queries) GetMemberWorkspace(ctx context.Context, arg GetMemberWorkspace
 	row := q.db.QueryRow(ctx, getMemberWorkspace, arg.Slug, arg.UserID)
 	var i GetMemberWorkspaceRow
 	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Slug,
-		&i.CreatedAt,
+		&i.Workspace.ID,
+		&i.Workspace.Name,
+		&i.Workspace.Slug,
+		&i.Workspace.TeamSize,
+		&i.Workspace.UseCases,
+		&i.Workspace.CreatedAt,
+		&i.Workspace.UpdatedAt,
+		&i.Workspace.Description,
+		&i.Workspace.Timezone,
+		&i.Workspace.WeekStart,
+		&i.Workspace.Version,
+		&i.Workspace.ArchivedAt,
 		&i.Role,
 	)
 	return i, err
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT id, name, slug, created_at FROM workspaces WHERE id = $1
+SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at FROM workspaces WHERE id = $1 AND archived_at IS NULL
 `
 
-type GetWorkspaceRow struct {
-	ID        uuid.UUID
-	Name      string
-	Slug      string
-	CreatedAt time.Time
-}
-
-func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (GetWorkspaceRow, error) {
+func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, error) {
 	row := q.db.QueryRow(ctx, getWorkspace, id)
-	var i GetWorkspaceRow
+	var i Workspace
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.Slug,
+		&i.TeamSize,
+		&i.UseCases,
 		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.Timezone,
+		&i.WeekStart,
+		&i.Version,
+		&i.ArchivedAt,
 	)
 	return i, err
 }
@@ -480,9 +541,9 @@ func (q *Queries) ListMemberIDs(ctx context.Context, arg ListMemberIDsParams) ([
 }
 
 const listMemberWorkspaces = `-- name: ListMemberWorkspaces :many
-SELECT w.id, w.name, w.slug, w.created_at, m.role, m.id AS membership_id
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, m.role, m.id AS membership_id
 FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
-WHERE m.user_id = $1 AND m.id > $2::uuid
+WHERE m.user_id = $1 AND m.id > $2::uuid AND w.archived_at IS NULL
 ORDER BY m.id
 LIMIT $3::int
 `
@@ -494,10 +555,7 @@ type ListMemberWorkspacesParams struct {
 }
 
 type ListMemberWorkspacesRow struct {
-	ID           uuid.UUID
-	Name         string
-	Slug         string
-	CreatedAt    time.Time
+	Workspace    Workspace
 	Role         string
 	MembershipID uuid.UUID
 }
@@ -512,16 +570,48 @@ func (q *Queries) ListMemberWorkspaces(ctx context.Context, arg ListMemberWorksp
 	for rows.Next() {
 		var i ListMemberWorkspacesRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Slug,
-			&i.CreatedAt,
+			&i.Workspace.ID,
+			&i.Workspace.Name,
+			&i.Workspace.Slug,
+			&i.Workspace.TeamSize,
+			&i.Workspace.UseCases,
+			&i.Workspace.CreatedAt,
+			&i.Workspace.UpdatedAt,
+			&i.Workspace.Description,
+			&i.Workspace.Timezone,
+			&i.Workspace.WeekStart,
+			&i.Workspace.Version,
+			&i.Workspace.ArchivedAt,
 			&i.Role,
 			&i.MembershipID,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkspacesToPurge = `-- name: ListWorkspacesToPurge :many
+SELECT id FROM workspaces WHERE archived_at <= now() - $1::interval
+`
+
+func (q *Queries) ListWorkspacesToPurge(ctx context.Context, retention time.Duration) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listWorkspacesToPurge, retention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -547,16 +637,55 @@ func (q *Queries) LockJoinLink(ctx context.Context, arg LockJoinLinkParams) (int
 	return result.RowsAffected(), nil
 }
 
-const lockWorkspace = `-- name: LockWorkspace :exec
-SELECT FROM workspaces WHERE id = $1 FOR NO KEY UPDATE
+const lockWorkspace = `-- name: LockWorkspace :one
+SELECT id FROM workspaces WHERE id = $1 AND archived_at IS NULL FOR NO KEY UPDATE
 `
 
-// Changes to members and invites of one workspace take turns. Without this, two owners
-// could demote each other at the same moment. New rows that refer to the workspace
-// do not have to wait.
-func (q *Queries) LockWorkspace(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, lockWorkspace, id)
-	return err
+// Changes to the settings, members and invites of one workspace take turns. Without this,
+// two owners could demote each other at the same moment. New rows that refer to the
+// workspace do not have to wait. An archived workspace returns no row.
+func (q *Queries) LockWorkspace(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockWorkspace, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const purgeWorkspace = `-- name: PurgeWorkspace :execrows
+DELETE FROM workspaces WHERE id = $1 AND archived_at <= now() - $2::interval
+`
+
+type PurgeWorkspaceParams struct {
+	ID        uuid.UUID
+	Retention time.Duration
+}
+
+// Foreign keys delete everything that belongs to the workspace. Checks the time again:
+// the workspace may have been restored since the job was queued.
+func (q *Queries) PurgeWorkspace(ctx context.Context, arg PurgeWorkspaceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeWorkspace, arg.ID, arg.Retention)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const restoreWorkspace = `-- name: RestoreWorkspace :execrows
+UPDATE workspaces SET archived_at = NULL, updated_at = now()
+WHERE id = $1 AND archived_at > now() - $2::interval
+`
+
+type RestoreWorkspaceParams struct {
+	ID        uuid.UUID
+	Retention time.Duration
+}
+
+func (q *Queries) RestoreWorkspace(ctx context.Context, arg RestoreWorkspaceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, restoreWorkspace, arg.ID, arg.Retention)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setJoinLink = `-- name: SetJoinLink :one
@@ -598,6 +727,7 @@ const slugTaken = `-- name: SlugTaken :one
 SELECT EXISTS (SELECT FROM workspaces WHERE slug = $1)
 `
 
+// An archived workspace keeps its slug, so that it can come back.
 func (q *Queries) SlugTaken(ctx context.Context, slug string) (bool, error) {
 	row := q.db.QueryRow(ctx, slugTaken, slug)
 	var exists bool
@@ -625,5 +755,48 @@ func (q *Queries) TakeInvite(ctx context.Context, arg TakeInviteParams) (TakeInv
 	row := q.db.QueryRow(ctx, takeInvite, arg.WorkspaceID, arg.ID)
 	var i TakeInviteRow
 	err := row.Scan(&i.Email, &i.Role)
+	return i, err
+}
+
+const updateWorkspace = `-- name: UpdateWorkspace :one
+UPDATE workspaces SET name = $1, slug = $2, description = $3, timezone = $4,
+    week_start = $5, version = version + 1, updated_at = now()
+WHERE id = $6
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at
+`
+
+type UpdateWorkspaceParams struct {
+	Name        string
+	Slug        string
+	Description string
+	Timezone    string
+	WeekStart   string
+	ID          uuid.UUID
+}
+
+func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, updateWorkspace,
+		arg.Name,
+		arg.Slug,
+		arg.Description,
+		arg.Timezone,
+		arg.WeekStart,
+		arg.ID,
+	)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.TeamSize,
+		&i.UseCases,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.Timezone,
+		&i.WeekStart,
+		&i.Version,
+		&i.ArchivedAt,
+	)
 	return i, err
 }

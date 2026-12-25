@@ -3,3 +3,24 @@
 //   sqlc v1.32.0
 
 package store
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Workspace struct {
+	ID          uuid.UUID
+	Name        string
+	Slug        string
+	TeamSize    *string
+	UseCases    []string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Description string
+	Timezone    string
+	WeekStart   string
+	Version     int32
+	ArchivedAt  *time.Time
+}

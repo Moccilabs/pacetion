@@ -16,13 +16,14 @@ import { Select } from "../../components/select";
 import { Cell, type Column, Row, Table } from "../../components/table";
 import { can, canManage, manageableRoles, type Role, roles } from "../../roles";
 import { count, isOnline, lastActive } from "../../time";
+import { cityOf } from "../../timezone";
 import { isDenied, ListToolbar, LoadMore, TableMessage, useAccessCheck, useListFilter } from "./table-parts";
 
 type Change = { people: Member[]; role: Role } | { people: Member[]; role: null };
 type Failure = { person: Member; error: Error };
 
 /** Changes or removes members one by one, and reports those for whom it failed. */
-function useMemberChange(workspace: Workspace) {
+function useMemberChange(workspace: Workspace, onDenied?: () => Promise<void>) {
   const queryClient = useQueryClient();
   const router = useRouter();
   return useMutation({
@@ -44,29 +45,66 @@ function useMemberChange(workspace: Workspace) {
     },
     onSettled: async (failures) => {
       // What this user may do has changed since the page was opened.
-      if (failures?.some(({ error }) => isDenied(error))) await router.invalidate();
+      if (failures?.some(({ error }) => isDenied(error))) await (onDenied ? onDenied() : router.invalidate());
       await Promise.all(["members", "invites", "join-link"].map((kind) => queryClient.invalidateQueries({ queryKey: ["workspaces", kind, workspace.slug] })));
     },
   });
 }
 
+type Actions = ReturnType<typeof useMemberActions>;
+
+type ActionOptions = {
+  onChanged?: (people: Member[], failed: Member[]) => void;
+  /** Instead of loading the page again when the server refuses. */
+  onDenied?: () => Promise<void>;
+};
+
+/** Everything that can happen to members, with its dialogs and errors, for a list of them. */
+export function useMemberActions(user: User, workspace: Workspace, { onChanged, onDenied }: ActionOptions = {}) {
+  const change = useMemberChange(workspace, onDenied);
+  const [removing, setRemoving] = useState<Member[]>([]);
+  const [leaving, setLeaving] = useState(false);
+  const run = (next: Change) =>
+    change.mutate(next, { onSuccess: (failures) => onChanged?.(next.people, failures.map(({ person }) => person)) });
+  return {
+    busy: change.isPending,
+    /** The role to show while the server has not answered yet. */
+    roleOf: (member: Member) => (change.isPending && change.variables.people.includes(member) && change.variables.role) || member.role,
+    setRole: (people: Member[], role: Role) => run({ people, role }),
+    remove: setRemoving,
+    leave: () => setLeaving(true),
+    failures: <Failures change={change.data && change.variables ? { failures: change.data, ...change.variables } : undefined} />,
+    dialogs: (
+      <>
+        {removing.length > 0 && (
+          <RemoveModal
+            workspace={workspace}
+            people={removing}
+            onClose={() => setRemoving([])}
+            onConfirm={() => {
+              run({ people: removing, role: null });
+              setRemoving([]);
+            }}
+          />
+        )}
+        {leaving && <LeaveModal user={user} workspace={workspace} onClose={() => setLeaving(false)} />}
+      </>
+    ),
+  };
+}
+
 export function MemberTable({ user, workspace }: { user: User; workspace: Workspace }) {
   const list = useListFilter();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [removing, setRemoving] = useState<Member[]>([]);
-  const [leaving, setLeaving] = useState(false);
-
   const query = useInfiniteQuery({ ...membersQuery(workspace.slug, list.filter), placeholderData: keepPreviousData });
   useAccessCheck(query.error);
   const members = query.data?.pages.flatMap((page) => page.items) ?? [];
-  const change = useMemberChange(workspace);
-  const run = (next: Change) =>
-    change.mutate(next, {
-      // Whoever failed stays selected, so that it can be tried again.
-      onSuccess: (failures) => {
-        if (next.people.length > 1) setSelected(new Set(failures.map(({ person }) => person.user_id)));
-      },
-    });
+  // Whoever failed stays selected, so that it can be tried again.
+  const actions = useMemberActions(user, workspace, {
+    onChanged: (people, failed) => {
+      if (people.length > 1) setSelected(new Set(failed.map((person) => person.user_id)));
+    },
+  });
 
   const manages = can(workspace, "member.manage");
   const selectable = (member: Member) => member.user_id !== user.id && canManage(workspace, member);
@@ -98,7 +136,7 @@ export function MemberTable({ user, workspace }: { user: User; workspace: Worksp
     <>
       <ListToolbar list={list} searchLabel="Search by name or email" />
       {query.isError && <Alert title="Couldn't load the members">{query.error.message}</Alert>}
-      <Failures change={change.data && change.variables ? { failures: change.data, ...change.variables } : undefined} />
+      {actions.failures}
       <Table label="Members" columns={columns} minWidth={manages ? 660 : 600}>
         {members.map((member) => (
           <MemberRow
@@ -107,11 +145,7 @@ export function MemberTable({ user, workspace }: { user: User; workspace: Worksp
             member={member}
             isUser={member.user_id === user.id}
             selection={manages ? { possible: selectable(member), on: selected.has(member.user_id) && selectable(member), set: (on) => toggle(member, on) } : undefined}
-            changingTo={change.isPending && change.variables.people.includes(member) ? change.variables.role : null}
-            busy={change.isPending}
-            onRole={(next) => run({ people: [member], role: next })}
-            onRemove={() => setRemoving([member])}
-            onLeave={() => setLeaving(true)}
+            actions={actions}
           />
         ))}
         {members.length === 0 && <TableMessage columns={columns.length}>{query.isPending ? "Loading…" : "Nobody matches this search."}</TableMessage>}
@@ -121,42 +155,63 @@ export function MemberTable({ user, workspace }: { user: User; workspace: Worksp
         <BulkBar
           selected={chosen.length}
           roles={manageableRoles(workspace)}
-          busy={change.isPending}
-          onRole={(next) => run({ people: chosen, role: next })}
-          onRemove={() => setRemoving(chosen)}
+          busy={actions.busy}
+          onRole={(next) => actions.setRole(chosen, next)}
+          onRemove={() => actions.remove(chosen)}
         />
       )}
-      {removing.length > 0 && (
-        <RemoveModal
-          workspace={workspace}
-          people={removing}
-          onClose={() => setRemoving([])}
-          onConfirm={() => {
-            run({ people: removing, role: null });
-            setRemoving([]);
-          }}
-        />
-      )}
-      {leaving && <LeaveModal user={user} workspace={workspace} onClose={() => setLeaving(false)} />}
+      {actions.dialogs}
     </>
   );
 }
 
-type RowProps = {
-  workspace: Workspace;
-  member: Member;
-  isUser: boolean;
+type PersonProps = { workspace: Workspace; member: Member; isUser: boolean; actions: Actions };
+
+/** The role, as a choice for those who can change it. */
+export function MemberRole({ workspace, member, isUser, actions, className }: PersonProps & { className: string }) {
+  if (isUser || !canManage(workspace, member)) return <span className="text-muted-foreground">{roles[member.role].name}</span>;
+  return (
+    <Select
+      aria-label={`Role of ${member.name}`}
+      size="small"
+      className={className}
+      disabled={actions.busy}
+      value={actions.roleOf(member)}
+      onChange={(event) => actions.setRole([member], event.target.value as Role)}
+    >
+      {manageableRoles(workspace).map((role) => (
+        <option key={role} value={role}>
+          {roles[role].name}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+export function MemberMenu({ workspace, member, isUser, actions }: PersonProps) {
+  if (!isUser && !canManage(workspace, member)) return null;
+  return (
+    <Menu
+      label={`Actions for ${member.name}`}
+      disabled={actions.busy}
+      trigger={<Icon icon={MoreHorizontalIcon} />}
+      triggerClassName="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+    >
+      <MenuItem destructive onClick={isUser ? actions.leave : () => actions.remove([member])}>
+        {isUser ? "Leave workspace" : "Remove from workspace"}
+      </MenuItem>
+    </Menu>
+  );
+}
+
+type RowProps = PersonProps & {
   selection: { possible: boolean; on: boolean; set: (on: boolean) => void } | undefined;
-  changingTo: Role | null;
-  busy: boolean;
-  onRole: (role: Role) => void;
-  onRemove: () => void;
-  onLeave: () => void;
 };
 
-function MemberRow({ workspace, member, isUser, selection, changingTo, busy, onRole, onRemove, onLeave }: RowProps) {
-  const manageable = !isUser && canManage(workspace, member);
+function MemberRow({ selection, ...person }: RowProps) {
+  const { member, isUser } = person;
   const online = isOnline(member.last_active_at);
+  const about = [member.title, member.timezone && cityOf(member.timezone)].filter(Boolean).join(" · ");
   return (
     <Row selected={selection?.on ?? false}>
       {selection && (
@@ -174,28 +229,12 @@ function MemberRow({ workspace, member, isUser, selection, changingTo, busy, onR
               {member.role === "guest" && <Badge tone="warning">External</Badge>}
             </span>
             <span className="truncate text-[12px] text-muted-foreground">{member.email}</span>
+            {about && <span className="truncate text-[12px] text-muted-foreground">{about}</span>}
           </div>
         </div>
       </Cell>
       <Cell>
-        {manageable ? (
-          <Select
-            aria-label={`Role of ${member.name}`}
-            size="small"
-            className="w-[124px]"
-            disabled={busy}
-            value={changingTo ?? member.role}
-            onChange={(event) => onRole(event.target.value as Role)}
-          >
-            {manageableRoles(workspace).map((role) => (
-              <option key={role} value={role}>
-                {roles[role].name}
-              </option>
-            ))}
-          </Select>
-        ) : (
-          <span className="text-muted-foreground">{roles[member.role].name}</span>
-        )}
+        <MemberRole {...person} className="w-[124px]" />
       </Cell>
       <Cell className={online ? "text-success" : "text-muted-foreground"}>
         <span className="flex items-center gap-1.5">
@@ -204,18 +243,7 @@ function MemberRow({ workspace, member, isUser, selection, changingTo, busy, onR
         </span>
       </Cell>
       <Cell>
-        {(isUser || manageable) && (
-          <Menu
-            label={`Actions for ${member.name}`}
-            disabled={busy}
-            trigger={<Icon icon={MoreHorizontalIcon} />}
-            triggerClassName="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
-          >
-            <MenuItem destructive onClick={isUser ? onLeave : onRemove}>
-              {isUser ? "Leave workspace" : "Remove from workspace"}
-            </MenuItem>
-          </Menu>
-        )}
+        <MemberMenu {...person} />
       </Cell>
     </Row>
   );

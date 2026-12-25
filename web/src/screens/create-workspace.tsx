@@ -1,15 +1,16 @@
 import { CubeIcon, Image01Icon, SourceCodeIcon, SparklesIcon } from "@hugeicons/core-free-icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useState } from "react";
-import { api, ApiError, type SlugAvailability, type User } from "../api/client";
-import { slugAvailabilityQuery } from "../api/queries";
+import { type FormEvent, useState } from "react";
+import { api, ApiError, type User } from "../api/client";
 import { Button } from "../components/button";
 import { Alert } from "../components/feedback";
 import { SelectField, TextField } from "../components/field";
 import { Icon } from "../components/icon";
 import { required, useFieldErrors } from "../form";
 import { slugFromName } from "../slug";
+import { slugProblems, useSlugAvailability } from "../slug-availability";
+import { browserTimezone } from "../timezone";
 import { OnboardingBody, OnboardingFooter, OnboardingHeading, OnboardingLayout } from "./onboarding-layout";
 
 const teamSizes = [
@@ -29,12 +30,6 @@ const purposes = [
 ] as const;
 type Purpose = (typeof purposes)[number]["value"];
 
-const slugProblems: Record<NonNullable<SlugAvailability["reason"]>, string> = {
-  invalid: "Use 2 to 48 lowercase letters, numbers and single hyphens.",
-  reserved: "This URL is reserved. Choose another one.",
-  taken: "This URL is already taken. Choose another one.",
-};
-
 export function CreateWorkspaceScreen({ user }: { user: User }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -48,7 +43,7 @@ export function CreateWorkspaceScreen({ user }: { user: User }) {
 
   const create = useMutation({
     mutationFn: async () => {
-      const body = { name: name.trim(), slug, use_cases: chosen, ...(teamSize && { team_size: teamSize }) };
+      const body = { name: name.trim(), slug, use_cases: chosen, ...(teamSize && { team_size: teamSize }), ...browserTimezone() };
       return (await api.POST("/api/v1/workspaces", { body })).data!;
     },
     onSuccess: async (workspace) => {
@@ -147,15 +142,4 @@ export function CreateWorkspaceScreen({ user }: { user: User }) {
         </form>
     </OnboardingLayout>
   );
-}
-
-/** Asks the server about the slug once the user stops typing. Undefined while unknown. */
-function useSlugAvailability(slug: string): SlugAvailability | undefined {
-  const [settled, setSettled] = useState(slug);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(slug), 300);
-    return () => clearTimeout(timer);
-  }, [slug]);
-  const { data } = useQuery({ ...slugAvailabilityQuery(settled), enabled: settled !== "", staleTime: 5_000 });
-  return data?.slug === slug ? data : undefined;
 }

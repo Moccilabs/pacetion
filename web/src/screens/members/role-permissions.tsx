@@ -10,6 +10,8 @@ import { roles } from "../../roles";
 /** Permissions in the order of the list. One without a page to use it on has no label yet, and is left out. */
 const labels: Record<string, string> = {
   "workspace.view": "Open the workspace",
+  "workspace.manage": "Change the workspace settings",
+  "workspace.delete": "Delete the workspace",
   "member.view": "See members",
   "member.manage": "Invite & remove members, change roles",
   "owner.manage": "Add, change & remove owners",

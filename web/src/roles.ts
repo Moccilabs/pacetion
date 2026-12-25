@@ -10,7 +10,7 @@ export const roles: Record<Role, { name: string; phrase: string }> = {
   guest: { name: "Guest", phrase: "a Guest" },
 };
 
-type Permission = "member.view" | "member.manage" | "owner.manage";
+type Permission = "workspace.manage" | "workspace.delete" | "member.view" | "member.manage" | "owner.manage";
 
 /** What the signed-in user may do. Only for deciding what to show: the server checks every request. */
 export const can = (workspace: Workspace, permission: Permission) => workspace.permissions.includes(permission);

@@ -303,6 +303,12 @@ func TestInviteTokensAreNotStored(t *testing.T) {
 	t.Parallel()
 	i, rafi := startWithWorkspace(t, withSMTP)
 	invite, join := tokenOf(t, rafi.invite("maya@company.com", "member")["url"]), rafi.joinToken()
+	i.wantStoredNowhere(t, invite, join)
+}
+
+// wantStoredNowhere looks for the texts in every row of every table.
+func (i *instance) wantStoredNowhere(t *testing.T, secrets ...string) {
+	t.Helper()
 	rows, err := i.owner.Query(t.Context(), "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")
 	if err != nil {
 		t.Fatal(err)
@@ -313,8 +319,8 @@ func TestInviteTokensAreNotStored(t *testing.T) {
 	}
 	for _, table := range tables {
 		name := pgx.Identifier{table}.Sanitize()
-		if n := i.count(t, "SELECT count(*) FROM "+name+" x WHERE x::text LIKE '%' || $1 || '%' OR x::text LIKE '%' || $2 || '%'", invite, join); n != 0 {
-			t.Errorf("table %s contains a token", table)
+		if n := i.count(t, "SELECT count(*) FROM "+name+" x, unnest($1::text[]) secret WHERE strpos(x::text, secret) > 0", secrets); n != 0 {
+			t.Errorf("table %s contains a token or password", table)
 		}
 	}
 }
@@ -336,6 +342,40 @@ func (f *fakeMailer) Send(_ context.Context, m mail.Message) error {
 	return nil
 }
 
+// work runs background jobs until none of the kind is waiting.
+func (i *instance) work(t *testing.T, mailer *fakeMailer, kind string) {
+	t.Helper()
+	signer, err := signedid.NewSigner(secretKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &river.Config{
+		Workers: river.NewWorkers(), Logger: slog.New(slog.DiscardHandler), TestOnly: true,
+		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}},
+	}
+	if err := errors.Join(
+		identity.AddJobs(cfg, i.app.db, identity.NewLinks(signer, i.app.cfg.BaseURL), mailer),
+		workspace.AddJobs(cfg, i.app.db, identity.Directory{}, workspace.NewLinks(signer, i.app.cfg.BaseURL), mailer),
+	); err != nil {
+		t.Fatal(err)
+	}
+	worker, err := river.NewClient(riverpgxv5.New(i.app.pool), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Stop(context.Background())
+	const waiting = "SELECT count(*) FROM river_job WHERE kind = $1 AND state <> 'completed'"
+	const done = "SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'completed'"
+	for deadline := time.Now().Add(20 * time.Second); i.count(t, done, kind) == 0 || i.count(t, waiting, kind) > 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the jobs of kind %s do not finish", kind)
+		}
+	}
+}
+
 // E01-REQ-14: with SMTP, each invite is one email. A failed delivery is tried again.
 func TestInviteEmail(t *testing.T) {
 	t.Parallel()
@@ -353,30 +393,7 @@ func TestInviteEmail(t *testing.T) {
 	rafi.post(acme+"/invites", invitesBody("x@company.com", "member", "rafi@company.com", "member")).want(t, http.StatusUnprocessableEntity, "validation_failed")
 
 	mailer := &fakeMailer{failures: 1}
-	signer, err := signedid.NewSigner(secretKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := &river.Config{
-		Workers: river.NewWorkers(), Logger: slog.New(slog.DiscardHandler), TestOnly: true,
-		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}},
-	}
-	if err := workspace.AddJobs(cfg, i.app.db, identity.Directory{}, workspace.NewLinks(signer, i.app.cfg.BaseURL), mailer); err != nil {
-		t.Fatal(err)
-	}
-	worker, err := river.NewClient(riverpgxv5.New(i.app.pool), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := worker.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	defer worker.Stop(context.Background())
-	for deadline := time.Now().Add(20 * time.Second); i.count(t, "SELECT count(*) FROM river_job WHERE kind = 'workspace.invite_email' AND state <> 'completed'") > 0; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the emails are not sent")
-		}
-	}
+	i.work(t, mailer, "workspace.invite_email")
 	mailer.mu.Lock()
 	defer mailer.mu.Unlock()
 	if len(mailer.sent) != 1 || mailer.failures != 0 {
@@ -941,25 +958,27 @@ func TestLastActivityIsWrittenEveryFiveMinutes(t *testing.T) {
 	if rafi.member("rafi@company.com")["last_active_at"] == nil {
 		t.Fatal("no activity recorded")
 	}
-	read := func(ago string) (changed bool) {
-		t.Helper()
-		i.exec(t, "UPDATE users SET last_active_at = now() - $1::text::interval", ago)
-		var before, after time.Time
-		query := "SELECT last_active_at FROM users"
-		if err := i.owner.QueryRow(t.Context(), query).Scan(&before); err != nil {
-			t.Fatal(err)
+	for table, column := range map[string]string{"users": "last_active_at", "sessions": "last_used_at"} {
+		read := func(ago string) (changed bool) {
+			t.Helper()
+			i.exec(t, "UPDATE "+table+" SET "+column+" = now() - $1::text::interval", ago)
+			var before, after time.Time
+			query := "SELECT " + column + " FROM " + table
+			if err := i.owner.QueryRow(t.Context(), query).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			rafi.get("/api/v1/me").want(t, http.StatusOK, "")
+			if err := i.owner.QueryRow(t.Context(), query).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			return !after.Equal(before)
 		}
-		rafi.get("/api/v1/me").want(t, http.StatusOK, "")
-		if err := i.owner.QueryRow(t.Context(), query).Scan(&after); err != nil {
-			t.Fatal(err)
+		if read("4 minutes") {
+			t.Errorf("%s is written again after 4 minutes", column)
 		}
-		return !after.Equal(before)
-	}
-	if read("4 minutes") {
-		t.Error("written again after 4 minutes")
-	}
-	if !read("6 minutes") {
-		t.Error("not written after 6 minutes")
+		if !read("6 minutes") {
+			t.Errorf("%s is not written after 6 minutes", column)
+		}
 	}
 }
 
@@ -987,10 +1006,14 @@ func TestMembersOfOtherWorkspacesAreInvisible(t *testing.T) {
 		{http.MethodPost, acme + "/invites", invitesBody("eve@example.com", "owner")},
 		{http.MethodPut, acme + "/join-link", nil},
 		{http.MethodPost, acme + "/join-link/reset", nil},
+		{http.MethodPatch, acme, object{"version": 1, "name": "Eve's"}},
+		{http.MethodPost, acme + "/transfer", object{"user_id": member["user_id"]}},
+		{http.MethodPost, acme + "/archive", object{"name": "Acme"}},
 		{http.MethodPatch, memberPath(member), role},
 		{http.MethodDelete, memberPath(member), nil},
 		{http.MethodDelete, acme + "/invites/" + invite["id"].(string), nil},
 		{http.MethodPost, acme + "/invites/" + invite["id"].(string) + "/renew", nil},
+		{http.MethodPost, beta + "/transfer", object{"user_id": member["user_id"]}},
 		{http.MethodPatch, beta + "/members/" + member["user_id"].(string), role},
 		{http.MethodDelete, beta + "/members/" + member["user_id"].(string), nil},
 		{http.MethodDelete, beta + "/invites/" + invite["id"].(string), nil},

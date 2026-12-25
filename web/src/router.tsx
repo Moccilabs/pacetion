@@ -1,26 +1,36 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, notFound, redirect, type RouterHistory } from "@tanstack/react-router";
 import { ApiError } from "./api/client";
-import { firstWorkspaceQuery, instanceQuery, invitationQuery, meQuery, workspaceQuery } from "./api/queries";
+import { firstWorkspaceQuery, instanceQuery, invitationQuery, meQuery, resetLinkQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { can } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
+import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
+import { ResetPasswordScreen } from "./screens/reset-password";
+import { GeneralScreen } from "./screens/settings/general";
+import { PreferencesScreen } from "./screens/settings/preferences";
+import { ProfileScreen } from "./screens/settings/profile";
+import { SecurityScreen } from "./screens/settings/security";
 import { SetupScreen } from "./screens/setup";
 import { SignInScreen } from "./screens/sign-in";
 import { safeNext } from "./session";
+import { applyTheme } from "./theme";
 
 type Context = { queryClient: QueryClient };
 
 /** Returns the signed-in user, or sends the visitor to setup or sign-in. */
 async function requireUser({ queryClient }: Context, next?: string) {
   const user = await queryClient.fetchQuery(meQuery);
-  if (user) return user;
+  if (user) {
+    applyTheme(user.theme);
+    return user;
+  }
   const instance = await queryClient.fetchQuery(instanceQuery);
   if (instance.setup_required) throw redirect({ to: "/setup" });
   throw redirect({ to: "/sign-in", search: next ? { next } : {} });
@@ -103,6 +113,25 @@ const joinRoute = createRoute({
   },
 });
 
+const forgotPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/forgot-password",
+  loader: ({ context }) => context.queryClient.fetchQuery(instanceQuery),
+  component: function ForgotPassword() {
+    return <ForgotPasswordScreen sendsEmail={forgotPasswordRoute.useLoaderData().features.includes("email")} />;
+  },
+});
+
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/reset-password/$token",
+  loader: ({ context, params }) => context.queryClient.fetchQuery(resetLinkQuery(params.token)),
+  component: function ResetPassword() {
+    const { token } = resetPasswordRoute.useParams();
+    return <ResetPasswordScreen key={token} token={token} works={resetPasswordRoute.useLoaderData()} />;
+  },
+});
+
 /** Returns the workspace, or null if it does not exist or the user is not in it. */
 async function findWorkspace(queryClient: QueryClient, slug: string) {
   try {
@@ -131,6 +160,45 @@ const dashboardRoute = createRoute({
   component: function Dashboard() {
     const { user, workspace } = dashboardRoute.useRouteContext();
     return <DashboardScreen user={user} workspace={workspace} />;
+  },
+});
+
+const generalRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/general",
+  beforeLoad: ({ context }) => {
+    if (!can(context.workspace, "workspace.manage")) throw notFound();
+  },
+  component: function General() {
+    const { user, workspace } = generalRoute.useRouteContext();
+    return <GeneralScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+const profileRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/profile",
+  component: function Profile() {
+    const { user, workspace } = profileRoute.useRouteContext();
+    return <ProfileScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+const preferencesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/preferences",
+  component: function Preferences() {
+    const { user, workspace } = preferencesRoute.useRouteContext();
+    return <PreferencesScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+const securityRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/security",
+  component: function Security() {
+    const { user, workspace } = securityRoute.useRouteContext();
+    return <SecurityScreen key={workspace.id} user={user} workspace={workspace} />;
   },
 });
 
@@ -178,7 +246,9 @@ const routeTree = rootRoute.addChildren([
   createWorkspaceRoute,
   inviteRoute,
   joinRoute,
-  workspaceRoute.addChildren([dashboardRoute, membersRoute, inviteTeamRoute, getStartedRoute]),
+  forgotPasswordRoute,
+  resetPasswordRoute,
+  workspaceRoute.addChildren([dashboardRoute, generalRoute, profileRoute, preferencesRoute, securityRoute, membersRoute, inviteTeamRoute, getStartedRoute]),
 ]);
 
 export function buildRouter(queryClient: QueryClient, history?: RouterHistory) {

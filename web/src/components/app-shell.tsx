@@ -1,4 +1,15 @@
-import { ArrowLeft01Icon, Folder01Icon, Home01Icon, Logout01Icon, Menu01Icon, Settings01Icon, UserIcon, UserMultipleIcon } from "@hugeicons/core-free-icons";
+import {
+  ArrowLeft01Icon,
+  Folder01Icon,
+  Home01Icon,
+  Logout01Icon,
+  Menu01Icon,
+  PreferenceHorizontalIcon,
+  SecurityCheckIcon,
+  Settings01Icon,
+  UserIcon,
+  UserMultipleIcon,
+} from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
 import type { User, Workspace } from "../api/client";
@@ -69,14 +80,10 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
           {initials(user.name)}
         </span>
       </button>
-      {can(workspace, "member.view") && (
-        <>
-          <span className="h-px w-4 bg-border" />
-          <Link to="/$slug/settings/members" params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
-            <Icon icon={Settings01Icon} size={18} />
-          </Link>
-        </>
-      )}
+      <span className="h-px w-4 bg-border" />
+      <Link to={firstSettingsPage(workspace)} params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
+        <Icon icon={Settings01Icon} size={18} />
+      </Link>
     </nav>
   );
 }
@@ -92,6 +99,9 @@ function Header({ workspace, title, section, actions }: { workspace: Workspace; 
     </header>
   );
 }
+
+/** The workspace's settings for those who can change them. Everyone has their own account. */
+const firstSettingsPage = (workspace: Workspace) => (can(workspace, "workspace.manage") ? "/$slug/settings/general" : "/$slug/settings/profile");
 
 type SidebarProps = {
   workspace: Workspace;
@@ -115,10 +125,29 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
             </Link>
             Settings
           </p>
-          <p className="flex h-8 items-center px-2 text-[11px] font-medium tracking-[0.6px] text-muted-foreground uppercase">Workspace</p>
-          <SidebarLink to="/$slug/settings/members" workspace={workspace} icon={UserMultipleIcon} active>
-            Members
+          <SidebarHeading>Account</SidebarHeading>
+          <SidebarLink to="/$slug/settings/profile" workspace={workspace} icon={UserIcon}>
+            Profile
           </SidebarLink>
+          <SidebarLink to="/$slug/settings/preferences" workspace={workspace} icon={PreferenceHorizontalIcon}>
+            Preferences
+          </SidebarLink>
+          <SidebarLink to="/$slug/settings/security" workspace={workspace} icon={SecurityCheckIcon}>
+            Security
+          </SidebarLink>
+          {can(workspace, "member.view") && (
+            <div className="mt-3 flex flex-col gap-0.5">
+              <SidebarHeading>Workspace</SidebarHeading>
+              {can(workspace, "workspace.manage") && (
+                <SidebarLink to="/$slug/settings/general" workspace={workspace} icon={Settings01Icon}>
+                  General
+                </SidebarLink>
+              )}
+              <SidebarLink to="/$slug/settings/members" workspace={workspace} icon={UserMultipleIcon}>
+                Members
+              </SidebarLink>
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -128,8 +157,8 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
           <SidebarLink to="/$slug" workspace={workspace} icon={Home01Icon}>
             Home
           </SidebarLink>
-          {withRail && can(workspace, "member.view") && (
-            <SidebarLink to="/$slug/settings/members" workspace={workspace} icon={Settings01Icon}>
+          {withRail && (
+            <SidebarLink to={firstSettingsPage(workspace)} workspace={workspace} icon={Settings01Icon}>
               Settings
             </SidebarLink>
           )}
@@ -139,20 +168,26 @@ function Sidebar({ workspace, section, withRail = false, className }: SidebarPro
   );
 }
 
+function SidebarHeading({ children }: { children: string }) {
+  return <p className="flex h-8 items-center px-2 text-[11px] font-medium tracking-[0.6px] text-muted-foreground uppercase">{children}</p>;
+}
+
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/settings/members";
+  to: "/$slug" | `/$slug/settings/${"general" | "members" | "profile" | "preferences" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
-  active?: boolean;
   children: ReactNode;
 };
 
-function SidebarLink({ to, workspace, icon, active = false, children }: SidebarLinkProps) {
+function SidebarLink({ to, workspace, icon, children }: SidebarLinkProps) {
   return (
     <Link
       to={to}
       params={{ slug: workspace.slug }}
-      className={`flex h-8 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent ${active ? "bg-muted font-medium" : ""}`}
+      activeOptions={{ exact: true, includeSearch: false }}
+      className={`flex h-8 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent ${
+        to === "/$slug" ? "" : "aria-[current=page]:bg-muted aria-[current=page]:font-medium"
+      }`}
     >
       <Icon icon={icon} />
       {children}
@@ -198,7 +233,7 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
         <Icon icon={Home01Icon} size={22} />
         Home
       </Link>
-      <button type="button" popoverTarget={accountMenuId} className={`${item} text-muted-foreground`}>
+      <button type="button" popoverTarget={accountMenuId} className={`${item} ${section === "settings" ? "" : "text-muted-foreground"}`}>
         <Icon icon={UserIcon} size={22} />
         Me
       </button>

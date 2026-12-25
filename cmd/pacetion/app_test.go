@@ -656,12 +656,13 @@ func TestOpenAPIFileIsCurrent(t *testing.T) {
 func TestCommands(t *testing.T) {
 	t.Parallel()
 	var stderr bytes.Buffer
-	for _, args := range [][]string{nil, {"dance"}, {"serve", "extra"}, {"serve", "-nope"}} {
+	for _, args := range [][]string{nil, {"dance"}, {"serve", "extra"}, {"serve", "-nope"},
+		{"reset-password"}, {"reset-password", "a@b.co", "extra"}, {"restore-workspace"}} {
 		stderr.Reset()
 		if err := run(t.Context(), args, io.Discard, &stderr); err != errUsage {
 			t.Errorf("run(%q) = %v, want a usage error", args, err)
 		}
-		for _, command := range []string{"serve", "worker", "migrate"} {
+		for _, command := range []string{"serve", "worker", "migrate", "reset-password", "restore-workspace"} {
 			if !strings.Contains(stderr.String(), command) {
 				t.Errorf("run(%q) does not mention %s", args, command)
 			}
@@ -674,15 +675,17 @@ func TestCommands(t *testing.T) {
 func TestCommandsNameEveryMissingVariable(t *testing.T) {
 	app := []string{"PACETION_BASE_URL", "PACETION_SECRET_KEY", "PACETION_INTERNAL_SECRET", "PACETION_DATABASE_URL"}
 	for command, names := range map[string][]string{
-		"serve":   app,
-		"worker":  app,
-		"migrate": {"PACETION_OWNER_DATABASE_URL", "PACETION_DATABASE_URL"},
+		"serve":                              app,
+		"worker":                             app,
+		"reset-password someone@company.com": app,
+		"restore-workspace acme":             app,
+		"migrate":                            {"PACETION_OWNER_DATABASE_URL", "PACETION_DATABASE_URL"},
 	} {
 		t.Run(command, func(t *testing.T) {
 			for _, name := range names {
 				t.Setenv(name, "")
 			}
-			err := run(t.Context(), []string{command}, io.Discard, io.Discard)
+			err := run(t.Context(), strings.Fields(command), io.Discard, io.Discard)
 			if err == nil {
 				t.Fatal("the command started without its configuration")
 			}

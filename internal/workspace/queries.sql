@@ -1,35 +1,61 @@
 -- name: CreateWorkspace :one
-INSERT INTO workspaces (id, name, slug, team_size, use_cases)
-VALUES (@id, @name, @slug, @team_size, @use_cases)
-RETURNING created_at;
+INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone)
+VALUES (@id, @name, @slug, @team_size, @use_cases, @timezone)
+RETURNING *;
 
 -- name: CreateMembership :exec
 INSERT INTO memberships (id, workspace_id, user_id, role)
 VALUES (@id, @workspace_id, @user_id, @role);
 
 -- name: SlugTaken :one
+-- An archived workspace keeps its slug, so that it can come back.
 SELECT EXISTS (SELECT FROM workspaces WHERE slug = @slug);
 
 -- name: GetMemberWorkspace :one
-SELECT w.id, w.name, w.slug, w.created_at, m.role
+SELECT sqlc.embed(w), m.role
 FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
-WHERE w.slug = @slug AND m.user_id = @user_id;
+WHERE w.slug = @slug AND m.user_id = @user_id AND w.archived_at IS NULL;
 
 -- name: ListMemberWorkspaces :many
-SELECT w.id, w.name, w.slug, w.created_at, m.role, m.id AS membership_id
+SELECT sqlc.embed(w), m.role, m.id AS membership_id
 FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
-WHERE m.user_id = @user_id AND m.id > sqlc.arg(after)::uuid
+WHERE m.user_id = @user_id AND m.id > sqlc.arg(after)::uuid AND w.archived_at IS NULL
 ORDER BY m.id
 LIMIT sqlc.arg(max_rows)::int;
 
--- name: LockWorkspace :exec
--- Changes to members and invites of one workspace take turns. Without this, two owners
--- could demote each other at the same moment. New rows that refer to the workspace
--- do not have to wait.
-SELECT FROM workspaces WHERE id = @id FOR NO KEY UPDATE;
+-- name: LockWorkspace :one
+-- Changes to the settings, members and invites of one workspace take turns. Without this,
+-- two owners could demote each other at the same moment. New rows that refer to the
+-- workspace do not have to wait. An archived workspace returns no row.
+SELECT id FROM workspaces WHERE id = @id AND archived_at IS NULL FOR NO KEY UPDATE;
 
 -- name: GetWorkspace :one
-SELECT id, name, slug, created_at FROM workspaces WHERE id = @id;
+SELECT * FROM workspaces WHERE id = @id AND archived_at IS NULL;
+
+-- name: UpdateWorkspace :one
+UPDATE workspaces SET name = @name, slug = @slug, description = @description, timezone = @timezone,
+    week_start = @week_start, version = version + 1, updated_at = now()
+WHERE id = @id
+RETURNING *;
+
+-- name: ArchiveWorkspace :one
+UPDATE workspaces SET archived_at = now(), updated_at = now() WHERE id = @id RETURNING archived_at;
+
+-- name: GetArchivedWorkspace :one
+SELECT id, name, archived_at, (archived_at <= now() - sqlc.arg(retention)::interval)::boolean AS expired
+FROM workspaces WHERE slug = @slug;
+
+-- name: RestoreWorkspace :execrows
+UPDATE workspaces SET archived_at = NULL, updated_at = now()
+WHERE id = @id AND archived_at > now() - sqlc.arg(retention)::interval;
+
+-- name: ListWorkspacesToPurge :many
+SELECT id FROM workspaces WHERE archived_at <= now() - sqlc.arg(retention)::interval;
+
+-- name: PurgeWorkspace :execrows
+-- Foreign keys delete everything that belongs to the workspace. Checks the time again:
+-- the workspace may have been restored since the job was queued.
+DELETE FROM workspaces WHERE id = @id AND archived_at <= now() - sqlc.arg(retention)::interval;
 
 -- name: GetMember :one
 SELECT role, version FROM memberships WHERE workspace_id = @workspace_id AND user_id = @user_id;

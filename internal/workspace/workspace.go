@@ -18,6 +18,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
+	"github.com/Moccilabs/pacetion/internal/platform/timezone"
 	"github.com/Moccilabs/pacetion/internal/workspace/store"
 )
 
@@ -49,16 +50,28 @@ func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, links *Links, 
 
 // Workspace is a workspace as one of its members sees it.
 type Workspace struct {
-	ID        uuid.UUID
-	Name      string
-	Slug      string
-	CreatedAt time.Time
-	Role      authz.Role // of the member who asked
+	ID          uuid.UUID
+	Name        string
+	Slug        string
+	Description string
+	Timezone    string // an IANA name
+	WeekStart   string
+	Version     int32 // of the settings
+	CreatedAt   time.Time
+	Role        authz.Role // of the member who asked
+}
+
+func fromRow(row store.Workspace, role authz.Role) Workspace {
+	return Workspace{
+		ID: row.ID, Name: row.Name, Slug: row.Slug, Description: row.Description, Timezone: row.Timezone,
+		WeekStart: row.WeekStart, Version: row.Version, CreatedAt: row.CreatedAt, Role: role,
+	}
 }
 
 var (
 	errSlugTaken = httpapi.NewProblem(http.StatusConflict, "slug_taken", "This URL is already taken.")
 	errEmptyName = &huma.ErrorDetail{Location: "body.name", Message: "enter a name"}
+	errTimezone  = &huma.ErrorDetail{Location: "body.timezone", Message: "choose a timezone from the list"}
 
 	slugMessages = map[slugReason]string{
 		slugInvalid:  "use 2 to 48 lowercase letters, numbers and single hyphens",
@@ -72,17 +85,22 @@ type CreateInput struct {
 	Slug     string
 	TeamSize string // optional
 	UseCases []string
+	Timezone string // optional
 }
 
 // Create makes a workspace with the user as its owner.
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) (Workspace, error) {
-	w := Workspace{Name: strings.TrimSpace(in.Name), Slug: in.Slug, Role: authz.Owner}
+	name := strings.TrimSpace(in.Name)
 	var problems []error
-	if w.Name == "" {
+	if name == "" {
 		problems = append(problems, errEmptyName)
 	}
-	if reason, ok := checkSlug(w.Slug); !ok {
-		problems = append(problems, &huma.ErrorDetail{Location: "body.slug", Message: slugMessages[reason]})
+	if err := slugProblem(in.Slug); err != nil {
+		problems = append(problems, err)
+	}
+	// The browser chose it, not the user, and may know names that this server does not.
+	if !timezone.Valid(in.Timezone) {
+		in.Timezone = timezone.UTC
 	}
 	if len(problems) > 0 {
 		return Workspace{}, huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
@@ -92,7 +110,8 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 	if err != nil {
 		return Workspace{}, err
 	}
-	if w.ID, err = uuid.NewV7(); err != nil {
+	id, err := uuid.NewV7()
+	if err != nil {
 		return Workspace{}, err
 	}
 	var teamSize *string
@@ -104,16 +123,17 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 		useCases = []string{}
 	}
 
-	err = s.db.InWorkspace(ctx, w.ID, func(tx pgx.Tx) error {
+	var row store.Workspace
+	err = s.db.InWorkspace(ctx, id, func(tx pgx.Tx) (err error) {
 		q := store.New(tx)
-		w.CreatedAt, err = q.CreateWorkspace(ctx, store.CreateWorkspaceParams{
-			ID: w.ID, Name: w.Name, Slug: w.Slug, TeamSize: teamSize, UseCases: useCases,
+		row, err = q.CreateWorkspace(ctx, store.CreateWorkspaceParams{
+			ID: id, Name: name, Slug: in.Slug, TeamSize: teamSize, UseCases: useCases, Timezone: in.Timezone,
 		})
 		if err != nil {
 			return err
 		}
 		if err := q.CreateMembership(ctx, store.CreateMembershipParams{
-			ID: membershipID, WorkspaceID: w.ID, UserID: userID, Role: string(authz.Owner),
+			ID: membershipID, WorkspaceID: id, UserID: userID, Role: string(authz.Owner),
 		}); err != nil {
 			return err
 		}
@@ -121,17 +141,30 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 			return err
 		}
 		return s.events.Publish(ctx, tx, event.Event{
-			WorkspaceID: w.ID, Type: event.WorkspaceCreated, ActorID: userID,
-			SubjectType: "workspace", SubjectID: w.ID,
-			Changes: map[string]event.Change{"name": {New: w.Name}, "slug": {New: w.Slug}},
+			WorkspaceID: id, Type: event.WorkspaceCreated, ActorID: userID,
+			SubjectType: "workspace", SubjectID: id,
+			Changes: map[string]event.Change{"name": {New: name}, "slug": {New: in.Slug}},
 		})
 	})
-	// The availability check can be outdated by now; the unique index decides.
+	return fromRow(row, authz.Owner), explainSlugTaken(err)
+}
+
+// slugProblem returns what is wrong with a slug, as far as it can be known without the database.
+func slugProblem(slug string) error {
+	if reason, ok := checkSlug(slug); !ok {
+		return &huma.ErrorDetail{Location: "body.slug", Message: slugMessages[reason]}
+	}
+	return nil
+}
+
+// explainSlugTaken recognizes the error of the unique index. Only the index decides,
+// because the answer of slugAvailability can be outdated by now.
+func explainSlugTaken(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "workspaces_slug_key" {
-		return Workspace{}, errSlugTaken
+		return errSlugTaken
 	}
-	return w, err
+	return err
 }
 
 // slugAvailability reports whether a slug can be used, and why not.
@@ -151,9 +184,10 @@ func (s *Service) slugAvailability(ctx context.Context, slug string) (reason slu
 }
 
 // forMember returns the workspace if the user belongs to it. A workspace that does
-// not exist and one the user is not in give the same answer (INV-1).
+// not exist, one that is archived and one the user is not in give the same answer (INV-1).
 func (s *Service) forMember(ctx context.Context, userID uuid.UUID, slug string) (w Workspace, ok bool, err error) {
-	if _, ok := checkSlug(slug); !ok {
+	// A workspace may have got its name before a later release reserved it.
+	if reason, _ := checkSlug(slug); reason == slugInvalid {
 		return Workspace{}, false, nil
 	}
 	var row store.GetMemberWorkspaceRow
@@ -164,9 +198,7 @@ func (s *Service) forMember(ctx context.Context, userID uuid.UUID, slug string) 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Workspace{}, false, nil
 	}
-	return Workspace{
-		ID: row.ID, Name: row.Name, Slug: row.Slug, CreatedAt: row.CreatedAt, Role: authz.Role(row.Role),
-	}, err == nil, err
+	return fromRow(row.Workspace, authz.Role(row.Role)), err == nil, err
 }
 
 // list returns the user's workspaces, oldest membership first.
@@ -191,7 +223,7 @@ func (s *Service) list(ctx context.Context, userID uuid.UUID, cursor string, lim
 	}
 	items = make([]Workspace, len(rows))
 	for i, row := range rows {
-		items[i] = Workspace{ID: row.ID, Name: row.Name, Slug: row.Slug, CreatedAt: row.CreatedAt, Role: authz.Role(row.Role)}
+		items[i] = fromRow(row.Workspace, authz.Role(row.Role))
 	}
 	return items, next, nil
 }

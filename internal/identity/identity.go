@@ -37,6 +37,7 @@ const (
 	maxUserAgentLength = 255
 
 	// activityInterval limits how often a user's last activity is written.
+	// The same goes for the last use of a session.
 	activityInterval = 5 * time.Minute
 )
 
@@ -49,28 +50,37 @@ type Invites interface {
 	Join(ctx context.Context, tx pgx.Tx, token string, userID uuid.UUID, email string) error
 }
 
-// Service signs users in and out.
+// Service manages accounts, and signs users in and out.
 type Service struct {
 	db      *tenancy.DB
+	jobs    *river.Client[pgx.Tx]
 	hasher  *hasher
 	invites Invites
+	links   *Links
+	// sendsEmail tells whether reset links go out by email. Without it, the admin of the
+	// installation makes them with a command.
+	sendsEmail bool
 }
 
-// New returns the service.
-func New(db *tenancy.DB, invites Invites) (*Service, error) {
+// New returns the service. jobs must know the jobs from AddJobs.
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], invites Invites, links *Links, sendsEmail bool) (*Service, error) {
 	h, err := newHasher()
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, hasher: h, invites: invites}, nil
+	return &Service{db: db, jobs: jobs, hasher: h, invites: invites, links: links, sendsEmail: sendsEmail}, nil
 }
 
 // User is an account.
 type User struct {
-	ID              uuid.UUID
-	Name            string
-	Email           string
-	IsInstanceAdmin bool
+	ID                uuid.UUID
+	Name              string
+	Email             string
+	IsInstanceAdmin   bool
+	Title             string // a job title, or empty
+	Timezone          string // an IANA name, or empty while the user has not chosen one
+	Theme             string
+	PasswordChangedAt time.Time
 }
 
 // NewSession is a session that was just created. The token exists only here and
@@ -143,7 +153,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 	if err := s.db.InGlobal(ctx, func(tx pgx.Tx) error { return checkSetup(ctx, store.New(tx), in.Token) }); err != nil {
 		return NewSession{}, err
 	}
-	user, passwordHash, err := s.newUser(ctx, in.Name, in.Email, in.Password)
+	user, err := s.newUser(ctx, in.Name, in.Email, in.Password)
 	if err != nil {
 		return NewSession{}, err
 	}
@@ -159,9 +169,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 		if err := checkSetup(ctx, q, in.Token); err != nil {
 			return err
 		}
-		if err := q.CreateUser(ctx, store.CreateUserParams{
-			ID: user.ID, Name: user.Name, Email: user.Email, PasswordHash: passwordHash, IsInstanceAdmin: true,
-		}); err != nil {
+		if err := q.CreateUser(ctx, user); err != nil {
 			return err
 		}
 		if err := q.DeleteSetupToken(ctx); err != nil {
@@ -170,7 +178,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 		if err := event.RecordFirst(ctx, tx, event.FirstAccountCreated, user.ID); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, user, in.UserAgent, shortSession)
+		session, err = createSession(ctx, q, user.ID, in.UserAgent, shortSession)
 		return err
 	})
 	return session, err
@@ -178,7 +186,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 
 // newUser checks the input of a new account and hashes its password, which takes too
 // long to do inside a transaction.
-func (s *Service) newUser(ctx context.Context, name, email, password string) (user User, passwordHash string, err error) {
+func (s *Service) newUser(ctx context.Context, name, email, password string) (user store.CreateUserParams, err error) {
 	user.Name = strings.TrimSpace(name)
 	var problems []error
 	if user.Name == "" {
@@ -189,13 +197,13 @@ func (s *Service) newUser(ctx context.Context, name, email, password string) (us
 		problems = append(problems, errInvalidEmail)
 	}
 	if len(problems) > 0 {
-		return User{}, "", huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
+		return user, huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
 	}
-	if passwordHash, err = s.hasher.hash(ctx, password); err != nil {
-		return User{}, "", err
+	if user.PasswordHash, err = s.hasher.hash(ctx, password); err != nil {
+		return user, err
 	}
 	user.ID, err = uuid.NewV7()
-	return user, passwordHash, err
+	return user, err
 }
 
 // SignUpInput describes the account of someone who was invited.
@@ -220,7 +228,7 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 		}
 		in.Email = invited
 	}
-	user, passwordHash, err := s.newUser(ctx, in.Name, in.Email, in.Password)
+	user, err := s.newUser(ctx, in.Name, in.Email, in.Password)
 	if err != nil {
 		return NewSession{}, err
 	}
@@ -228,9 +236,7 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 	var session NewSession
 	err = s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
-		if err := q.CreateUser(ctx, store.CreateUserParams{
-			ID: user.ID, Name: user.Name, Email: user.Email, PasswordHash: passwordHash,
-		}); err != nil {
+		if err := q.CreateUser(ctx, user); err != nil {
 			return err
 		}
 		// The link may have been used or revoked while the password was hashed. This
@@ -238,7 +244,7 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 		if err := s.invites.Join(ctx, tx, in.Token, user.ID, user.Email); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, user, in.UserAgent, shortSession)
+		session, err = createSession(ctx, q, user.ID, in.UserAgent, shortSession)
 		return err
 	})
 	var pgErr *pgconn.PgError
@@ -279,10 +285,53 @@ type LoginInput struct {
 // Login checks the password and creates a session. An unknown email and a wrong
 // password give the same error after the same amount of work.
 func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) {
-	email := mail.NormalizeAddress(in.Email)
-	attemptID, err := uuid.NewV7()
+	checked, err := s.checkPassword(ctx, mail.NormalizeAddress(in.Email), in.Password)
 	if err != nil {
 		return NewSession{}, err
+	}
+	if !checked.ok {
+		return NewSession{}, errInvalidCredentials
+	}
+	lifetime := shortSession
+	if in.Remember {
+		lifetime = rememberedSession
+	}
+	var session NewSession
+	err = s.db.InGlobal(ctx, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		// A new password ends every session. Without this check, a sign-in that started
+		// before the change could still open one with the old password.
+		current, err := q.LockPassword(ctx, checked.userID)
+		if err != nil {
+			return err
+		}
+		if current != checked.hash {
+			return errInvalidCredentials
+		}
+		if err := q.DeleteLoginAttempt(ctx, checked.attemptID); err != nil {
+			return err
+		}
+		session, err = createSession(ctx, q, checked.userID, in.UserAgent, lifetime)
+		return err
+	})
+	return session, err
+}
+
+// checkedPassword is the result of one guess, which counts as failed until the caller
+// deletes the attempt.
+type checkedPassword struct {
+	ok        bool
+	userID    uuid.UUID
+	hash      string // the one that the password was compared with
+	attemptID uuid.UUID
+}
+
+// checkPassword compares a password with the one of an account. It returns a 429 when there
+// were too many wrong guesses, and takes equally long whether the account exists or not.
+func (s *Service) checkPassword(ctx context.Context, email, password string) (checkedPassword, error) {
+	attemptID, err := uuid.NewV7()
+	if err != nil {
+		return checkedPassword{}, err
 	}
 
 	// Count the attempt before checking it. Parallel guesses would otherwise all
@@ -314,37 +363,15 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) 
 		return err
 	})
 	if err != nil {
-		return NewSession{}, err
+		return checkedPassword{}, err
 	}
 
 	hash := user.PasswordHash
 	if !found {
 		hash = s.hasher.dummy
 	}
-	matches, err := s.hasher.verify(ctx, in.Password, hash)
-	if err != nil {
-		return NewSession{}, err
-	}
-	if !found || !matches {
-		return NewSession{}, errInvalidCredentials
-	}
-
-	lifetime := shortSession
-	if in.Remember {
-		lifetime = rememberedSession
-	}
-	var session NewSession
-	err = s.db.InGlobal(ctx, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		if err := q.DeleteLoginAttempt(ctx, attemptID); err != nil {
-			return err
-		}
-		session, err = createSession(ctx, q, User{
-			ID: user.ID, Name: user.Name, Email: user.Email, IsInstanceAdmin: user.IsInstanceAdmin,
-		}, in.UserAgent, lifetime)
-		return err
-	})
-	return session, err
+	matches, err := s.hasher.verify(ctx, password, hash)
+	return checkedPassword{ok: found && matches, userID: user.ID, hash: hash, attemptID: attemptID}, err
 }
 
 func tooManyAttempts(retryAfterSeconds int) error {
@@ -358,23 +385,24 @@ func tooManyAttempts(retryAfterSeconds int) error {
 	return huma.ErrorWithHeaders(problem, http.Header{"Retry-After": {strconv.Itoa(retryAfterSeconds)}})
 }
 
-// Logout revokes the session on the server.
-func (s *Service) Logout(ctx context.Context, sessionID uuid.UUID) error {
-	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
-		return store.New(tx).DeleteSession(ctx, sessionID)
-	})
-}
-
 // Authenticate implements httpapi.Authenticate.
 func (s *Service) Authenticate(ctx context.Context, token string) (httpapi.User, bool, error) {
 	var user store.GetSessionUserRow
 	err := s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
 		q := store.New(tx)
 		user, err = q.GetSessionUser(ctx, store.GetSessionUserParams{ActivityInterval: activityInterval, TokenHash: hashToken(token)})
-		if err != nil || !user.ActivityDue {
+		if err != nil {
 			return err
 		}
-		return q.RecordActivity(ctx, store.RecordActivityParams{ID: user.ID, ActivityInterval: activityInterval})
+		if user.ActivityDue {
+			if err := q.RecordActivity(ctx, store.RecordActivityParams{ID: user.ID, ActivityInterval: activityInterval}); err != nil {
+				return err
+			}
+		}
+		if user.SessionDue {
+			return q.RecordSessionUse(ctx, store.RecordSessionUseParams{ID: user.SessionID, ActivityInterval: activityInterval})
+		}
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpapi.User{}, false, nil
@@ -395,16 +423,19 @@ func (s *Service) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	return User(row), err
 }
 
-func createSession(ctx context.Context, q *store.Queries, user User, userAgent string, lifetime time.Duration) (NewSession, error) {
+func createSession(ctx context.Context, q *store.Queries, userID uuid.UUID, userAgent string, lifetime time.Duration) (NewSession, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return NewSession{}, err
 	}
 	token := newToken()
-	err = q.CreateSession(ctx, store.CreateSessionParams{
-		ID: id, UserID: user.ID, TokenHash: hashToken(token), UserAgent: cleanUserAgent(userAgent), Lifetime: lifetime,
-	})
-	return NewSession{Token: token, User: user, Lifetime: lifetime}, err
+	if err := q.CreateSession(ctx, store.CreateSessionParams{
+		ID: id, UserID: userID, TokenHash: hashToken(token), UserAgent: cleanUserAgent(userAgent), Lifetime: lifetime,
+	}); err != nil {
+		return NewSession{}, err
+	}
+	user, err := q.GetUser(ctx, userID)
+	return NewSession{Token: token, User: User(user), Lifetime: lifetime}, err
 }
 
 type cleanupArgs struct{}
@@ -422,17 +453,25 @@ func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[cleanupArgs]) err
 		if _, err := q.DeleteExpiredSessions(ctx); err != nil {
 			return err
 		}
+		if _, err := q.DeleteExpiredPasswordResets(ctx); err != nil {
+			return err
+		}
 		_, err := q.DeleteOldLoginAttempts(ctx, loginWindow)
 		return err
 	})
 }
 
-// AddJobs registers the hourly removal of expired sessions and old sign-in attempts.
-func AddJobs(cfg *river.Config, db *tenancy.DB) error {
+// AddJobs registers the job that sends reset links, and the hourly removal of expired
+// sessions, reset links and old sign-in attempts. mailer is nil when the installation
+// sends no email.
+func AddJobs(cfg *river.Config, db *tenancy.DB, links *Links, mailer Mailer) error {
 	cfg.PeriodicJobs = append(cfg.PeriodicJobs, river.NewPeriodicJob(river.PeriodicInterval(time.Hour),
 		func() (river.JobArgs, *river.InsertOpts) { return cleanupArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: true}))
-	return river.AddWorkerSafely(cfg.Workers, &cleanupWorker{db: db})
+	return errors.Join(
+		river.AddWorkerSafely(cfg.Workers, &cleanupWorker{db: db}),
+		river.AddWorkerSafely(cfg.Workers, &resetEmailWorker{db: db, links: links, mailer: mailer}),
+	)
 }
 
 func newToken() string {

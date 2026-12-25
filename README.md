@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people and manage their roles, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -163,7 +163,7 @@ If the restore is refused or fails, it says why and leaves the installation as i
 | Has only the database | The file is from before an upgrade. Use one from [Back up](#back-up) |
 | Damaged | Use another copy of the file |
 | The backup is newer | Install at least the version that the message names |
-| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again, and open invites and join links end |
+| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again, and open invites, join links and reset links end |
 
 **If the server loses power, the restore is killed, or it cannot put the database back:**
 
@@ -178,7 +178,7 @@ Put a reverse proxy with a certificate in front of the port, such as Caddy, ngin
 
 ### Email
 
-Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites by email. Without them, whoever invites someone gets a link to pass on.
+Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites and links for new passwords by email. Without them, whoever invites someone gets a link to pass on, and you make reset links with a [command](#commands).
 
 The connection to the mail server is always encrypted: `smtp://` uses STARTTLS and fails if the server does not offer it, `smtps://` uses TLS from the start. Sign-in uses the user name and password from the URL. Write special characters in them percent-encoded, for example `%40` for `@`.
 
@@ -187,7 +187,7 @@ The connection to the mail server is always encrypted: `smtp://` uses STARTTLS a
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PACETION_BASE_URL` | app | Public address, for example `https://pacetion.example.com` |
-| `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs invite links, at least 32 characters. Back it up separately. Changing it ends all open invites and join links |
+| `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs links, at least 32 characters. Back it up separately. Changing it ends all open invites, join links and reset links |
 | `PACETION_INTERNAL_SECRET` | app | Authenticates internal services, at least 32 characters |
 | `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
 | `PACETION_OWNER_DATABASE_URL` | migrate, backup, restore | PostgreSQL URL of the role that owns the tables |
@@ -209,6 +209,16 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion worker` | Runs background jobs only |
 | `pacetion backup` | Writes one backup. `-every 24h -keep 7` repeats it and keeps the newest files |
 | `pacetion restore <file>` | Puts a backup into an empty installation. `-replace` gives up what is in the installation now. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
+| `pacetion reset-password <email>` | Prints a link with which this user can choose a new password. It works once, for 1 hour. Use it when someone forgot their password and the installation sends no email |
+| `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
+
+With Compose, run them in the container of the app:
+
+```sh
+docker compose exec app pacetion reset-password someone@example.com
+```
+
+A deleted workspace keeps its URL and its data for 90 days. After that, a daily job deletes it for good.
 
 ## Develop
 
@@ -218,7 +228,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except the three below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds the image, starts it with empty volumes and walks through the first run and an invite in a browser |
+| `make e2e` | Builds the image, starts it with empty volumes and walks through the first run, invites and settings in a browser |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make generate` | Updates the SQL code, `openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |

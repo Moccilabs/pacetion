@@ -110,7 +110,7 @@ create_account
 add_events
 old_container=$(app_container)
 
-step "E05-REQ-08: the third migration of an upgrade fails while people work"
+step "E05-REQ-08: a later migration of an upgrade fails while people work"
 cd "$root"
 this_version
 migration 90001_index "-- +goose NO TRANSACTION
@@ -138,7 +138,7 @@ while [ "$(grep -c ' 201$' "$work/writes")" -lt 5 ]; do sleep 0.1; done
 if readme 'docker compose run --rm migrate'; then fail "the broken migration succeeded"; fi
 backup=$(newest_backup)
 [ -n "$backup" ] || fail "no backup"
-[ "$(grep -c "applied migration" "$work/last")" = 2 ] || fail "the third migration should fail"
+[ "$(grep -c "applied migration" "$work/last")" -ge 2 ] || fail "at least two migrations should succeed before the broken one"
 grep '^pacetion: ' "$work/last" >"$work/error" || fail "no error message"
 cat "$work/error"
 for text in "90002_broken.sql" "$backup" "as it was before the upgrade"; do

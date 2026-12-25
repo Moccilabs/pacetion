@@ -37,6 +37,8 @@ type memberBody struct {
 	UserID       uuid.UUID  `json:"user_id"`
 	Name         string     `json:"name"`
 	Email        string     `json:"email"`
+	Title        string     `json:"title" doc:"A job title, or empty."`
+	Timezone     string     `json:"timezone" doc:"An IANA name, or empty."`
 	Role         string     `json:"role" enum:"owner,admin,member,guest"`
 	Version      int32      `json:"version" doc:"Send it along when you change the role."`
 	JoinedAt     time.Time  `json:"joined_at"`
@@ -99,7 +101,7 @@ func (s *Service) listMembers(ctx context.Context, actor authz.Actor, in *listMe
 	body.Items = make([]memberBody, len(rows))
 	for i, row := range rows {
 		body.Items[i] = memberBody{
-			UserID: row.UserID, Name: row.Name, Email: row.Email, Role: row.Role, Version: row.Version, JoinedAt: row.JoinedAt.UTC(),
+			UserID: row.UserID, Name: row.Name, Email: row.Email, Title: row.Title, Timezone: row.Timezone, Role: row.Role, Version: row.Version, JoinedAt: row.JoinedAt.UTC(),
 		}
 		if row.LastActiveAt != nil {
 			at := row.LastActiveAt.UTC()

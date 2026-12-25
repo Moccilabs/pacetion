@@ -15,6 +15,10 @@ type Permission string
 const (
 	// WorkspaceView allows opening the workspace.
 	WorkspaceView Permission = "workspace.view"
+	// WorkspaceManage allows changing the settings of the workspace.
+	WorkspaceManage Permission = "workspace.manage"
+	// WorkspaceDelete allows deleting the workspace.
+	WorkspaceDelete Permission = "workspace.delete"
 	// ProjectView allows seeing a project and what is in it.
 	ProjectView Permission = "project.view"
 	// MemberView allows seeing who belongs to the workspace.
@@ -41,8 +45,8 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // Permissions that hold in the whole workspace. A role or permission that is not
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
-	Owner:  {WorkspaceView, ProjectView, MemberView, MemberManage, OwnerManage},
-	Admin:  {WorkspaceView, ProjectView, MemberView, MemberManage},
+	Owner:  {WorkspaceView, WorkspaceManage, WorkspaceDelete, ProjectView, MemberView, MemberManage, OwnerManage},
+	Admin:  {WorkspaceView, WorkspaceManage, ProjectView, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectView, MemberView},
 	Guest:  {WorkspaceView},
 }

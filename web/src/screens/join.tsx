@@ -31,6 +31,16 @@ function describe({ invited_by, workspace_name, role }: Invitation) {
   return `${invited_by ? `${invited_by} invited you` : "You're invited"} to join ${workspace_name} as ${roles[role].phrase}.`;
 }
 
+/** What the workspace says about itself. */
+function About({ invitation }: { invitation: Invitation }) {
+  if (!invitation.workspace_description) return null;
+  return (
+    <p className="rounded-lg border border-border bg-sidebar px-4 py-3 text-[13px] leading-[19px] break-words whitespace-pre-line text-muted-foreground">
+      {invitation.workspace_description}
+    </p>
+  );
+}
+
 function DeadInvite({ signedIn }: { signedIn: boolean }) {
   return (
     <AuthLayout
@@ -94,6 +104,7 @@ function CreateAccount({ token, path, invitation }: { token: string; path: strin
 
   return (
     <AuthLayout title={`Join ${invitation.workspace_name}`} description={describe(invitation)}>
+      <About invitation={invitation} />
       <form noValidate onSubmit={submit} className="flex flex-col gap-5">
         {formError && (
           <Alert title={hasAccount ? "You already have an account" : "Couldn't create the account"}>
@@ -133,6 +144,7 @@ function JoinWithAccount({ token, invitation, user }: { token: string; invitatio
   });
   return (
     <AuthLayout title={`Join ${invitation.workspace_name}`} description={describe(invitation)}>
+      <About invitation={invitation} />
       {accept.isError && <Alert title="Couldn't join">{accept.error.message}</Alert>}
       <Button size="large" loading={accept.isPending} onClick={() => accept.mutate()}>
         Join {invitation.workspace_name}

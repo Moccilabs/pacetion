@@ -41,7 +41,7 @@ var ErrNotUndone = errors.New("the database could not be put back either")
 
 // WithoutKey says what a restore with another key costs.
 const WithoutKey = "credentials that Pacetion stored encrypted, such as integration tokens, API keys and two-factor secrets, " +
-	"cannot be read and have to be entered again, and open invites and join links stop working. Everything else works, and people can sign in with their passwords"
+	"cannot be read and have to be entered again, and open invites, join links and reset links stop working. Everything else works, and people can sign in with their passwords"
 
 const stagingPrefix = ".restore-"
 

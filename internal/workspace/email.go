@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -36,10 +37,18 @@ type inviteEmailWorker struct {
 	mailer Mailer
 }
 
-// AddJobs registers the job that sends invites. mailer is nil when the installation
-// sends no email.
+// AddJobs registers the job that sends invites, and the daily one that deletes workspaces
+// which were archived long enough ago. mailer is nil when the installation sends no email.
 func AddJobs(cfg *river.Config, db *tenancy.DB, users Users, links *Links, mailer Mailer) error {
-	return river.AddWorkerSafely(cfg.Workers, &inviteEmailWorker{db: db, users: users, links: links, mailer: mailer})
+	// Without the check at the start, an installation that restarts every day would never purge.
+	cfg.PeriodicJobs = append(cfg.PeriodicJobs, river.NewPeriodicJob(river.PeriodicInterval(24*time.Hour),
+		func() (river.JobArgs, *river.InsertOpts) { return findPurgeableArgs{}, nil },
+		&river.PeriodicJobOpts{RunOnStart: true}))
+	return errors.Join(
+		river.AddWorkerSafely(cfg.Workers, &inviteEmailWorker{db: db, users: users, links: links, mailer: mailer}),
+		river.AddWorkerSafely(cfg.Workers, &findPurgeableWorker{db: db}),
+		river.AddWorkerSafely(cfg.Workers, &purgeWorker{db: db}),
+	)
 }
 
 func (w *inviteEmailWorker) Work(ctx context.Context, job *river.Job[inviteEmailArgs]) error {

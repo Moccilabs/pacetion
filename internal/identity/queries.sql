@@ -20,7 +20,24 @@ INSERT INTO users (id, name, email, password_hash, is_instance_admin)
 VALUES (@id, @name, @email, @password_hash, @is_instance_admin);
 
 -- name: GetUser :one
-SELECT id, name, email, is_instance_admin FROM users WHERE id = @id;
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at FROM users WHERE id = @id;
+
+-- name: UpdateUser :execrows
+-- Leaves out what is NULL.
+UPDATE users SET name = coalesce(sqlc.narg(name), name), title = coalesce(sqlc.narg(title), title),
+    timezone = coalesce(sqlc.narg(timezone), timezone), theme = coalesce(sqlc.narg(theme), theme), updated_at = now()
+WHERE id = @id;
+
+-- name: SetPassword :exec
+UPDATE users SET password_hash = @password_hash, password_changed_at = now(), updated_at = now() WHERE id = @id;
+
+-- name: LockPassword :one
+-- Whoever signs in with a password and whoever changes it take turns. FOR SHARE lets
+-- several people sign in at once.
+SELECT password_hash FROM users WHERE id = @id FOR SHARE;
+
+-- name: LockPasswordForChange :one
+SELECT password_hash FROM users WHERE id = @id FOR NO KEY UPDATE;
 
 -- name: ListUserIDsByEmail :many
 SELECT id, email FROM users WHERE email = ANY (sqlc.arg(emails)::text[]);
@@ -29,7 +46,7 @@ SELECT id, email FROM users WHERE email = ANY (sqlc.arg(emails)::text[]);
 SELECT id, name FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
 
 -- name: GetUserByEmail :one
-SELECT id, name, email, is_instance_admin, password_hash FROM users WHERE email = @email;
+SELECT id, password_hash FROM users WHERE email = @email;
 
 -- name: CreateSession :exec
 INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at)
@@ -37,7 +54,8 @@ VALUES (@id, @user_id, @token_hash, @user_agent, now() + sqlc.arg(lifetime)::int
 
 -- name: GetSessionUser :one
 SELECT u.id, u.is_instance_admin, s.id AS session_id,
-       (u.last_active_at IS NULL OR u.last_active_at <= now() - sqlc.arg(activity_interval)::interval)::boolean AS activity_due
+       (u.last_active_at IS NULL OR u.last_active_at <= now() - sqlc.arg(activity_interval)::interval)::boolean AS activity_due,
+       (s.last_used_at <= now() - sqlc.arg(activity_interval)::interval)::boolean AS session_due
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = @token_hash AND s.expires_at > now();
 
@@ -46,8 +64,24 @@ WHERE s.token_hash = @token_hash AND s.expires_at > now();
 UPDATE users SET last_active_at = now()
 WHERE id = @id AND (last_active_at IS NULL OR last_active_at <= now() - sqlc.arg(activity_interval)::interval);
 
--- name: DeleteSession :exec
-DELETE FROM sessions WHERE id = @id;
+-- name: RecordSessionUse :exec
+UPDATE sessions SET last_used_at = now()
+WHERE id = @id AND last_used_at <= now() - sqlc.arg(activity_interval)::interval;
+
+-- name: ListSessions :many
+-- The first page starts with the current session, and the later ones leave it out.
+SELECT id, user_agent, created_at, last_used_at FROM sessions
+WHERE user_id = @user_id AND expires_at > now()
+  AND (sqlc.arg(before)::uuid = '00000000-0000-0000-0000-000000000000'
+       OR id < sqlc.arg(before)::uuid AND id <> sqlc.arg(current)::uuid)
+ORDER BY id = sqlc.arg(current)::uuid DESC, id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: DeleteSession :execrows
+DELETE FROM sessions WHERE id = @id AND user_id = @user_id;
+
+-- name: DeleteOtherSessions :exec
+DELETE FROM sessions WHERE user_id = @user_id AND id <> sqlc.arg(kept)::uuid;
 
 -- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= now();
@@ -72,5 +106,36 @@ INSERT INTO login_attempts (id, email) VALUES (@id, @email);
 -- name: DeleteLoginAttempt :exec
 DELETE FROM login_attempts WHERE id = @id;
 
+-- name: DeleteLoginAttemptsOf :exec
+DELETE FROM login_attempts WHERE email = @email;
+
 -- name: DeleteOldLoginAttempts :execrows
 DELETE FROM login_attempts WHERE attempted_at <= now() - sqlc.arg(time_window)::interval;
+
+-- name: LockPasswordResets :exec
+-- Requests for one address take turns, so that they cannot pass the limit together.
+SELECT pg_advisory_xact_lock(hashtext('pacetion.password_reset'), hashtext(@email::text));
+
+-- name: CountEmailedResets :one
+SELECT count(*) FROM password_resets
+WHERE email = @email AND emailed AND created_at > now() - sqlc.arg(time_window)::interval;
+
+-- name: ClosePasswordResets :exec
+UPDATE password_resets SET closed_at = now() WHERE email = @email AND closed_at IS NULL;
+
+-- name: CreatePasswordReset :exec
+INSERT INTO password_resets (id, email, user_id, emailed, expires_at)
+VALUES (@id, @email, sqlc.narg(user_id), @emailed, now() + sqlc.arg(lifetime)::interval);
+
+-- name: GetOpenPasswordReset :one
+SELECT email FROM password_resets
+WHERE id = @id AND user_id IS NOT NULL AND closed_at IS NULL AND expires_at > now();
+
+-- name: TakePasswordReset :one
+-- Of several people with the same link, only the first one gets a row.
+UPDATE password_resets SET closed_at = now()
+WHERE id = @id AND user_id IS NOT NULL AND closed_at IS NULL AND expires_at > now()
+RETURNING user_id, email;
+
+-- name: DeleteExpiredPasswordResets :execrows
+DELETE FROM password_resets WHERE expires_at <= now();

@@ -24,7 +24,7 @@ func (q *Queries) CountMembers(ctx context.Context, workspaceID uuid.UUID) (int6
 }
 
 const listMembers = `-- name: ListMembers :many
-SELECT m.id AS membership_id, u.id AS user_id, u.name, u.email, m.role, m.version, m.created_at AS joined_at, u.last_active_at
+SELECT m.id AS membership_id, u.id AS user_id, u.name, u.email, u.title, u.timezone, m.role, m.version, m.created_at AS joined_at, u.last_active_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = $1 AND m.id > $2::uuid
   AND ($3::text = '' OR m.role = $3::text)
@@ -46,6 +46,8 @@ type ListMembersRow struct {
 	UserID       uuid.UUID
 	Name         string
 	Email        string
+	Title        string
+	Timezone     string
 	Role         string
 	Version      int32
 	JoinedAt     time.Time
@@ -73,6 +75,8 @@ func (q *Queries) ListMembers(ctx context.Context, arg ListMembersParams) ([]Lis
 			&i.UserID,
 			&i.Name,
 			&i.Email,
+			&i.Title,
+			&i.Timezone,
 			&i.Role,
 			&i.Version,
 			&i.JoinedAt,

@@ -54,6 +54,23 @@ export function TextField(props: InputProps) {
   );
 }
 
+export function TextAreaField(props: FieldProps & Omit<ComponentProps<"textarea">, "id">) {
+  const { label, error, help, helpTone, ...area } = props;
+  return (
+    <Field label={label} error={error} help={help} helpTone={helpTone}>
+      {(control) => (
+        <div className="control flex w-full overflow-hidden" data-invalid={control["aria-invalid"]}>
+          <textarea
+            {...area}
+            {...control}
+            className="h-21 min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-[14px] leading-[21px] outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+      )}
+    </Field>
+  );
+}
+
 /** A password input with a button that shows what was typed. */
 export function PasswordField(props: Omit<InputProps, "prefix" | "type">) {
   const { label, error, help, helpTone, ...input } = props;

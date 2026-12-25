@@ -22,16 +22,18 @@ import (
 const usage = `Usage: pacetion <command>
 
 Commands:
-  serve [-worker=false]  serve the web app and API, and run background jobs
-  worker                 run background jobs only
-  migrate                prepare the database, then exit. Before an upgrade it makes a
-                         backup, and it puts the database back if the upgrade fails
+  serve [-worker=false]     serve the web app and API, and run background jobs
+  worker                    run background jobs only
+  migrate                   prepare the database, then exit. Before an upgrade it makes a
+                            backup, and it puts the database back if the upgrade fails
   backup [-every 24h] [-keep 7]
-                         write one backup, or one per interval and keep the newest
+                            write one backup, or one per interval and keep the newest
   restore [-replace] [-accept-other-key] <file>
-                         put a backup into an empty installation, or replace this one
-  openapi                print the API description, then exit
-  version                print the version, then exit
+                            put a backup into an empty installation, or replace this one
+  reset-password <email>    print a link with which this user can choose a new password
+  restore-workspace <slug>  bring back a workspace that was deleted in the last 90 days
+  openapi                   print the API description, then exit
+  version                   print the version, then exit
 `
 
 func main() {
@@ -50,6 +52,12 @@ func main() {
 }
 
 var errUsage = errors.New("usage")
+
+// commandArguments lists the commands that take an argument, and what it is.
+var commandArguments = map[string]string{
+	"reset-password":    "the email address of an account",
+	"restore-workspace": "the slug of a workspace, which is its part of the URL",
+}
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
@@ -91,7 +99,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return errUsage
 		}
 	}
-	if flags.NArg() > 0 {
+	argument, wanted := commandArguments[args[0]]
+	switch {
+	case wanted && flags.NArg() == 0:
+		fmt.Fprintf(stderr, "%s needs %s\n\n%s", args[0], argument, usage)
+		return errUsage
+	case wanted && flags.NArg() > 1:
+		fmt.Fprintf(stderr, "unexpected argument %q\n\n%s", flags.Arg(1), usage)
+		return errUsage
+	case !wanted && flags.NArg() > 0:
 		fmt.Fprintf(stderr, "unexpected argument %q\n\n%s", flags.Arg(0), usage)
 		return errUsage
 	}
@@ -118,6 +134,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runBackup(ctx, backupOpts, stdout)
 	case "restore":
 		return runRestore(ctx, restoreOpts, stdout, stderr)
+	case "reset-password":
+		return resetPassword(ctx, flags.Arg(0), stdout, stderr)
+	case "restore-workspace":
+		return restoreWorkspace(ctx, flags.Arg(0), stdout, stderr)
 	case "openapi":
 		return printOpenAPI(stdout)
 	case "version":

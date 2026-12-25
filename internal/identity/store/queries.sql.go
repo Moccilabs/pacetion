@@ -26,6 +26,56 @@ func (q *Queries) AddLoginAttempt(ctx context.Context, arg AddLoginAttemptParams
 	return err
 }
 
+const closePasswordResets = `-- name: ClosePasswordResets :exec
+UPDATE password_resets SET closed_at = now() WHERE email = $1 AND closed_at IS NULL
+`
+
+func (q *Queries) ClosePasswordResets(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, closePasswordResets, email)
+	return err
+}
+
+const countEmailedResets = `-- name: CountEmailedResets :one
+SELECT count(*) FROM password_resets
+WHERE email = $1 AND emailed AND created_at > now() - $2::interval
+`
+
+type CountEmailedResetsParams struct {
+	Email      string
+	TimeWindow time.Duration
+}
+
+func (q *Queries) CountEmailedResets(ctx context.Context, arg CountEmailedResetsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countEmailedResets, arg.Email, arg.TimeWindow)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createPasswordReset = `-- name: CreatePasswordReset :exec
+INSERT INTO password_resets (id, email, user_id, emailed, expires_at)
+VALUES ($1, $2, $3, $4, now() + $5::interval)
+`
+
+type CreatePasswordResetParams struct {
+	ID       uuid.UUID
+	Email    string
+	UserID   *uuid.UUID
+	Emailed  bool
+	Lifetime time.Duration
+}
+
+func (q *Queries) CreatePasswordReset(ctx context.Context, arg CreatePasswordResetParams) error {
+	_, err := q.db.Exec(ctx, createPasswordReset,
+		arg.ID,
+		arg.Email,
+		arg.UserID,
+		arg.Emailed,
+		arg.Lifetime,
+	)
+	return err
+}
+
 const createSession = `-- name: CreateSession :exec
 INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at)
 VALUES ($1, $2, $3, $4, now() + $5::interval)
@@ -74,6 +124,18 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 	return err
 }
 
+const deleteExpiredPasswordResets = `-- name: DeleteExpiredPasswordResets :execrows
+DELETE FROM password_resets WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredPasswordResets(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredPasswordResets)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= now()
 `
@@ -95,6 +157,15 @@ func (q *Queries) DeleteLoginAttempt(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const deleteLoginAttemptsOf = `-- name: DeleteLoginAttemptsOf :exec
+DELETE FROM login_attempts WHERE email = $1
+`
+
+func (q *Queries) DeleteLoginAttemptsOf(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, deleteLoginAttemptsOf, email)
+	return err
+}
+
 const deleteOldLoginAttempts = `-- name: DeleteOldLoginAttempts :execrows
 DELETE FROM login_attempts WHERE attempted_at <= now() - $1::interval
 `
@@ -107,13 +178,35 @@ func (q *Queries) DeleteOldLoginAttempts(ctx context.Context, timeWindow time.Du
 	return result.RowsAffected(), nil
 }
 
-const deleteSession = `-- name: DeleteSession :exec
-DELETE FROM sessions WHERE id = $1
+const deleteOtherSessions = `-- name: DeleteOtherSessions :exec
+DELETE FROM sessions WHERE user_id = $1 AND id <> $2::uuid
 `
 
-func (q *Queries) DeleteSession(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSession, id)
+type DeleteOtherSessionsParams struct {
+	UserID uuid.UUID
+	Kept   uuid.UUID
+}
+
+func (q *Queries) DeleteOtherSessions(ctx context.Context, arg DeleteOtherSessionsParams) error {
+	_, err := q.db.Exec(ctx, deleteOtherSessions, arg.UserID, arg.Kept)
 	return err
+}
+
+const deleteSession = `-- name: DeleteSession :execrows
+DELETE FROM sessions WHERE id = $1 AND user_id = $2
+`
+
+type DeleteSessionParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteSession(ctx context.Context, arg DeleteSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSession, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSetupToken = `-- name: DeleteSetupToken :exec
@@ -125,9 +218,22 @@ func (q *Queries) DeleteSetupToken(ctx context.Context) error {
 	return err
 }
 
+const getOpenPasswordReset = `-- name: GetOpenPasswordReset :one
+SELECT email FROM password_resets
+WHERE id = $1 AND user_id IS NOT NULL AND closed_at IS NULL AND expires_at > now()
+`
+
+func (q *Queries) GetOpenPasswordReset(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getOpenPasswordReset, id)
+	var email string
+	err := row.Scan(&email)
+	return email, err
+}
+
 const getSessionUser = `-- name: GetSessionUser :one
 SELECT u.id, u.is_instance_admin, s.id AS session_id,
-       (u.last_active_at IS NULL OR u.last_active_at <= now() - $1::interval)::boolean AS activity_due
+       (u.last_active_at IS NULL OR u.last_active_at <= now() - $1::interval)::boolean AS activity_due,
+       (s.last_used_at <= now() - $1::interval)::boolean AS session_due
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = $2 AND s.expires_at > now()
 `
@@ -142,6 +248,7 @@ type GetSessionUserRow struct {
 	IsInstanceAdmin bool
 	SessionID       uuid.UUID
 	ActivityDue     bool
+	SessionDue      bool
 }
 
 func (q *Queries) GetSessionUser(ctx context.Context, arg GetSessionUserParams) (GetSessionUserRow, error) {
@@ -152,6 +259,7 @@ func (q *Queries) GetSessionUser(ctx context.Context, arg GetSessionUserParams) 
 		&i.IsInstanceAdmin,
 		&i.SessionID,
 		&i.ActivityDue,
+		&i.SessionDue,
 	)
 	return i, err
 }
@@ -168,14 +276,18 @@ func (q *Queries) GetSetupToken(ctx context.Context) ([]byte, error) {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, is_instance_admin FROM users WHERE id = $1
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at FROM users WHERE id = $1
 `
 
 type GetUserRow struct {
-	ID              uuid.UUID
-	Name            string
-	Email           string
-	IsInstanceAdmin bool
+	ID                uuid.UUID
+	Name              string
+	Email             string
+	IsInstanceAdmin   bool
+	Title             string
+	Timezone          string
+	Theme             string
+	PasswordChangedAt time.Time
 }
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error) {
@@ -186,32 +298,27 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 		&i.Name,
 		&i.Email,
 		&i.IsInstanceAdmin,
+		&i.Title,
+		&i.Timezone,
+		&i.Theme,
+		&i.PasswordChangedAt,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, email, is_instance_admin, password_hash FROM users WHERE email = $1
+SELECT id, password_hash FROM users WHERE email = $1
 `
 
 type GetUserByEmailRow struct {
-	ID              uuid.UUID
-	Name            string
-	Email           string
-	IsInstanceAdmin bool
-	PasswordHash    string
+	ID           uuid.UUID
+	PasswordHash string
 }
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
 	row := q.db.QueryRow(ctx, getUserByEmail, email)
 	var i GetUserByEmailRow
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Email,
-		&i.IsInstanceAdmin,
-		&i.PasswordHash,
-	)
+	err := row.Scan(&i.ID, &i.PasswordHash)
 	return i, err
 }
 
@@ -224,6 +331,60 @@ func (q *Queries) HasUsers(ctx context.Context) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listSessions = `-- name: ListSessions :many
+SELECT id, user_agent, created_at, last_used_at FROM sessions
+WHERE user_id = $1 AND expires_at > now()
+  AND ($2::uuid = '00000000-0000-0000-0000-000000000000'
+       OR id < $2::uuid AND id <> $3::uuid)
+ORDER BY id = $3::uuid DESC, id DESC
+LIMIT $4::int
+`
+
+type ListSessionsParams struct {
+	UserID  uuid.UUID
+	Before  uuid.UUID
+	Current uuid.UUID
+	MaxRows int32
+}
+
+type ListSessionsRow struct {
+	ID         uuid.UUID
+	UserAgent  string
+	CreatedAt  time.Time
+	LastUsedAt time.Time
+}
+
+// The first page starts with the current session, and the later ones leave it out.
+func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]ListSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listSessions,
+		arg.UserID,
+		arg.Before,
+		arg.Current,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionsRow
+	for rows.Next() {
+		var i ListSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserAgent,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listUserIDsByEmail = `-- name: ListUserIDsByEmail :many
@@ -294,6 +455,40 @@ func (q *Queries) LockLoginAttempts(ctx context.Context, email string) error {
 	return err
 }
 
+const lockPassword = `-- name: LockPassword :one
+SELECT password_hash FROM users WHERE id = $1 FOR SHARE
+`
+
+// Whoever signs in with a password and whoever changes it take turns. FOR SHARE lets
+// several people sign in at once.
+func (q *Queries) LockPassword(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockPassword, id)
+	var password_hash string
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
+const lockPasswordForChange = `-- name: LockPasswordForChange :one
+SELECT password_hash FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockPasswordForChange(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockPasswordForChange, id)
+	var password_hash string
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
+const lockPasswordResets = `-- name: LockPasswordResets :exec
+SELECT pg_advisory_xact_lock(hashtext('pacetion.password_reset'), hashtext($1::text))
+`
+
+// Requests for one address take turns, so that they cannot pass the limit together.
+func (q *Queries) LockPasswordResets(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, lockPasswordResets, email)
+	return err
+}
+
 const lockSetup = `-- name: LockSetup :exec
 SELECT pg_advisory_xact_lock(hashtext('pacetion.setup'))
 `
@@ -344,6 +539,35 @@ func (q *Queries) RecordActivity(ctx context.Context, arg RecordActivityParams) 
 	return err
 }
 
+const recordSessionUse = `-- name: RecordSessionUse :exec
+UPDATE sessions SET last_used_at = now()
+WHERE id = $1 AND last_used_at <= now() - $2::interval
+`
+
+type RecordSessionUseParams struct {
+	ID               uuid.UUID
+	ActivityInterval time.Duration
+}
+
+func (q *Queries) RecordSessionUse(ctx context.Context, arg RecordSessionUseParams) error {
+	_, err := q.db.Exec(ctx, recordSessionUse, arg.ID, arg.ActivityInterval)
+	return err
+}
+
+const setPassword = `-- name: SetPassword :exec
+UPDATE users SET password_hash = $1, password_changed_at = now(), updated_at = now() WHERE id = $2
+`
+
+type SetPasswordParams struct {
+	PasswordHash string
+	ID           uuid.UUID
+}
+
+func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) error {
+	_, err := q.db.Exec(ctx, setPassword, arg.PasswordHash, arg.ID)
+	return err
+}
+
 const setSetupToken = `-- name: SetSetupToken :exec
 INSERT INTO instance_setup (token_hash) VALUES ($1)
 ON CONFLICT (singleton) DO UPDATE SET token_hash = excluded.token_hash, created_at = now()
@@ -352,4 +576,52 @@ ON CONFLICT (singleton) DO UPDATE SET token_hash = excluded.token_hash, created_
 func (q *Queries) SetSetupToken(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.Exec(ctx, setSetupToken, tokenHash)
 	return err
+}
+
+const takePasswordReset = `-- name: TakePasswordReset :one
+UPDATE password_resets SET closed_at = now()
+WHERE id = $1 AND user_id IS NOT NULL AND closed_at IS NULL AND expires_at > now()
+RETURNING user_id, email
+`
+
+type TakePasswordResetRow struct {
+	UserID *uuid.UUID
+	Email  string
+}
+
+// Of several people with the same link, only the first one gets a row.
+func (q *Queries) TakePasswordReset(ctx context.Context, id uuid.UUID) (TakePasswordResetRow, error) {
+	row := q.db.QueryRow(ctx, takePasswordReset, id)
+	var i TakePasswordResetRow
+	err := row.Scan(&i.UserID, &i.Email)
+	return i, err
+}
+
+const updateUser = `-- name: UpdateUser :execrows
+UPDATE users SET name = coalesce($1, name), title = coalesce($2, title),
+    timezone = coalesce($3, timezone), theme = coalesce($4, theme), updated_at = now()
+WHERE id = $5
+`
+
+type UpdateUserParams struct {
+	Name     *string
+	Title    *string
+	Timezone *string
+	Theme    *string
+	ID       uuid.UUID
+}
+
+// Leaves out what is NULL.
+func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUser,
+		arg.Name,
+		arg.Title,
+		arg.Timezone,
+		arg.Theme,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
