@@ -11,11 +11,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/dbtest"
+	"github.com/Moccilabs/pacetion/internal/platform/event"
 )
 
 // inTime is how soon an open page has to learn of a change (E02-REQ-23).
@@ -28,7 +32,8 @@ type message struct {
 	body map[string]any
 }
 
-// follow opens a stream like a browser does, and returns once it is connected.
+// follow opens a stream like a browser does, and returns once it is connected. Signals of what
+// happened before can still arrive then, so it sends one more and drops everything up to that.
 func (c *client) follow(query ...string) <-chan message {
 	c.t.Helper()
 	ctx, cancel := context.WithCancel(c.t.Context())
@@ -51,7 +56,11 @@ func (c *client) follow(query ...string) <-chan message {
 	for lines.Scan() && lines.Text() != "" { // the first comment
 	}
 	messages := make(chan message, 1000)
+	last, caughtUp := uuid.NewString(), make(chan struct{})
 	go func() {
+		reached := sync.OnceFunc(func() { close(caughtUp) })
+		defer reached()
+		isOld := true
 		defer res.Body.Close()
 		defer close(messages)
 		m := message{name: "message"}
@@ -64,13 +73,23 @@ func (c *client) follow(query ...string) <-chan message {
 				m.raw = value
 				_ = json.Unmarshal([]byte(value), &m.body)
 			case "":
-				if m.raw != "" {
+				isMarker := m.body["id"] == any(uuid.Nil.String()) // of this stream or another one
+				if m.raw != "" && !isMarker && (!isOld || m.name != "signal") {
 					messages <- m
+				}
+				if isMarker && m.body["subject_id"] == any(last) {
+					isOld = false
+					reached()
 				}
 				m = message{name: "message"}
 			}
 		}
 	}()
+	if _, err := c.owner.Exec(ctx, `SELECT pg_notify($1, json_build_object('workspace_id', id, 'type', $2::text, 'subject_id', $3::text)::text)
+		FROM workspaces WHERE slug = 'acme'`, event.Channel, event.WorkspaceUpdated, last); err != nil {
+		c.t.Fatal(err)
+	}
+	<-caughtUp
 	return messages
 }
 
