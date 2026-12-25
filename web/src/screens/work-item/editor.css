@@ -1,0 +1,79 @@
+/* The text looks as it does for reading, see blocks.tsx. The rules of the editor are not in a layer. */
+.pacetion-editor.bn-editor {
+  padding-inline: 14px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--foreground);
+  caret-color: var(--foreground);
+}
+.pacetion-editor .bn-block-outer {
+  line-height: 22px;
+}
+.pacetion-editor .bn-block-content {
+  padding: 5px 0;
+}
+.pacetion-editor .bn-block-content[data-content-type="heading"] {
+  --level: 20px;
+  padding-top: 13px;
+  line-height: 28px;
+}
+.pacetion-editor .bn-block-content[data-content-type="heading"][data-level="2"] {
+  --level: 17px;
+  line-height: 24px;
+}
+.pacetion-editor .bn-block-content[data-content-type="heading"][data-level="3"] {
+  --level: 15px;
+  line-height: 20px;
+}
+.pacetion-editor .bn-block-content[data-content-type="heading"] :is(h1, h2, h3) {
+  font-size: inherit;
+  font-weight: 600;
+}
+.pacetion-editor .bn-block-content[data-content-type$="ListItem"] {
+  color: var(--muted-foreground);
+}
+.pacetion-editor .bn-block-content[data-content-type="checkListItem"] input {
+  accent-color: var(--primary);
+}
+.pacetion-editor .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
+  text-decoration: none;
+}
+.pacetion-editor [data-content-type="quote"] blockquote {
+  border-color: var(--border);
+  color: var(--muted-foreground);
+}
+.pacetion-editor .bn-block-content[data-content-type="codeBlock"] {
+  margin: 5px 0;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--foreground);
+}
+.pacetion-editor .bn-block-content[data-content-type="codeBlock"] > pre {
+  padding: 12px 14px;
+  font-family: var(--font-mono), monospace;
+  font-size: 13px;
+  line-height: 20px;
+}
+/* It would choose colors for a language, which nothing here shows. */
+.pacetion-editor .bn-block-content[data-content-type="codeBlock"] select {
+  display: none;
+}
+.pacetion-editor .bn-inline-content :not(pre) > code,
+.pacetion-editor .bn-inline-content > code {
+  border-radius: 4px;
+  background: var(--muted);
+  padding: 2px 4px;
+  font-family: var(--font-mono), monospace;
+  font-size: 13px;
+}
+.pacetion-editor .bn-inline-content strong {
+  font-weight: 600;
+}
+.pacetion-editor .bn-inline-content a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.pacetion-editor .bn-inline-content a:focus-visible {
+  outline-offset: 0;
+}

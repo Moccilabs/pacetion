@@ -1,0 +1,145 @@
+import { type Block, isLink, type Inline, type StyledText } from "@pacetion/editor-schema";
+import { Fragment, type ReactNode } from "react";
+import { Checkbox } from "../../components/field";
+
+/**
+ * A formatted text for reading. It is made of the blocks that this version knows, never of HTML,
+ * and needs nothing of the editor.
+ */
+export function Blocks({ blocks }: { blocks: Block[] }) {
+  return runs(blocks).map((run) => <Run key={run[0]!.id} blocks={run} />);
+}
+
+/** Puts the neighbors together that are one list. */
+function runs(blocks: Block[]): Block[][] {
+  const found: Block[][] = [];
+  for (const block of blocks) {
+    const last = found.at(-1);
+    if (last && last[0]!.type === block.type && isListItem(block)) last.push(block);
+    else found.push([block]);
+  }
+  return found;
+}
+
+const isListItem = ({ type }: Block) => type === "bulletListItem" || type === "numberedListItem" || type === "checkListItem";
+
+const list = "flex flex-col gap-2.5 leading-[21px] text-muted-foreground";
+const inside = "mt-2.5 flex flex-col gap-2.5";
+
+function Run({ blocks }: { blocks: Block[] }): ReactNode {
+  const block = blocks[0]!;
+  const children = block.children.length > 0 && (
+    <div className="flex flex-col gap-2.5 pl-6">
+      <Blocks blocks={block.children} />
+    </div>
+  );
+  switch (block.type) {
+    case "bulletListItem":
+      return <ul className={`${list} list-disc pl-4`}>{blocks.map(listItem)}</ul>;
+    case "numberedListItem":
+      return (
+        <ol start={block.props.start ?? 1} className={`${list} list-decimal pl-6`}>
+          {blocks.map(listItem)}
+        </ol>
+      );
+    case "checkListItem":
+      return (
+        <ul className={list}>
+          {blocks.map((item) => (
+            <li key={item.id}>
+              <Checkbox
+                label={<Text content={item.content} />}
+                checked={item.type === "checkListItem" && item.props.checked}
+                disabled
+                className="items-start! text-[14px]! *:first:mt-[2.5px] [&_input]:opacity-100!"
+              />
+              {item.children.length > 0 && (
+                <div className={`${inside} pl-6`}>
+                  <Blocks blocks={item.children} />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      );
+    case "heading": {
+      // The title of the page and the names of its parts come before them.
+      const Heading = (["h3", "h4", "h5"] as const)[block.props.level - 1]!;
+      return (
+        <>
+          <Heading className={`font-semibold not-first:mt-2 ${["text-[20px] leading-7 tracking-[-0.3px]", "text-[17px] leading-6 tracking-[-0.2px]", "text-[15px]"][block.props.level - 1]}`}>
+            <Text content={block.content} />
+          </Heading>
+          {children}
+        </>
+      );
+    }
+    case "quote":
+      return (
+        <>
+          <blockquote className="border-l-2 border-border pl-3.5 text-muted-foreground">
+            <Text content={block.content} />
+          </blockquote>
+          {children}
+        </>
+      );
+    case "codeBlock":
+      return (
+        <>
+          <pre className="overflow-x-auto rounded-lg border border-border bg-muted px-3.5 py-3 font-mono text-[13px] leading-5">
+            <code>{block.content.map(({ text }) => text).join("")}</code>
+          </pre>
+          {children}
+        </>
+      );
+    case "paragraph":
+      return (
+        <>
+          <p className="min-h-[22px]">
+            <Text content={block.content} />
+          </p>
+          {children}
+        </>
+      );
+    default:
+      return null; // a newer version wrote it
+  }
+}
+
+const listItem = (item: Block) => (
+  <li key={item.id}>
+    <Text content={item.content} />
+    {item.children.length > 0 && (
+      <div className={inside}>
+        <Blocks blocks={item.children} />
+      </div>
+    )}
+  </li>
+);
+
+/** Parts of a text have nothing but their place. */
+const Text = ({ content }: { content: Inline[] }) => (
+  <span className="whitespace-pre-wrap">
+    {content.map((part, n) => {
+      if (part.type === "text") return <Fragment key={n}>{styled(part)}</Fragment>;
+      const texts = part.content.map((text, m) => <Fragment key={m}>{styled(text)}</Fragment>);
+      return isLink(part.href) ? (
+        <a key={n} href={part.href} target="_blank" rel="noopener noreferrer nofollow" className="rounded-[2px] text-info underline underline-offset-2">
+          {texts}
+        </a>
+      ) : (
+        <Fragment key={n}>{texts}</Fragment>
+      );
+    })}
+  </span>
+);
+
+function styled({ text, styles }: StyledText): ReactNode {
+  let node: ReactNode = text;
+  if (styles.code) node = <code className="rounded-[4px] bg-muted px-1 py-0.5 font-mono text-[13px]">{node}</code>;
+  if (styles.bold) node = <strong className="font-semibold">{node}</strong>;
+  if (styles.italic) node = <em>{node}</em>;
+  if (styles.underline) node = <u>{node}</u>;
+  if (styles.strike) node = <s>{node}</s>;
+  return node;
+}

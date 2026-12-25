@@ -235,6 +235,12 @@ export const useProjectPeople = (slug: string, project: string) => useAllPages(u
 type GroupQuery = NonNullable<operations["list-work-item-groups"]["parameters"]["query"]>;
 type ListQuery = NonNullable<operations["list-work-items"]["parameters"]["query"]>;
 
+/** All sub-tasks of a work item, the oldest first. */
+export function useSubTasks(slug: string, project: string, parent: string) {
+  const { items, ...rest } = useAllPages(useInfiniteQuery(workItemsQuery(slug, project, { parent, sort: "created", limit: 100 })));
+  return { items: items.toReversed(), ...rest };
+}
+
 /** Everything about the work items of a workspace, or of one project. */
 export const workItemsKey = (slug: string, ...project: [] | [string] | [string, "list"]) => ["workspaces", "work-items", slug, ...project];
 
@@ -254,6 +260,74 @@ export const workItemsQuery = (slug: string, project: string, query: Omit<ListQu
     },
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** What the page of a work item shows about it. Without an ID: the pages of all of them. */
+export const workItemKey = (slug: string, ...id: [] | [string]) => ["workspaces", "work-item", slug, ...id];
+
+/** Its key begins like this, whatever the code is. */
+export const workItemDetailsKey = (slug: string) => [...workItemKey(slug), "details"];
+
+/** `item` is any code that the work item has or had. */
+export const workItemDetailsQuery = (slug: string, item: string) =>
+  queryOptions({
+    queryKey: [...workItemDetailsKey(slug), item],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/details", { params: { path: { slug, item } }, signal })).data!,
+  });
+
+const workItemLinksQuery = (slug: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: [...workItemKey(slug, id), "links"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/links", { params: { path: { slug, item: id }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All work items that one is linked to. */
+export const useWorkItemLinks = (slug: string, id: string) => useAllPages(useInfiniteQuery(workItemLinksQuery(slug, id)));
+
+type NeighborQuery = NonNullable<operations["get-work-item-neighbors"]["parameters"]["query"]>;
+
+/** The place of a work item in a list, and the ones before and after it. */
+export const neighborsQuery = (slug: string, id: string, query: NeighborQuery) =>
+  queryOptions({
+    queryKey: [...workItemKey(slug, id), "neighbors", query],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/neighbors", { params: { path: { slug, item: id }, query }, signal })).data!,
+  });
+
+export type ActivityFilter = "all" | "comments" | "history";
+
+/** Comments and changes, the newest first. */
+export const activityQuery = (slug: string, id: string, show: ActivityFilter) =>
+  infiniteQueryOptions({
+    queryKey: [...workItemKey(slug, id), "activity", show],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { show, limit: 30, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/activity", { params: { path: { slug, item: id }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** The work items that a code or a part of a title leads to, in one project or in every one that the user sees. */
+export const foundWorkItemsQuery = (slug: string, search: string, project?: string) =>
+  queryOptions({
+    queryKey: [...workItemKey(slug), "found", project, search],
+    queryFn: async ({ signal }) => {
+      const query = { search, limit: 10, ...(project && { project }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/work-items/search", { params: { path: { slug }, query }, signal })).data!.items;
+    },
+  });
+
+/** The description of a work item. */
+export const descriptionQuery = (slug: string, id: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "documents", slug, "work_item", id],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}", { params: { path: { slug, owner_type: "work_item", owner_id: id } }, signal })).data!,
   });
 
 /** One import, until it has ended as it changes on the server. */

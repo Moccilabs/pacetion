@@ -12,7 +12,8 @@ export default defineConfig({
     // Lists the licenses of everything in the bundle.
     license: { fileName: "licenses.md" },
   },
-  server: { proxy: { "/api": server } },
+  // packages/ is next to this folder.
+  server: { proxy: { "/api": server }, fs: { allow: [".."] } },
   // `make check` runs these next to the Go tests, which can keep every core busy.
   test: { environment: "jsdom", setupFiles: "src/test/setup.ts", restoreMocks: true, testTimeout: 15_000 },
 });

@@ -80,6 +80,16 @@ func (Directory) StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projec
 	return names, err
 }
 
+// LabelNames returns the names of labels.
+func (Directory) LabelNames(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListLabelNames(ctx, store.ListLabelNamesParams{WorkspaceID: workspaceID, Ids: ids})
+	names := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, err
+}
+
 // LabelsByName finds labels, whatever the case of the names. Names without a label are
 // missing in ids. A name that both groups have stands for the label of the group area,
 // because a work item can have several of those. groups has the group of every label in ids.

@@ -1,6 +1,7 @@
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { type ComponentProps, useEffect, useState } from "react";
 import { Button } from "./button";
+import { Icon, type IconSvgElement } from "./icon";
 
 /** Browsers offer the clipboard only on https and localhost, so plain http uses the old way. */
 async function copyText(text: string) {
@@ -16,6 +17,17 @@ async function copyText(text: string) {
   if (!copied) throw new Error("the browser refused to copy");
 }
 
+/** Copies when it is asked to, and says for a moment how that went. */
+export function useCopy() {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = setTimeout(() => setState("idle"), 2_000);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return { state, copy: (text: string) => void copyText(text).then(() => setState("copied"), () => setState("failed")) };
+}
+
 type CopyButtonProps = {
   text: string;
   /** Completes "Copy link for …" when a page has more than one. */
@@ -24,12 +36,7 @@ type CopyButtonProps = {
 } & Pick<ComponentProps<typeof Button>, "size">;
 
 export function CopyLinkButton({ text, subject, plain = false, size }: CopyButtonProps) {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 2_000);
-    return () => clearTimeout(timer);
-  }, [state]);
+  const { state, copy } = useCopy();
   const label = { idle: "Copy link", copied: "Copied", failed: "Couldn't copy" }[state];
   return (
     <Button
@@ -37,10 +44,31 @@ export function CopyLinkButton({ text, subject, plain = false, size }: CopyButto
       {...(size && { size })}
       {...(!plain && { icon: state === "copied" ? Tick02Icon : Copy01Icon })}
       aria-label={subject && `${label} for ${subject}`}
-      onClick={() => copyText(text).then(() => setState("copied"), () => setState("failed"))}
+      onClick={() => copy(text)}
     >
       <span aria-live="polite">{label}</span>
     </Button>
+  );
+}
+
+/** The same as an icon, for a bar with little room. */
+export function CopyLinkIcon({ text, icon }: { text: string; icon: IconSvgElement }) {
+  const { state, copy } = useCopy();
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Copy link"
+        title="Copy link"
+        onClick={() => copy(text)}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+      >
+        <Icon icon={state === "copied" ? Tick02Icon : icon} />
+      </button>
+      <span aria-live="polite" className="sr-only">
+        {{ idle: "", copied: "Link copied", failed: "Couldn't copy the link" }[state]}
+      </span>
+    </>
   );
 }
 

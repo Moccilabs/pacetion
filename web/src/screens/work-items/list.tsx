@@ -42,6 +42,7 @@ import {
   priorities,
   searchOf,
   today,
+  useListOf,
   type View,
   viewOf,
 } from "./view";
@@ -72,6 +73,7 @@ export function WorkItemsScreen({ user, workspace, project, search }: ScreenProp
 function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search"> & { view: View }) {
   const { slug } = workspace;
   const place = useMemo(() => ({ slug, project: project.id }), [slug, project.id]);
+  const list = useListOf(view);
   const navigate = useNavigate();
   const openNew = useNewWorkItem();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -168,6 +170,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
         <Board
           place={place}
           view={view}
+          list={list}
           statuses={statusList}
           groups={groups.data?.groups}
           countedAt={countedAt}
@@ -217,6 +220,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
                     key={`${view.group} ${key}`}
                     place={place}
                     view={view}
+                    list={list}
                     id={key}
                     {...heading}
                     count={count}

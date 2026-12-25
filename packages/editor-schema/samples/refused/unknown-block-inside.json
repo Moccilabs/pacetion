@@ -1,0 +1,37 @@
+[
+  {
+    "id": "block-20",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "x",
+        "styles": {}
+      }
+    ],
+    "children": [
+      {
+        "id": "block-19",
+        "type": "table",
+        "props": {
+          "textColor": "default",
+          "backgroundColor": "default",
+          "textAlignment": "left"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "x",
+            "styles": {}
+          }
+        ],
+        "children": []
+      }
+    ]
+  }
+]

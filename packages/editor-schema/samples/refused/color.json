@@ -1,0 +1,19 @@
+[
+  {
+    "id": "block-27",
+    "type": "paragraph",
+    "props": {
+      "textColor": "red;background:url(https://example.com)",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "x",
+        "styles": {}
+      }
+    ],
+    "children": []
+  }
+]

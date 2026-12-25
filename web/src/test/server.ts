@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { Instance, Invite, Label, Member, Session, User, Workspace } from "../api/client";
 import { answerProjects, type FakeProject } from "./projects";
+import type { Page } from "./work-item-page";
 import type { FakeWorkItem } from "./work-items";
 
 export type Answer = { status?: number; body?: unknown };
@@ -73,7 +74,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[] } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; pages?: Record<string, Page> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -85,6 +86,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     projects: initial.projects ?? [],
     labels: initial.labels ?? [],
     workItems: initial.workItems ?? [],
+    pages: initial.pages ?? {},
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];
   const signedIn = (answer: () => Answer) => () => (state.user ? answer() : problem(401, "unauthenticated"));

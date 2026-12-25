@@ -31,7 +31,7 @@ check:
 # Without the ee tag: the core has to work on its own (AD-7). This also checks
 # table policies, module boundaries, openapi.yaml and Go dependency licenses.
 check-go: test
-	@test -z "$$(gofmt -l cmd ee internal migrations web/*.go)" || { gofmt -l cmd ee internal migrations web/*.go; echo "run gofmt -w on these files"; exit 1; }
+	@test -z "$$(gofmt -l cmd ee internal migrations packages web/*.go)" || { gofmt -l cmd ee internal migrations packages web/*.go; echo "run gofmt -w on these files"; exit 1; }
 	go vet ./...
 
 check-ee:

@@ -1,6 +1,7 @@
 import type { NewWorkItem, Priority, WorkItem } from "../api/client";
 import type { FakeProject, State } from "./projects";
 import { type Answer, problem } from "./server";
+import { withCounts } from "./work-item-page";
 
 /** `project` is its ID. */
 export type FakeWorkItem = WorkItem & { project: string; archived: boolean };
@@ -13,6 +14,9 @@ export const workItem = (code: string, title: string, fields: Partial<FakeWorkIt
   status_id: "backlog",
   priority: "none",
   label_ids: [],
+  comment_count: 0,
+  sub_task_count: 0,
+  done_sub_task_count: 0,
   version: 1,
   created_at: "2026-12-25T00:00:00Z",
   updated_at: "2026-12-25T00:00:00Z",
@@ -24,10 +28,10 @@ export const workItem = (code: string, title: string, fields: Partial<FakeWorkIt
 
 const priorities: Priority[] = ["urgent", "high", "medium", "low", "none"];
 
-type Fields = Partial<Pick<WorkItem, "title" | "status_id" | "priority" | "label_ids">> & { assignee_id?: string | null; due_date?: string | null };
+type Fields = Partial<Pick<WorkItem, "title" | "status_id" | "priority" | "label_ids">> & { [Name in "assignee_id" | "due_date" | "parent_id"]?: string | null } & { estimate?: number | null };
 
 /** Changes the item if nobody else did before, and counts the change. */
-function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_date: due, ...fields }: Fields) {
+function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_date: due, estimate, parent_id: parent, ...fields }: Fields) {
   Object.assign(item, fields, { version: item.version + 1 });
   if (assignee !== undefined) {
     const person = state.members.find((m) => m.user_id === assignee);
@@ -38,6 +42,14 @@ function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_d
   if (due !== undefined) {
     delete item.due_date;
     if (due) item.due_date = due;
+  }
+  if (estimate !== undefined) {
+    delete item.estimate;
+    if (estimate !== null) item.estimate = estimate;
+  }
+  if (parent !== undefined) {
+    delete item.parent_id;
+    if (parent) item.parent_id = parent;
   }
 }
 
@@ -106,6 +118,7 @@ function filtered(state: State, project: FakeProject, { searchParams }: URL): Fa
     (item) =>
       item.project === project.id &&
       !item.archived &&
+      (!searchParams.has("parent") || item.parent_id === searchParams.get("parent")) &&
       some("status", item.status_id) &&
       some("priority", item.priority) &&
       some("assignee", item.assignee?.user_id ?? "none") &&
@@ -123,12 +136,13 @@ function list(state: State, project: FakeProject, url: URL): Answer {
   const found = filtered(state, project, url).filter((item) => !group || keysOf(item, url.searchParams.get("group_by")).includes(group));
   const sorted = found.toSorted((a, b) => {
     if (url.searchParams.get("sort") === "manual") return 0;
+    if (url.searchParams.get("sort") === "created") return state.workItems.indexOf(b) - state.workItems.indexOf(a);
     if (url.searchParams.get("sort") === "priority") return priorities.indexOf(a.priority) - priorities.indexOf(b.priority);
     return (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
   });
   const from = Number(url.searchParams.get("cursor") ?? 0);
   const to = from + Number(url.searchParams.get("limit") ?? 50);
-  return { body: { items: sorted.slice(from, to), ...(to < sorted.length && { next_cursor: String(to) }) } };
+  return { body: { items: sorted.slice(from, to).map((item) => withCounts(state, item)), ...(to < sorted.length && { next_cursor: String(to) }) } };
 }
 
 function groups(state: State, project: FakeProject, url: URL): Answer {

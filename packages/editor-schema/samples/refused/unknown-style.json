@@ -1,0 +1,21 @@
+[
+  {
+    "id": "block-22",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "x",
+        "styles": {
+          "onclick": "alert(1)"
+        }
+      }
+    ],
+    "children": []
+  }
+]

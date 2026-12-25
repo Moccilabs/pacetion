@@ -1,0 +1,19 @@
+[
+  {
+    "id": "block-24",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "html",
+        "text": "<img src=x onerror=alert(1)>",
+        "styles": {}
+      }
+    ],
+    "children": []
+  }
+]

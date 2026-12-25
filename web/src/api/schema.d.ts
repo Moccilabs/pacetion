@@ -375,6 +375,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/comments/{comment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a comment
+         * @description Only for whoever wrote it. Its text is gone for good.
+         */
+        delete: operations["delete-comment"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a comment
+         * @description Only for whoever wrote it. If it has been changed since `version`, the answer is 409 with the code `version_conflict`, and `current` is the comment as it is now.
+         */
+        patch: operations["update-comment"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a formatted text
+         * @description For everyone who sees what it belongs to.
+         */
+        get: operations["get-document"];
+        /**
+         * Save a formatted text
+         * @description For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` gets 409 with the code `editor_outdated`: load the page again.
+         */
+        put: operations["save-document"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/events": {
         parameters: {
             query?: never;
@@ -1106,6 +1154,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find work items in all projects
+         * @description In the projects that the signed-in user may see. One with exactly this code comes first, then the ones that changed last.
+         */
+        get: operations["search-work-items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/work-items/{item}": {
         parameters: {
             query?: never;
@@ -1125,6 +1193,110 @@ export interface paths {
          * @description For everyone who sees the project. Fields that are missing stay as they are. If someone else has changed one of the same fields since `version`, the answer is 409 with the code `version_conflict`, and `current` is the work item as it is now. Changes of other fields are no conflict.
          */
         patch: operations["update-work-item"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/{item}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the comments and changes of a work item
+         * @description The latest first. Changes that name another work item are missing when the signed-in user may not see that one. When somebody saves the description several times with less than ten minutes between them, only the last time is listed.
+         */
+        get: operations["list-work-item-activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/{item}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Comment on a work item
+         * @description For everyone who sees the project.
+         */
+        post: operations["create-comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/{item}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get what the page of a work item shows
+         * @description Also for an archived work item, as long as it can be restored. Its description is a document of its own; sub-tasks, links and activity are lists of their own.
+         */
+        get: operations["get-work-item-details"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/{item}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the work items that one is linked to
+         * @description Only those that the signed-in user may see.
+         */
+        get: operations["list-work-item-links"];
+        put?: never;
+        /**
+         * Link two work items
+         * @description For everyone who sees both. The link shows on both, and linking them again changes nothing.
+         */
+        post: operations["link-work-item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/work-items/{item}/links/{other}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove the link between two work items
+         * @description For everyone who sees both. It disappears from both.
+         */
+        delete: operations["unlink-work-item"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/workspaces/{slug}/work-items/{item}/move": {
@@ -1147,6 +1319,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/{item}/neighbors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find the work items before and after one in a list
+         * @description The list has the filters of list-work-items, the groups of list-work-item-groups one after the other, and the order in them.
+         */
+        get: operations["get-work-item-neighbors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1163,13 +1355,121 @@ export interface components {
             /** @description A job title. Empty removes it. */
             title?: string;
         };
+        ActivityBody: {
+            /** @description Missing when the account is gone, or when the system did it. */
+            actor?: components["schemas"]["PersonBody"];
+            /** Format: date-time */
+            at: string;
+            /** @description Only for work_item.updated. */
+            changes?: components["schemas"]["FieldChangeBody"][];
+            /** @description Only for the type comment. */
+            comment?: components["schemas"]["ActivityCommentBody"];
+            id: string;
+            /** @description Whether an import did it. */
+            imported?: boolean;
+            /**
+             * @description comment, or the type of an event. Clients leave out types they do not know.
+             * @example work_item.updated
+             */
+            type: string;
+            /** @description The sub-task or the linked work item that it is about. */
+            work_item?: components["schemas"]["NamedWorkItemBody"];
+        };
+        ActivityCommentBody: {
+            /** @description Missing when the account is gone. */
+            author?: components["schemas"]["PersonBody"];
+            /** @description Plain text. <@ID of a person> stands for someone in mentions. */
+            body: string;
+            /** @description Whether the signed-in user may change and delete it. */
+            can_edit: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Missing when it is as it was sent.
+             */
+            edited_at?: string;
+            id: string;
+            /** @description The people in the text, with the names that they have now. */
+            mentions: components["schemas"]["PersonBody"][];
+            /**
+             * Format: int32
+             * @description Send it along when you change the comment.
+             */
+            version: number;
+        };
+        ActivityListBody: {
+            items: components["schemas"]["ActivityBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
         ArchiveBody: {
             /** @description The name of the workspace, as confirmation. */
             name: string;
         };
+        CommentBody: {
+            /** @description Missing when the account is gone. */
+            author?: components["schemas"]["ItemPersonBody"];
+            /** @description Plain text. <@ID of a person> stands for someone in mentions. */
+            body: string;
+            /** @description Whether the signed-in user may change and delete it. */
+            can_edit: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Missing when it is as it was sent.
+             */
+            edited_at?: string;
+            id: string;
+            /** @description The people in the text, with the names that they have now. */
+            mentions: components["schemas"]["ItemPersonBody"][];
+            /**
+             * Format: int32
+             * @description Send it along when you change the comment.
+             */
+            version: number;
+        };
+        CommentText: {
+            /** @description Plain text. Write <@ID of a person> to mention someone who can see the project. */
+            body: string;
+        };
         CreatedInvitesBody: {
             /** @description In the order of the request. */
             items: components["schemas"]["InviteBody"][];
+        };
+        DocumentBody: {
+            /** @description BlockNote blocks, as packages/editor-schema/schema.json describes them. */
+            content: unknown[];
+            /**
+             * Format: int32
+             * @description The version of the editor schema that the text was written with. A client with an older one shows the text and does not change it.
+             */
+            schema_version: number;
+            /**
+             * Format: date-time
+             * @description Missing as long as nobody has written anything.
+             */
+            updated_at?: string;
+            /** @description Whoever saved it last. Missing for a text from when the thing was created, and when the account is gone. */
+            updated_by?: components["schemas"]["EditorBody"];
+            /**
+             * Format: int32
+             * @description Send it along when you save the text. It is 0 as long as nobody has written anything.
+             */
+            version: number;
+        };
+        EditorBody: {
+            name: string;
+            user_id: string;
+        };
+        FieldChangeBody: {
+            /** @enum {string} */
+            field: "title" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate" | "parent";
+            /** @description The value before, with the names from then. Empty for none, several for labels. */
+            from: string[];
+            /** @description The value after. */
+            to: string[];
         };
         FieldProblem: {
             /** @example body.email */
@@ -1178,6 +1478,9 @@ export interface components {
         };
         ForgotPasswordBody: {
             email: string;
+        };
+        FoundWorkItemsOutputBody: {
+            items: components["schemas"]["WorkItemRefBody"][];
         };
         HeartbeatBody: Record<string, never>;
         ImportAssigneeBody: {
@@ -1424,6 +1727,12 @@ export interface components {
             name: string;
             user_id: string;
         };
+        ItemProjectBody: {
+            id: string;
+            /** @example WEB */
+            identifier: string;
+            name: string;
+        };
         JoinLinkBody: {
             /** Format: date-time */
             expires_at: string;
@@ -1505,6 +1814,13 @@ export interface components {
             name: string;
             user_id: string;
         };
+        LinkInputBody: {
+            /**
+             * @description The ID or the code of the other work item, also of another project.
+             * @example API-3
+             */
+            item: string;
+        };
         ListedImportBody: {
             /**
              * Format: int32
@@ -1548,10 +1864,17 @@ export interface components {
             can_archive: boolean;
             /** @example WEB-12 */
             code: string;
+            /** Format: int32 */
+            comment_count: number;
             /** Format: date-time */
             created_at: string;
             /** @description Missing when the account is gone. */
             created_by?: components["schemas"]["PersonBody"];
+            /**
+             * Format: int32
+             * @description How many of the sub-tasks have a status that means done.
+             */
+            done_sub_task_count: number;
             /**
              * Format: date
              * @example 2026-11-12
@@ -1564,9 +1887,13 @@ export interface components {
             estimate?: number;
             id: string;
             label_ids: string[];
+            /** @description The work item that this one is a sub-task of. That one may be archived. */
+            parent_id?: string;
             /** @enum {string} */
             priority: "none" | "low" | "medium" | "high" | "urgent";
             status_id: string;
+            /** Format: int32 */
+            sub_task_count: number;
             title: string;
             /** Format: date-time */
             updated_at: string;
@@ -1637,6 +1964,34 @@ export interface components {
              */
             version: number;
         };
+        NamedWorkItemBody: {
+            /** @example API-3 */
+            code: string;
+            id: string;
+            title: string;
+        };
+        NeighborsBody: {
+            /**
+             * @description The code of the one after. Missing for the last.
+             * @example WEB-13
+             */
+            next?: string;
+            /**
+             * Format: int64
+             * @description Its place in the list, beginning with 1. Missing when the filters leave it out.
+             */
+            position?: number;
+            /**
+             * @description The code of the one before. Missing for the first.
+             * @example WEB-11
+             */
+            previous?: string;
+            /**
+             * Format: int64
+             * @description How many work items the list has.
+             */
+            total: number;
+        };
         NewInviteBody: {
             email: string;
             /** @enum {string} */
@@ -1693,6 +2048,8 @@ export interface components {
             estimate?: number;
             /** @description Only one of the group type. */
             label_ids?: string[];
+            /** @description The ID of a work item of the same project. The new one becomes its sub-task. */
+            parent_id?: string;
             /**
              * @default none
              * @enum {string}
@@ -1923,6 +2280,20 @@ export interface components {
             /** @description The start of the value, or empty. */
             value: string;
         };
+        SaveDocumentInputBody: {
+            /** @description The whole text: BlockNote blocks, as packages/editor-schema/schema.json describes them, up to 1 MB. */
+            content: unknown[];
+            /**
+             * Format: int32
+             * @description The version of packages/editor-schema that the editor has.
+             */
+            schema_version: number;
+            /**
+             * Format: int32
+             * @description The version that the text is based on.
+             */
+            version: number;
+        };
         SessionBody: {
             /** Format: date-time */
             created_at: string;
@@ -2052,6 +2423,15 @@ export interface components {
             /** @description The member who becomes the owner. */
             user_id: string;
         };
+        UpdateCommentInputBody: {
+            /** @description Plain text. Write <@ID of a person> to mention someone who can see the project. */
+            body: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on.
+             */
+            version: number;
+        };
         UserBody: {
             email: string;
             id: string;
@@ -2101,6 +2481,8 @@ export interface components {
             estimate?: number;
             id: string;
             label_ids: string[];
+            /** @description The work item that this one is a sub-task of. That one may be archived. */
+            parent_id?: string;
             /** @enum {string} */
             priority: "none" | "low" | "medium" | "high" | "urgent";
             status_id: string;
@@ -2129,6 +2511,8 @@ export interface components {
             estimate?: number | null;
             /** @description All labels that it has afterwards. Only one of the group type. */
             label_ids?: string[];
+            /** @description The ID of a work item of the same project that is not below this one. null makes it no sub-task any more. */
+            parent_id?: string | null;
             /** @enum {string} */
             priority?: "none" | "low" | "medium" | "high" | "urgent";
             /** @description A status of the project. */
@@ -2139,6 +2523,17 @@ export interface components {
              * @description The version that the change is based on.
              */
             version: number;
+        };
+        WorkItemDetailsBody: {
+            /**
+             * Format: date-time
+             * @description Set while it is archived. Then nobody can change it, and those who may archive it can restore it.
+             */
+            archived_at?: string;
+            /** @description The work item that this one is a sub-task of. Missing while that one is archived. */
+            parent?: components["schemas"]["WorkItemRefBody"];
+            project: components["schemas"]["ItemProjectBody"];
+            work_item: components["schemas"]["ListedWorkItemBody"];
         };
         WorkItemGroupBody: {
             /** Format: int64 */
@@ -2159,6 +2554,22 @@ export interface components {
         };
         WorkItemListBody: {
             items: components["schemas"]["ListedWorkItemBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        WorkItemRefBody: {
+            /** @example API-3 */
+            code: string;
+            id: string;
+            /** @enum {string} */
+            status_category: "open" | "in_progress" | "done";
+            /** @enum {string} */
+            status_color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            status_name: string;
+            title: string;
+        };
+        WorkItemRefsBody: {
+            items: components["schemas"]["WorkItemRefBody"][];
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
@@ -3253,6 +3664,240 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "delete-comment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                comment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-comment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                comment: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCommentInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description What the text belongs to. For a work item it is the description. */
+                owner_type: "work_item";
+                /** @description The ID of the work item. */
+                owner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "save-document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description What the text belongs to. For a work item it is the description. */
+                owner_type: "work_item";
+                /** @description The ID of the work item. */
+                owner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDocumentInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5501,6 +6146,8 @@ export interface operations {
                 group_by?: "status" | "priority" | "assignee";
                 /** @description The key of a group from list-work-item-groups. */
                 group?: string;
+                /** @description Only the sub-tasks of the work item with this ID. */
+                parent?: string;
                 /** @description Work items without a due date come last, urgent ones and those created or updated last come first. */
                 sort?: "due_date" | "priority" | "created" | "updated" | "manual";
                 /** @description next_cursor of the previous page. It belongs to one order. */
@@ -5881,6 +6528,53 @@ export interface operations {
             };
         };
     };
+    "search-work-items": {
+        parameters: {
+            query: {
+                /** @description Part of a title, or the beginning of a code. */
+                search: string;
+                /** @description The ID of a project, for only its work items. */
+                project?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundWorkItemsOutputBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "get-work-item": {
         parameters: {
             query?: never;
@@ -5989,6 +6683,324 @@ export interface operations {
             };
         };
     };
+    "list-work-item-activity": {
+        parameters: {
+            query?: {
+                show?: "all" | "comments" | "history";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-comment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentText"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-work-item-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetailsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-work-item-links": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemRefsBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "link-work-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "unlink-work-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+                /** @description The ID of the other work item. */
+                other: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "move-work-item": {
         parameters: {
             query?: never;
@@ -6032,6 +7044,63 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-work-item-neighbors": {
+        parameters: {
+            query?: {
+                /** @description Only work items with one of these statuses. */
+                status?: string[];
+                priority?: ("none" | "low" | "medium" | "high" | "urgent")[];
+                /** @description IDs of people, or none for work items of nobody. */
+                assignee?: string[];
+                /** @description Only work items with at least one of these labels. */
+                label?: string[];
+                /** @description Part of the title. */
+                title?: string;
+                /** @description Whether work items in a status that means done are listed too. */
+                completed?: boolean;
+                group_by?: "status" | "priority" | "assignee" | "none";
+                sort?: "due_date" | "priority" | "created" | "updated" | "manual";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeighborsBody"];
                 };
             };
             /** @description Unprocessable Entity */

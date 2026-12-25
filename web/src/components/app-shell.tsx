@@ -259,7 +259,7 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
               <Link
                 to="/$slug/projects/$project"
                 params={{ slug: workspace.slug, project: project.identifier }}
-                className={`${sidebarLink} h-[30px] aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
+                className={`${sidebarLink} h-[30px] bg-muted font-medium`}
               >
                 <Icon icon={CheckmarkCircle02Icon} className="text-success" />
                 <span className="flex-1">Work items</span>

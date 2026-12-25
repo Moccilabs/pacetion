@@ -66,12 +66,14 @@ type listWorkItemsInput struct {
 	WorkItemFilters
 	GroupBy string `query:"group_by" enum:"status,priority,assignee" doc:"Together with group: only one group of the list."`
 	Group   string `query:"group" maxLength:"100" doc:"The key of a group from list-work-item-groups."`
+	Parent  string `query:"parent" format:"uuid" doc:"Only the sub-tasks of the work item with this ID."`
 	Sort    string `query:"sort" enum:"due_date,priority,created,updated,manual" default:"due_date" doc:"Work items without a due date come last, urgent ones and those created or updated last come first."`
 	Cursor  string `query:"cursor" maxLength:"2000" doc:"next_cursor of the previous page. It belongs to one order."`
 	Limit   int    `query:"limit" minimum:"1" maximum:"100" default:"50"`
 }
 
-// listedWorkItemBody has the same fields as the answers of the module workitem.
+// listedWorkItemBody has the same fields as the answers of the module workitem, and counts what
+// belongs to it.
 type listedWorkItemBody struct {
 	ID           uuid.UUID     `json:"id"`
 	Code         string        `json:"code" example:"WEB-12"`
@@ -83,11 +85,20 @@ type listedWorkItemBody struct {
 	LabelIDs     []uuid.UUID   `json:"label_ids" nullable:"false"`
 	DueDate      *httpapi.Date `json:"due_date,omitempty"`
 	Estimate     *int32        `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
+	ParentID     *uuid.UUID    `json:"parent_id,omitempty" doc:"The work item that this one is a sub-task of. That one may be archived."`
 	CreatedBy    *personBody   `json:"created_by,omitempty" doc:"Missing when the account is gone."`
 	Version      int32         `json:"version" doc:"Send it along when you change the work item."`
 	CreatedAt    time.Time     `json:"created_at"`
 	UpdatedAt    time.Time     `json:"updated_at"`
 	CanArchive   bool          `json:"can_archive" doc:"Whether the signed-in user may archive it."`
+	WorkItemCounts
+}
+
+// WorkItemCounts says how much belongs to a work item.
+type WorkItemCounts struct {
+	CommentCount     int32 `json:"comment_count"`
+	SubTaskCount     int32 `json:"sub_task_count"`
+	DoneSubTaskCount int32 `json:"done_sub_task_count" doc:"How many of the sub-tasks have a status that means done."`
 }
 
 type workItemListBody struct {
@@ -244,6 +255,13 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 	if err := in.only(&params); err != nil {
 		return body, err
 	}
+	if in.Parent != "" {
+		parent, err := uuid.Parse(in.Parent)
+		if err != nil {
+			return body, invalidQuery("parent", "expected the ID of a work item")
+		}
+		params.OnlyParent = &parent
+	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		p, err := findProject(ctx, q, actor, in.Project)
@@ -275,8 +293,9 @@ func toWorkItem(actor authz.Actor, p store.FindProjectRow, row store.ListWorkIte
 	resource := authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID}
 	body := listedWorkItemBody{
 		ID: row.ID, Code: fmt.Sprintf("%s-%d", p.Identifier, row.Number), Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		AssigneeText: row.AssigneeText, LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, Version: row.Version,
+		AssigneeText: row.AssigneeText, LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, ParentID: row.ParentID, Version: row.Version,
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),
+		WorkItemCounts: WorkItemCounts{CommentCount: row.CommentCount, SubTaskCount: row.SubTaskCount, DoneSubTaskCount: row.DoneSubTaskCount},
 	}
 	if row.AssigneeID != nil {
 		body.Assignee = &personBody{UserID: *row.AssigneeID, Name: row.AssigneeName}

@@ -66,6 +66,22 @@ func (q *Queries) ArchiveItems(ctx context.Context, arg ArchiveItemsParams) ([]A
 	return items, nil
 }
 
+const attachDocument = `-- name: AttachDocument :exec
+UPDATE work_items SET document_id = $1 WHERE workspace_id = $2 AND id = $3
+`
+
+type AttachDocumentParams struct {
+	DocumentID  *uuid.UUID
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// No change of the work item: saving the text has an event of its own.
+func (q *Queries) AttachDocument(ctx context.Context, arg AttachDocumentParams) error {
+	_, err := q.db.Exec(ctx, attachDocument, arg.DocumentID, arg.WorkspaceID, arg.ID)
+	return err
+}
+
 const clearAssignee = `-- name: ClearAssignee :many
 UPDATE work_items SET assignee_id = NULL, version = version + 1, updated_at = now()
 WHERE workspace_id = $1 AND assignee_id = $2::uuid AND project_id <> ALL ($3::uuid[])
@@ -121,10 +137,46 @@ func (q *Queries) CountInStatus(ctx context.Context, arg CountInStatusParams) (i
 	return count, err
 }
 
+const createComment = `-- name: CreateComment :one
+INSERT INTO work_item_comments (id, workspace_id, work_item_id, body, created_by)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, workspace_id, work_item_id, body, created_by, version, created_at, edited_at
+`
+
+type CreateCommentParams struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	Body        string
+	CreatedBy   *uuid.UUID
+}
+
+func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (WorkItemComment, error) {
+	row := q.db.QueryRow(ctx, createComment,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.WorkItemID,
+		arg.Body,
+		arg.CreatedBy,
+	)
+	var i WorkItemComment
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.WorkItemID,
+		&i.Body,
+		&i.CreatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.EditedAt,
+	)
+	return i, err
+}
+
 const createItem = `-- name: CreateItem :one
-INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text
+INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by, parent_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id
 `
 
 type CreateItemParams struct {
@@ -142,6 +194,7 @@ type CreateItemParams struct {
 	DocumentID   *uuid.UUID
 	Rank         string
 	CreatedBy    *uuid.UUID
+	ParentID     *uuid.UUID
 }
 
 func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkItem, error) {
@@ -160,6 +213,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkIte
 		arg.DocumentID,
 		arg.Rank,
 		arg.CreatedBy,
+		arg.ParentID,
 	)
 	var i WorkItem
 	err := row.Scan(
@@ -181,6 +235,90 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkIte
 		&i.UpdatedAt,
 		&i.ArchivedAt,
 		&i.AssigneeText,
+		&i.ParentID,
+	)
+	return i, err
+}
+
+const createLink = `-- name: CreateLink :execrows
+INSERT INTO work_item_links (workspace_id, first_id, second_id, created_by)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT DO NOTHING
+`
+
+type CreateLinkParams struct {
+	WorkspaceID uuid.UUID
+	FirstID     uuid.UUID
+	SecondID    uuid.UUID
+	CreatedBy   *uuid.UUID
+}
+
+func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createLink,
+		arg.WorkspaceID,
+		arg.FirstID,
+		arg.SecondID,
+		arg.CreatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteComment = `-- name: DeleteComment :exec
+DELETE FROM work_item_comments WHERE workspace_id = $1 AND id = $2
+`
+
+type DeleteCommentParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) DeleteComment(ctx context.Context, arg DeleteCommentParams) error {
+	_, err := q.db.Exec(ctx, deleteComment, arg.WorkspaceID, arg.ID)
+	return err
+}
+
+const deleteLink = `-- name: DeleteLink :execrows
+DELETE FROM work_item_links WHERE workspace_id = $1 AND first_id = $2 AND second_id = $3
+`
+
+type DeleteLinkParams struct {
+	WorkspaceID uuid.UUID
+	FirstID     uuid.UUID
+	SecondID    uuid.UUID
+}
+
+func (q *Queries) DeleteLink(ctx context.Context, arg DeleteLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLink, arg.WorkspaceID, arg.FirstID, arg.SecondID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getComment = `-- name: GetComment :one
+SELECT id, workspace_id, work_item_id, body, created_by, version, created_at, edited_at FROM work_item_comments WHERE workspace_id = $1 AND id = $2
+`
+
+type GetCommentParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) GetComment(ctx context.Context, arg GetCommentParams) (WorkItemComment, error) {
+	row := q.db.QueryRow(ctx, getComment, arg.WorkspaceID, arg.ID)
+	var i WorkItemComment
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.WorkItemID,
+		&i.Body,
+		&i.CreatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.EditedAt,
 	)
 	return i, err
 }
@@ -218,6 +356,41 @@ func (q *Queries) LastRank(ctx context.Context, arg LastRankParams) (string, err
 	var column_1 string
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const listAncestors = `-- name: ListAncestors :many
+WITH RECURSIVE above AS (
+    SELECT w.id, w.parent_id FROM work_items w WHERE w.workspace_id = $1 AND w.id = $2
+    UNION
+    SELECT p.id, p.parent_id FROM above a JOIN work_items p ON p.workspace_id = $1 AND p.id = a.parent_id
+)
+SELECT id FROM above
+`
+
+type ListAncestorsParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// The work item itself, its parent, the parent of that and so on. UNION also ends a circle.
+func (q *Queries) ListAncestors(ctx context.Context, arg ListAncestorsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAncestors, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAssignees = `-- name: ListAssignees :many
@@ -287,7 +460,7 @@ func (q *Queries) ListItemLabels(ctx context.Context, arg ListItemLabelsParams) 
 }
 
 const listItems = `-- name: ListItems :many
-SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
 `
 
 type ListItemsParams struct {
@@ -323,10 +496,40 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 			&i.UpdatedAt,
 			&i.ArchivedAt,
 			&i.AssigneeText,
+			&i.ParentID,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMentions = `-- name: ListMentions :many
+SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 AND comment_id = $2 ORDER BY user_id
+`
+
+type ListMentionsParams struct {
+	WorkspaceID uuid.UUID
+	CommentID   uuid.UUID
+}
+
+func (q *Queries) ListMentions(ctx context.Context, arg ListMentionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listMentions, arg.WorkspaceID, arg.CommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -364,7 +567,7 @@ func (q *Queries) ListOrder(ctx context.Context, arg ListOrderParams) ([]uuid.UU
 }
 
 const lockItems = `-- name: LockItems :many
-SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
+SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
 `
 
 type LockItemsParams struct {
@@ -401,6 +604,7 @@ func (q *Queries) LockItems(ctx context.Context, arg LockItemsParams) ([]WorkIte
 			&i.UpdatedAt,
 			&i.ArchivedAt,
 			&i.AssigneeText,
+			&i.ParentID,
 		); err != nil {
 			return nil, err
 		}
@@ -543,6 +747,27 @@ func (q *Queries) RestoreItem(ctx context.Context, arg RestoreItemParams) error 
 	return err
 }
 
+const setMentions = `-- name: SetMentions :exec
+WITH gone AS (
+    DELETE FROM work_item_comment_mentions
+    WHERE workspace_id = $1 AND comment_id = $2 AND user_id <> ALL ($3::uuid[])
+)
+INSERT INTO work_item_comment_mentions (workspace_id, comment_id, user_id)
+SELECT $1::uuid, $2::uuid, unnest($3::uuid[])
+ON CONFLICT DO NOTHING
+`
+
+type SetMentionsParams struct {
+	WorkspaceID uuid.UUID
+	CommentID   uuid.UUID
+	UserIds     []uuid.UUID
+}
+
+func (q *Queries) SetMentions(ctx context.Context, arg SetMentionsParams) error {
+	_, err := q.db.Exec(ctx, setMentions, arg.WorkspaceID, arg.CommentID, arg.UserIds)
+	return err
+}
+
 const setRanks = `-- name: SetRanks :exec
 UPDATE work_items w SET rank = n.rank
 FROM (SELECT unnest($1::uuid[]) AS id, unnest($2::text[]) AS rank) n
@@ -561,11 +786,39 @@ func (q *Queries) SetRanks(ctx context.Context, arg SetRanksParams) error {
 	return err
 }
 
+const updateComment = `-- name: UpdateComment :one
+UPDATE work_item_comments SET body = $1, version = version + 1, edited_at = now()
+WHERE workspace_id = $2 AND id = $3
+RETURNING id, workspace_id, work_item_id, body, created_by, version, created_at, edited_at
+`
+
+type UpdateCommentParams struct {
+	Body        string
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) UpdateComment(ctx context.Context, arg UpdateCommentParams) (WorkItemComment, error) {
+	row := q.db.QueryRow(ctx, updateComment, arg.Body, arg.WorkspaceID, arg.ID)
+	var i WorkItemComment
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.WorkItemID,
+		&i.Body,
+		&i.CreatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.EditedAt,
+	)
+	return i, err
+}
+
 const updateItem = `-- name: UpdateItem :one
 UPDATE work_items SET title = $1, status_id = $2, priority = $3, assignee_id = $4,
-    assignee_text = $5, due_date = $6, estimate = $7, rank = $8, version = version + 1, updated_at = now()
-WHERE workspace_id = $9 AND id = $10
-RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text
+    assignee_text = $5, due_date = $6, estimate = $7, rank = $8, parent_id = $9, version = version + 1, updated_at = now()
+WHERE workspace_id = $10 AND id = $11
+RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id
 `
 
 type UpdateItemParams struct {
@@ -577,6 +830,7 @@ type UpdateItemParams struct {
 	DueDate      *time.Time
 	Estimate     *int32
 	Rank         string
+	ParentID     *uuid.UUID
 	WorkspaceID  uuid.UUID
 	ID           uuid.UUID
 }
@@ -591,6 +845,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkIte
 		arg.DueDate,
 		arg.Estimate,
 		arg.Rank,
+		arg.ParentID,
 		arg.WorkspaceID,
 		arg.ID,
 	)
@@ -614,6 +869,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkIte
 		&i.UpdatedAt,
 		&i.ArchivedAt,
 		&i.AssigneeText,
+		&i.ParentID,
 	)
 	return i, err
 }

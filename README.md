@@ -246,6 +246,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |
+| `packages/editor-schema` | The blocks that a formatted text can have, for the server and the web app |
 | `web` | React app |
 | `ee` | Paid features |
 

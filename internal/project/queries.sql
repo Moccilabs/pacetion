@@ -120,6 +120,9 @@ RETURNING (next_number - sqlc.arg(count)::int)::int AS number, identifier;
 -- The labels cannot be deleted until the transaction ends.
 SELECT id, label_group FROM labels WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR KEY SHARE;
 
+-- name: ListLabelNames :many
+SELECT id, name FROM labels WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]);
+
 -- name: ListLabelsByName :many
 -- Every name together with the labels that have it, whatever the case.
 SELECT n.name::text AS wanted, l.id, l.label_group
