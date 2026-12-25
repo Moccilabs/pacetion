@@ -70,9 +70,10 @@ func (i *instance) count(t *testing.T, query string, args ...any) (n int) {
 
 // client is one browser.
 type client struct {
-	t    *testing.T
-	url  string
-	http *http.Client
+	t     *testing.T
+	url   string
+	http  *http.Client
+	owner *pgxpool.Pool // of the database
 }
 
 func (i *instance) client(t *testing.T) *client {
@@ -80,7 +81,7 @@ func (i *instance) client(t *testing.T) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &client{t: t, url: i.url, http: &http.Client{Jar: jar}}
+	return &client{t: t, url: i.url, http: &http.Client{Jar: jar}, owner: i.owner}
 }
 
 type response struct {

@@ -390,7 +390,8 @@ func (i *instance) work(t *testing.T, mailer *fakeMailer, kind string) {
 	defer worker.Stop(context.Background())
 	const waiting = "SELECT count(*) FROM river_job WHERE kind = $1 AND state <> 'completed'"
 	const done = "SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'completed'"
-	for deadline := time.Now().Add(20 * time.Second); i.count(t, done, kind) == 0 || i.count(t, waiting, kind) > 0; time.Sleep(50 * time.Millisecond) {
+	// Long, because the race detector makes the largest jobs many times slower.
+	for deadline := time.Now().Add(3 * time.Minute); i.count(t, done, kind) == 0 || i.count(t, waiting, kind) > 0; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the jobs of kind %s do not finish", kind)
 		}

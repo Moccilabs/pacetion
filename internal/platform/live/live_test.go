@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,7 +21,13 @@ var workspace, project = uuid.New(), uuid.New()
 
 // page is one stream without a network or a database.
 type page struct {
-	hub    *Hub
+	hub *Hub
+	// To wake up from a sleep does not count as synchronization for the race detector.
+	mu sync.Mutex
+	pageState
+}
+
+type pageState struct {
 	access struct {
 		actor authz.Actor
 		ok    bool
@@ -30,6 +37,18 @@ type page struct {
 	beats int
 	slow  bool
 	done  bool
+}
+
+func (p *page) look() pageState {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pageState
+}
+
+func (p *page) change(f func(*pageState)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f(&p.pageState)
 }
 
 func open(t *testing.T, role authz.Role, projects ...uuid.UUID) *page {
@@ -49,20 +68,23 @@ func join(t *testing.T, before, now authz.Actor, ago time.Duration) *page {
 	go func() {
 		p.hub.follow(ctx, httpapi.User{ID: now.UserID}, before, ago,
 			func(context.Context, httpapi.User, uuid.UUID) (authz.Actor, bool, error) {
-				return p.access.actor, p.access.ok, p.access.err
+				access := p.look().access
+				return access.actor, access.ok, access.err
 			},
 			func(m sse.Message) error {
-				if m.Data == any(heartbeatBody{}) {
-					p.beats++
-				} else if m.Data != nil {
-					p.got = append(p.got, m.Data)
-				}
-				if p.slow {
+				p.change(func(s *pageState) {
+					if m.Data == any(heartbeatBody{}) {
+						s.beats++
+					} else if m.Data != nil {
+						s.got = append(s.got, m.Data)
+					}
+				})
+				if p.look().slow {
 					time.Sleep(time.Second)
 				}
 				return nil
 			})
-		p.done = true
+		p.change(func(s *pageState) { s.done = true })
 	}()
 	t.Cleanup(cancel)
 	synctest.Wait()
@@ -82,17 +104,17 @@ func TestTheHeartbeatChecksTheAccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := open(t, authz.Guest)
 		time.Sleep(10*heartbeat + time.Second)
-		if p.done || len(p.got) != 0 || p.beats != 10 {
-			t.Fatalf("a quiet stream has ended (%t), got %v or %d heartbeats", p.done, p.got, p.beats)
+		if s := p.look(); s.done || len(s.got) != 0 || s.beats != 10 {
+			t.Fatalf("a quiet stream has ended (%t), got %v or %d heartbeats", s.done, s.got, s.beats)
 		}
-		p.access.actor.Projects = []uuid.UUID{project}
+		p.change(func(s *pageState) { s.access.actor.Projects = []uuid.UUID{project} })
 		time.Sleep(heartbeat + time.Second)
-		if len(p.got) != 1 || p.got[0] != any(resetBody{}) {
-			t.Errorf("got %v after the access changed", p.got)
+		if got := p.look().got; len(got) != 1 || got[0] != any(resetBody{}) {
+			t.Errorf("got %v after the access changed", got)
 		}
-		p.access.ok = false
+		p.change(func(s *pageState) { s.access.ok = false })
 		time.Sleep(heartbeat + time.Second)
-		if !p.done {
+		if !p.look().done {
 			t.Error("the stream survives the session")
 		}
 	})
@@ -117,8 +139,8 @@ func TestStreamsStartWithAReset(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				if p := join(t, c.before, guest, c.ago); p.done || len(p.got) != c.want {
-					t.Errorf("ended: %t, got %v, want %d resets", p.done, p.got, c.want)
+				if s := join(t, c.before, guest, c.ago).look(); s.done || len(s.got) != c.want {
+					t.Errorf("ended: %t, got %v, want %d resets", s.done, s.got, c.want)
 				}
 			})
 		})
@@ -130,10 +152,10 @@ func TestStreamsEndWhenTheAccessIsUnknown(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := open(t, authz.Member)
-		p.access.err = errors.New("no database")
+		p.change(func(s *pageState) { s.access.err = errors.New("no database") })
 		p.publish(event.ProjectUpdated)
-		if !p.done || len(p.got) != 0 {
-			t.Errorf("ended: %t, got %v", p.done, p.got)
+		if s := p.look(); !s.done || len(s.got) != 0 {
+			t.Errorf("ended: %t, got %v", s.done, s.got)
 		}
 	})
 }
@@ -142,7 +164,7 @@ func TestSlowStreamsEnd(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		p := open(t, authz.Member)
-		p.slow = true
+		p.change(func(s *pageState) { s.slow = true })
 		for range maxBehind + 2 {
 			p.publish(event.LabelCreated)
 		}
@@ -150,7 +172,7 @@ func TestSlowStreamsEnd(t *testing.T) {
 			t.Error("the hub still collects signals for a browser that does not read them")
 		}
 		time.Sleep(time.Hour)
-		if !p.done {
+		if !p.look().done {
 			t.Error("the stream goes on although signals are missing")
 		}
 	})
@@ -187,7 +209,7 @@ func TestClosedHubsEndNewStreams(t *testing.T) {
 		p.hub.Close()
 		p.hub.Close()
 		synctest.Wait()
-		if _, open := <-p.hub.join(uuid.New(), workspace).signals; open || !p.done {
+		if _, open := <-p.hub.join(uuid.New(), workspace).signals; open || !p.look().done {
 			t.Error("a stream survives the end of the hub")
 		}
 	})
