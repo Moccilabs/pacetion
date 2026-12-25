@@ -1,6 +1,6 @@
 import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Label, Status, WorkItem } from "../../api/client";
 import { workItemsQuery } from "../../api/queries";
 import { Button } from "../../components/button";
@@ -154,21 +154,34 @@ export function Group(props: GroupProps) {
   );
 }
 
+/** The breakpoint `md`, from which on the columns of the board scroll by themselves. */
+const wide = "(min-width: 48rem)";
+const onWidthChange = (listener: () => void) => {
+  const query = window.matchMedia(wide);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+
 /** Whether an element is in the window or less than a screen below it, as long as somebody wants to know. */
-function useNear(ref: RefObject<HTMLElement | null>, wanted: boolean): boolean {
+export function useNear(ref: RefObject<HTMLElement | null>, wanted: boolean): boolean {
   const [near, setNear] = useState(false);
+  const isWide = useSyncExternalStore(onWidthChange, () => window.matchMedia(wide).matches);
   useEffect(() => {
     const element = ref.current;
     if (!wanted || !element) return;
-    const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), { root: element.closest("main"), rootMargin: "0px 0px 600px" });
+    const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), { root: scrollerOf(element, isWide), rootMargin: "0px 0px 600px" });
     observer.observe(element);
     return () => {
       observer.disconnect();
       setNear(false);
     };
-  }, [ref, wanted]);
+  }, [ref, wanted, isWide]);
   return near;
 }
+
+/** What scrolls the element: a column of the board, or the page. */
+const scrollerOf = (element: HTMLElement, isWide: boolean): HTMLElement | null =>
+  (isWide && element.closest<HTMLElement>("[data-scrolls]")) || element.closest("main");
 
 /** Grey bars in place of rows that are on their way. */
 export function SkeletonRows({ count, columns }: { count: number; columns: number }) {

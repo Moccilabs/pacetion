@@ -47,7 +47,7 @@ type Projects interface {
 	Find(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ref string) (uuid.UUID, error)
 	Names(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (name, identifier string, err error)
 	Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
-	Lock(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error
+	HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
 	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 	Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error)
 	StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)

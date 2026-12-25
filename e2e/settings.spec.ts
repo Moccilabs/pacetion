@@ -22,12 +22,13 @@ test("two admins change the settings, and nobody's work gets lost", async ({ pag
   await expect(heading(other, "Danger zone")).toHaveCount(0);
   await capture(page, "settings-general", 1900);
 
+  // A form that nobody has touched shows what others save. This one keeps what is typed.
+  await other.getByLabel("Description").fill("Written by Priya");
   await page.getByLabel("Workspace name").fill("Acme Corp");
   await page.getByLabel("Description").fill("Product design & engineering for everyone at Acme.");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Saved. Everyone in the workspace sees the changes.")).toBeVisible();
 
-  await other.getByLabel("Description").fill("Written by Priya");
   await other.getByRole("button", { name: "Save changes" }).click();
   const notice = other.getByRole("alert");
   await expect(notice).toContainText("Everyone in Acme already sees the newer version.");

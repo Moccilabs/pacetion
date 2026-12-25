@@ -203,17 +203,18 @@ func (q *Queries) GetItemIDByNumber(ctx context.Context, arg GetItemIDByNumberPa
 }
 
 const lastRank = `-- name: LastRank :one
-SELECT COALESCE(max(rank), '')::text FROM work_items WHERE workspace_id = $1 AND project_id = $2
+SELECT COALESCE(max(rank), '')::text FROM work_items WHERE workspace_id = $1 AND project_id = $2 AND id <> $3::uuid
 `
 
 type LastRankParams struct {
 	WorkspaceID uuid.UUID
 	ProjectID   uuid.UUID
+	Except      uuid.UUID
 }
 
 // Archived items count too, because they come back to their place.
 func (q *Queries) LastRank(ctx context.Context, arg LastRankParams) (string, error) {
-	row := q.db.QueryRow(ctx, lastRank, arg.WorkspaceID, arg.ProjectID)
+	row := q.db.QueryRow(ctx, lastRank, arg.WorkspaceID, arg.ProjectID, arg.Except)
 	var column_1 string
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -333,6 +334,35 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 	return items, nil
 }
 
+const listOrder = `-- name: ListOrder :many
+SELECT id FROM work_items WHERE workspace_id = $1 AND project_id = $2 ORDER BY rank, id
+`
+
+type ListOrderParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+}
+
+func (q *Queries) ListOrder(ctx context.Context, arg ListOrderParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listOrder, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockItems = `-- name: LockItems :many
 SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
 `
@@ -380,6 +410,64 @@ func (q *Queries) LockItems(ctx context.Context, arg LockItemsParams) ([]WorkIte
 		return nil, err
 	}
 	return items, nil
+}
+
+const rankAfter = `-- name: RankAfter :one
+SELECT COALESCE((
+    SELECT rank FROM work_items
+    WHERE workspace_id = $1 AND project_id = $2 AND (rank, id) > ($3::text, $4::uuid) AND id <> $5::uuid
+    ORDER BY rank, id LIMIT 1), '')::text
+`
+
+type RankAfterParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Rank        string
+	ID          uuid.UUID
+	Moved       uuid.UUID
+}
+
+// The rank of the next work item in the project, in any status and also an archived one. Empty at the end.
+func (q *Queries) RankAfter(ctx context.Context, arg RankAfterParams) (string, error) {
+	row := q.db.QueryRow(ctx, rankAfter,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Rank,
+		arg.ID,
+		arg.Moved,
+	)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const rankBefore = `-- name: RankBefore :one
+SELECT COALESCE((
+    SELECT rank FROM work_items
+    WHERE workspace_id = $1 AND project_id = $2 AND (rank, id) < ($3::text, $4::uuid) AND id <> $5::uuid
+    ORDER BY rank DESC, id DESC LIMIT 1), '')::text
+`
+
+type RankBeforeParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Rank        string
+	ID          uuid.UUID
+	Moved       uuid.UUID
+}
+
+// The same for the one before.
+func (q *Queries) RankBefore(ctx context.Context, arg RankBeforeParams) (string, error) {
+	row := q.db.QueryRow(ctx, rankBefore,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Rank,
+		arg.ID,
+		arg.Moved,
+	)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const removeLabelsExcept = `-- name: RemoveLabelsExcept :exec
@@ -455,10 +543,28 @@ func (q *Queries) RestoreItem(ctx context.Context, arg RestoreItemParams) error 
 	return err
 }
 
+const setRanks = `-- name: SetRanks :exec
+UPDATE work_items w SET rank = n.rank
+FROM (SELECT unnest($1::uuid[]) AS id, unnest($2::text[]) AS rank) n
+WHERE w.workspace_id = $3 AND w.id = n.id
+`
+
+type SetRanksParams struct {
+	Ids         []uuid.UUID
+	Ranks       []string
+	WorkspaceID uuid.UUID
+}
+
+// Nobody changed anything, so the versions stay.
+func (q *Queries) SetRanks(ctx context.Context, arg SetRanksParams) error {
+	_, err := q.db.Exec(ctx, setRanks, arg.Ids, arg.Ranks, arg.WorkspaceID)
+	return err
+}
+
 const updateItem = `-- name: UpdateItem :one
 UPDATE work_items SET title = $1, status_id = $2, priority = $3, assignee_id = $4,
-    assignee_text = $5, due_date = $6, estimate = $7, version = version + 1, updated_at = now()
-WHERE workspace_id = $8 AND id = $9
+    assignee_text = $5, due_date = $6, estimate = $7, rank = $8, version = version + 1, updated_at = now()
+WHERE workspace_id = $9 AND id = $10
 RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text
 `
 
@@ -470,6 +576,7 @@ type UpdateItemParams struct {
 	AssigneeText *string
 	DueDate      *time.Time
 	Estimate     *int32
+	Rank         string
 	WorkspaceID  uuid.UUID
 	ID           uuid.UUID
 }
@@ -483,6 +590,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkIte
 		arg.AssigneeText,
 		arg.DueDate,
 		arg.Estimate,
+		arg.Rank,
 		arg.WorkspaceID,
 		arg.ID,
 	)

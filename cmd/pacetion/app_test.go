@@ -52,10 +52,11 @@ func start(t *testing.T, options ...func(*config.App)) *instance {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.close)
+	a.live.Start()
 	server.Config.Handler = a.handler()
 	server.Start()
 	t.Cleanup(server.Close)
+	t.Cleanup(a.close) // first, because it ends the open streams
 	return &instance{app: a, url: server.URL, owner: dbtest.Pool(t, d.OwnerURL())}
 }
 

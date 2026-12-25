@@ -189,7 +189,7 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) err
 		if err := q.DeleteLoginAttemptsOf(ctx, taken.Email); err != nil {
 			return err
 		}
-		return q.DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: *taken.UserID}) // keeps none
+		return deleteOtherSessions(ctx, tx, *taken.UserID, uuid.Nil)
 	})
 }
 

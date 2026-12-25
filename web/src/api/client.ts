@@ -51,11 +51,28 @@ export class ApiError extends Error {
   }
 }
 
+/** Long enough for a laptop that changes from one network to another, which breaks every open request. */
+const retryAfter = 300;
+
+/**
+ * Loads once more when there was no answer at all. Whatever changes something is never repeated,
+ * because it may have reached the server.
+ */
+async function send(request: Request): Promise<Response> {
+  try {
+    return await globalThis.fetch(request);
+  } catch (error) {
+    if (request.method !== "GET" || request.signal.aborted) throw error;
+    await new Promise((resolve) => setTimeout(resolve, retryAfter));
+    return globalThis.fetch(request);
+  }
+}
+
 /** The caller asks for the current origin on each request, so tests can replace fetch. */
 export const api = createClient<paths>({
   baseUrl: window.location.origin,
   querySerializer: { array: { style: "form", explode: false } },
-  fetch: (request) => globalThis.fetch(request),
+  fetch: send,
 });
 
 api.use({

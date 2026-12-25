@@ -44,6 +44,7 @@ type Projects interface {
 	Find(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ref string) (uuid.UUID, error)
 	Identifier(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (string, error)
 	Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
+	HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
 	TakeNumbers(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, count int) (first int32, identifier string, err error)
 	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 	Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error)
@@ -258,11 +259,14 @@ type command struct {
 	rows []store.WorkItem
 }
 
+// holder keeps a project as it is until the transaction ends: Projects.Hold or Projects.HoldAlone.
+type holder func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
+
 // change runs fn in the transaction of a command about work items. The actor needs the
 // permission for each of them; otherwise nothing changes, and the answer says for which one it
 // is missing. All locks are taken in the same order everywhere: the workspace, projects,
 // work items.
-func (s *Service) change(ctx context.Context, actor authz.Actor, targets []target, permission authz.Permission, people []uuid.UUID, fn func(c command) error) error {
+func (s *Service) change(ctx context.Context, actor authz.Actor, targets []target, permission authz.Permission, people []uuid.UUID, hold holder, fn func(c command) error) error {
 	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		c := command{tx: tx, q: store.New(tx), identifiers: map[uuid.UUID]string{}, rows: make([]store.WorkItem, len(targets))}
 		var err error
@@ -286,7 +290,7 @@ func (s *Service) change(ctx context.Context, actor authz.Actor, targets []targe
 		if err != nil {
 			return err
 		}
-		if err := s.holdProjects(ctx, &c, rows); err != nil {
+		if err := s.holdProjects(ctx, &c, rows, hold); err != nil {
 			return err
 		}
 		for n, t := range targets {
@@ -328,13 +332,13 @@ func (s *Service) hold(ctx context.Context, tx pgx.Tx, actor authz.Actor, people
 }
 
 // holdProjects keeps the projects of the work items as they are. Archived ones are left out.
-func (s *Service) holdProjects(ctx context.Context, c *command, rows map[uuid.UUID]store.WorkItem) (err error) {
+func (s *Service) holdProjects(ctx context.Context, c *command, rows map[uuid.UUID]store.WorkItem, hold holder) (err error) {
 	projects := map[uuid.UUID]bool{}
 	for _, row := range rows {
 		projects[row.ProjectID] = true
 	}
 	for _, id := range slices.SortedFunc(maps.Keys(projects), func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }) {
-		identifier, err := s.projects.Hold(ctx, c.tx, c.actor.WorkspaceID, id)
+		identifier, err := hold(ctx, c.tx, c.actor.WorkspaceID, id)
 		if isNotFound(err) {
 			continue
 		}

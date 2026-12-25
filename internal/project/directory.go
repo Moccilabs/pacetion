@@ -7,7 +7,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
-	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/project/store"
 )
 
@@ -40,17 +39,13 @@ func (Directory) Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uui
 	return identifier, orNotFound(err)
 }
 
-// Lock does the same as Hold, but nobody else holds the project meanwhile. It is for a
-// transaction that calls TakeNumbers later.
-func (Directory) Lock(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error {
-	p, err := store.New(tx).LockProject(ctx, store.LockProjectParams{WorkspaceID: workspaceID, ID: projectID})
-	if err == nil && p.ArchivedAt != nil {
-		return httpapi.NotFound()
-	}
-	return orNotFound(err)
+// HoldAlone does the same as Hold, but nobody else holds the project at the same time.
+func (Directory) HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (string, error) {
+	identifier, err := store.New(tx).LockOpenProject(ctx, store.LockOpenProjectParams{WorkspaceID: workspaceID, ID: projectID})
+	return identifier, orNotFound(err)
 }
 
-// TakeNumbers does the same as Lock for new work items, and returns the number of the first
+// TakeNumbers does the same as HoldAlone for new work items, and returns the number of the first
 // one. New items of one project take turns, so that numbers are only used up when the
 // transaction succeeds.
 func (Directory) TakeNumbers(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, count int) (first int32, identifier string, err error) {

@@ -173,7 +173,7 @@ func (s *Service) holdStarter(ctx context.Context, tx pgx.Tx, i store.Import) (a
 		return actor, err
 	}
 	actor.Role = roles[actor.UserID] // someone who has left has the zero role, which may do nothing
-	if err := s.Projects.Lock(ctx, tx, i.WorkspaceID, i.ProjectID); err != nil {
+	if _, err := s.Projects.HoldAlone(ctx, tx, i.WorkspaceID, i.ProjectID); err != nil {
 		return actor, err
 	}
 	if actor, err = s.Projects.WithAccess(ctx, tx, actor); err != nil {

@@ -4,6 +4,7 @@ import { ApiError, type Project } from "./api/client";
 import { firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { ToastProvider } from "./components/toast";
+import { LiveUpdates } from "./live/live-updates";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { DashboardScreen } from "./screens/dashboard";
@@ -166,6 +167,14 @@ const workspaceRoute = createRoute({
     const workspace = await findWorkspace(context.queryClient, params.slug);
     if (!workspace) throw notFound();
     return { user, workspace };
+  },
+  component: function InWorkspace() {
+    return (
+      <>
+        <LiveUpdates {...workspaceRoute.useRouteContext()} />
+        <Outlet />
+      </>
+    );
   },
 });
 

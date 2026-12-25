@@ -115,10 +115,12 @@ function AddModal({ workspace, project, present, onClose }: ProjectProps & { pre
   const added = new Set(present.map((person) => person.user_id));
   // Everyone else sees the project because of their role.
   const choices = members.filter(({ user_id, role }) => !added.has(user_id) && (role === "guest" || (role === "member" && project.visibility === "private")));
+  // Someone else may have changed who can be chosen.
+  const value = choices.some(({ user_id }) => user_id === chosen) ? chosen : "";
   const add = useMutation({
     mutationFn: () =>
       api.PUT("/api/v1/workspaces/{slug}/projects/{project}/members/{user_id}", {
-        params: { path: { slug: workspace.slug, project: project.id, user_id: chosen } },
+        params: { path: { slug: workspace.slug, project: project.id, user_id: value } },
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["workspaces", "project", workspace.slug, project.id, "members"] });
@@ -141,7 +143,7 @@ function AddModal({ workspace, project, present, onClose }: ProjectProps & { pre
         {problem && <Alert title={add.error ? "Nobody was added" : "Couldn't load the members"}>{problem.message}</Alert>}
         <SelectField
           label={text.who}
-          value={chosen}
+          value={value}
           disabled={choices.length === 0}
           help={isComplete && choices.length === 0 && text.nobody}
           onChange={(event) => setChosen(event.target.value)}
@@ -157,7 +159,7 @@ function AddModal({ workspace, project, present, onClose }: ProjectProps & { pre
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={chosen === ""} loading={add.isPending}>
+          <Button type="submit" disabled={value === ""} loading={add.isPending}>
             {project.visibility === "private" ? "Add" : "Share"}
           </Button>
         </ModalActions>

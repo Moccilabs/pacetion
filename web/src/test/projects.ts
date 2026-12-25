@@ -58,7 +58,7 @@ export function answerProjects(state: State, operation: string, url: URL, body: 
   const [method, path = ""] = operation.split(" ");
   const [, area, ref, part, id] = path.split("/");
   if (area === "labels") return answerLabels(state, method!, ref, url, body);
-  if (area === "work-items") return answerWorkItems(state, method!, ref, undefined, url, body);
+  if (area === "work-items") return answerWorkItems(state, method!, ref, undefined, url, body, part);
   if (area !== "projects") return undefined;
   if (!ref) return method === "GET" ? list(state, url) : create(state, body as Partial<Project> & { lead_id?: string });
   const found = state.projects.find((p) => p.id === ref || p.identifier === ref || p.former.includes(ref));

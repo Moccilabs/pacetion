@@ -1,10 +1,11 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { suggestIdentifier } from "./screens/projects/identifier";
 import { heading, open, press } from "./test/open";
 import { label, project } from "./test/projects";
 import { acme, acmeAs, fakeServer, member, problem, rafi } from "./test/server";
+import { streams } from "./test/stream";
 
 const dina = member({ id: "u2", name: "Dina Kusuma", email: "dina@company.com" }, "member");
 const ben = member({ id: "u3", name: "Ben Kusuma", email: "ben@agency.co" }, "guest");
@@ -296,6 +297,23 @@ describe("project settings", () => {
       `PUT ${base}/projects/project-WEB/members/u3`,
       `DELETE ${base}/projects/project-WEB/members/u3`,
     ]);
+  });
+
+  test("an open form survives when someone else changes who sees the project", async () => {
+    const { web } = openSettings();
+    const access = await card("Guest access");
+    await userEvent.click(access.getByRole("button", { name: "Share with a guest" }));
+    await dialog().findByRole("option", { name: /Ben/ });
+    await userEvent.selectOptions(dialog().getByLabelText("Guest"), "u3");
+    Object.assign(web, { visibility: "private", version: 2 });
+    act(() => streams[0]!.signal("project.updated"));
+    expect(await dialog().findByLabelText("Member or guest")).toHaveProperty("value", "u3");
+    // Members see the project anyway once it is open to the workspace again.
+    await userEvent.selectOptions(dialog().getByLabelText("Member or guest"), "u2");
+    Object.assign(web, { visibility: "workspace", version: 3 });
+    act(() => streams[0]!.signal("project.updated"));
+    expect(await dialog().findByLabelText("Guest")).toHaveProperty("value", "");
+    expect(dialog().getByRole("button", { name: "Share" })).toHaveProperty("disabled", true);
   });
 
   test("a private project lists its people, and its lead cannot be removed", async () => {

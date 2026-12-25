@@ -25,6 +25,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/export"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/live"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
@@ -59,6 +60,7 @@ type app struct {
 	pool       *pgxpool.Pool
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
+	live       *live.Hub
 	withWorker bool
 	softStop   time.Duration // shutdownTimeout, and less in tests
 
@@ -104,6 +106,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
 		ProjectItems: a.readmodel, Files: storage.NewDisk(cfg.DataDir), Data: exportedData(),
 	})
+	a.live = live.New(a.pool.Config().ConnConfig, a.db, log)
 	return a, nil
 }
 
@@ -133,7 +136,10 @@ func (i importedItems) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor,
 	return i.service.Import(ctx, tx, actor, projectID, importID, created)
 }
 
-func (a *app) close() { a.pool.Close() }
+func (a *app) close() {
+	a.live.Close()
+	a.pool.Close()
+}
 
 // newJobClient returns a client that can queue jobs, and run them if this process works.
 func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (*river.Client[pgx.Tx], error) {
@@ -183,6 +189,15 @@ func (a *app) register(api huma.API) {
 	a.workItems.Register(members)
 	a.imports.Register(members)
 	a.readmodel.Register(members)
+	a.live.Register(members, a.access)
+}
+
+// access is what someone may still see while they stay connected.
+func (a *app) access(ctx context.Context, user httpapi.User, workspaceID uuid.UUID) (authz.Actor, bool, error) {
+	if ok, err := a.identity.IsSignedIn(ctx, user.SessionID); err != nil || !ok {
+		return authz.Actor{}, false, err
+	}
+	return a.workspaces.Actor(ctx, user.ID, workspaceID)
 }
 
 type instanceOutput struct {
@@ -243,6 +258,7 @@ func (a *app) serve(ctx context.Context) error {
 			return fmt.Errorf("start background jobs: %w", err)
 		}
 	}
+	a.live.Start()
 	go func() { failed <- server.ListenAndServe() }()
 	a.log.InfoContext(ctx, "serving", "address", a.cfg.ListenAddr, "url", a.cfg.BaseURL.String(),
 		"version", version.Version, "edition", edition, "worker", a.withWorker)
@@ -259,6 +275,7 @@ func (a *app) serve(ctx context.Context) error {
 	}
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.softStop)
 	defer cancel()
+	a.live.Close() // open pages would keep the server waiting
 	return errors.Join(err, server.Shutdown(stopCtx), a.stopJobs(stopCtx))
 }
 

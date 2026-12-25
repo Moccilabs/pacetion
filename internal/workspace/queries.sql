@@ -16,6 +16,10 @@ SELECT sqlc.embed(w), m.role
 FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
 WHERE w.slug = @slug AND m.user_id = @user_id AND w.archived_at IS NULL;
 
+-- name: GetRole :one
+SELECT m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id AND w.archived_at IS NULL;
+
 -- name: ListMemberWorkspaces :many
 SELECT sqlc.embed(w), m.role, m.id AS membership_id
 FROM memberships m JOIN workspaces w ON w.id = m.workspace_id

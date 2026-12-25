@@ -507,6 +507,23 @@ func (q *Queries) LockLabel(ctx context.Context, arg LockLabelParams) (Label, er
 	return i, err
 }
 
+const lockOpenProject = `-- name: LockOpenProject :one
+SELECT identifier FROM projects WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL FOR NO KEY UPDATE
+`
+
+type LockOpenProjectParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// The same without an archived one.
+func (q *Queries) LockOpenProject(ctx context.Context, arg LockOpenProjectParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockOpenProject, arg.WorkspaceID, arg.ID)
+	var identifier string
+	err := row.Scan(&identifier)
+	return identifier, err
+}
+
 const lockProject = `-- name: LockProject :one
 SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number FROM projects WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
 `

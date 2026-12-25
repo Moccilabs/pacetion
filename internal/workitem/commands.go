@@ -191,7 +191,7 @@ func (s *Service) add(ctx context.Context, c *command, projectID, importID uuid.
 	if !authz.Can(c.actor, authz.WorkItemCreate, where) {
 		return httpapi.Forbidden()
 	}
-	// Creations in one project take turns since TakeNumbers, so nobody else uses these ranks.
+	// Creations and moves in one project take turns since TakeNumbers, so nobody else uses these ranks.
 	last, err := c.q.LastRank(ctx, store.LastRankParams{WorkspaceID: workspaceID, ProjectID: projectID})
 	if err != nil {
 		return err
@@ -297,7 +297,7 @@ func sameDay(a, b *time.Time) bool {
 
 // edit changes the same fields of several work items, all or none, and returns them.
 func (s *Service) edit(ctx context.Context, actor authz.Actor, targets []target, in fields) (items []Item, err error) {
-	err = s.change(ctx, actor, targets, authz.WorkItemEdit, in.people(), func(c command) error {
+	err = s.change(ctx, actor, targets, authz.WorkItemEdit, in.people(), s.projects.Hold, func(c command) error {
 		var projects []uuid.UUID
 		for n, row := range c.rows {
 			if row.ArchivedAt != nil {
@@ -337,7 +337,7 @@ func (s *Service) edit(ctx context.Context, actor authz.Actor, targets []target,
 		}
 		if len(conflicts) > 0 {
 			// Returning an error also undoes what was saved until here.
-			return s.conflict(ctx, c, conflicts, targets[0].Location != "")
+			return s.conflict(ctx, c, errConflict, conflicts, targets[0].Location != "")
 		}
 		if err := s.events.Publish(ctx, c.tx, events...); err != nil {
 			return err
@@ -359,7 +359,7 @@ func (s *Service) save(ctx context.Context, c command, row store.WorkItem, label
 	}
 	return c.q.UpdateItem(ctx, store.UpdateItemParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate,
+		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank,
 	})
 }
 
@@ -386,12 +386,12 @@ func unchangedSince(ctx context.Context, tx pgx.Tx, stored store.WorkItem, seen 
 }
 
 // conflict returns the 409 with what is stored now: a list for a command about several.
-func (s *Service) conflict(ctx context.Context, c command, rows []store.WorkItem, list bool) error {
+func (s *Service) conflict(ctx context.Context, c command, reason *httpapi.Problem, rows []store.WorkItem, list bool) error {
 	items, err := s.view(ctx, c.tx, c.actor, c.identifiers, rows)
 	if err != nil {
 		return err
 	}
-	problem := *errConflict
+	problem := *reason
 	if list {
 		problem.Current = toBodies(items)
 	} else {
@@ -402,7 +402,7 @@ func (s *Service) conflict(ctx context.Context, c command, rows []store.WorkItem
 
 // archive hides work items. Doing it twice is fine.
 func (s *Service) archive(ctx context.Context, actor authz.Actor, targets []target) error {
-	return s.change(ctx, actor, targets, authz.WorkItemArchive, nil, func(c command) error {
+	return s.change(ctx, actor, targets, authz.WorkItemArchive, nil, s.projects.Hold, func(c command) error {
 		ids := make([]uuid.UUID, len(c.rows))
 		for n, row := range c.rows {
 			ids[n] = row.ID
@@ -421,7 +421,7 @@ func (s *Service) archive(ctx context.Context, actor authz.Actor, targets []targ
 
 // restore brings archived work items back as they were. Doing it twice is fine.
 func (s *Service) restore(ctx context.Context, actor authz.Actor, targets []target) error {
-	return s.change(ctx, actor, targets, authz.WorkItemArchive, nil, func(c command) error {
+	return s.change(ctx, actor, targets, authz.WorkItemArchive, nil, s.projects.Hold, func(c command) error {
 		var events []event.Event
 		for n, row := range c.rows {
 			if row.ArchivedAt == nil {

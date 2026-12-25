@@ -116,6 +116,19 @@ type changeItemInput struct {
 	Body workItemChangeBody
 }
 
+type moveBody struct {
+	Version  int32      `json:"version" doc:"The version that the move is based on."`
+	StatusID uuid.UUID  `json:"status_id" doc:"The status that it has afterwards, which can be the same."`
+	After    *uuid.UUID `json:"after,omitempty" doc:"The ID of the work item that it goes right after. It has to have the status."`
+	Before   *uuid.UUID `json:"before,omitempty" doc:"The same for the one that it goes right before. Only one of the two."`
+}
+
+type moveItemInput struct {
+	Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
+	Item string `path:"item" maxLength:"200" example:"WEB-12" doc:"The ID of the work item, or its code."`
+	Body moveBody
+}
+
 type workItemVersionBody struct {
 	ID      uuid.UUID `json:"id"`
 	Version int32     `json:"version" doc:"The version that the change is based on."`
@@ -196,6 +209,24 @@ func (s *Service) Register(members huma.API) {
 			return nil, err
 		}
 		return &itemOutput{Body: toBody(items[0])}, nil
+	})
+
+	huma.Register(members, huma.Operation{
+		OperationID: "move-work-item", Method: http.MethodPost, Path: "/work-items/{item}/move", Tags: tags,
+		Summary: "Move a work item to another place",
+		Description: "For everyone who sees the project. Sets the status and the place in the order that people choose, which is one for the " +
+			"whole project: also work items that a filter hides keep their place in it. Without `after` and `before` it goes to the end. " +
+			"The answer is 409, with the work item as it is now in `current`, if someone else has moved it or changed its status since " +
+			"`version` (`version_conflict`), or if the other work item is gone or has another status (`place_gone`).",
+		Errors: []int{http.StatusForbidden, http.StatusConflict, http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *moveItemInput) (*itemOutput, error) {
+		item, err := s.move(ctx, httpapi.CurrentActor(ctx), target{Ref: in.Item, Version: in.Body.Version}, place{
+			StatusID: in.Body.StatusID, After: in.Body.After, Before: in.Body.Before,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &itemOutput{Body: toBody(item)}, nil
 	})
 
 	huma.Register(members, huma.Operation{

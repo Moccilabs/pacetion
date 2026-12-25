@@ -7,7 +7,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { buildRouter } from "./router";
 
-// Failed loads show an error page with a retry button, so nothing repeats on its own.
+// Failed loads show an error page with a retry button, so nothing repeats on its own. Only without
+// any answer does the client try once more.
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const router = buildRouter(queryClient);
 

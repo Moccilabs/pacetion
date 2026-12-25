@@ -1,12 +1,13 @@
-import { Archive02Icon, ArrowLeft01Icon, Calendar03Icon, MoreHorizontalIcon, Tag01Icon } from "@hugeicons/core-free-icons";
-import { memo, useState } from "react";
+import { Calendar03Icon, MoreHorizontalIcon, Tag01Icon } from "@hugeicons/core-free-icons";
+import { memo } from "react";
 import type { Label, Status, WorkItem } from "../../api/client";
 import { Checkbox } from "../../components/field";
 import { Icon } from "../../components/icon";
 import { Popover } from "../../components/popover";
-import { type Change, useArchive, useItemChange } from "./changes";
-import { Assignee, DueDate, LabelPills, PriorityIcon, roomFor, StatusIcon } from "./fields";
-import { AssigneePicker, choiceClass, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
+import { type Change, useItemChange } from "./changes";
+import { Assignee, DueDate, LabelPills, NoAccount, PriorityIcon, roomFor, StatusIcon } from "./fields";
+import { ItemMenu } from "./item-menu";
+import { AssigneePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
 import { priorities, shortDate } from "./view";
 
 type RowProps = {
@@ -87,11 +88,7 @@ export const ItemRow = memo(function ItemRow({ place, item, statuses, labels, to
         >
           {(close) => (
             <>
-              {item.assignee_text && (
-                <p className="mb-1 border-b border-border px-2 pt-1 pb-2 text-[13px] break-words text-muted-foreground">
-                  <span className="font-medium text-foreground">{item.assignee_text}</span> has no account. Choosing someone replaces the name.
-                </p>
-              )}
+              <NoAccount name={item.assignee_text} />
               <AssigneePicker {...place} value={item.assignee?.user_id ?? (item.assignee_text ? undefined : null)} onPick={(assignee) => set({ assignee }, close)} />
             </>
           )}
@@ -104,7 +101,7 @@ export const ItemRow = memo(function ItemRow({ place, item, statuses, labels, to
           triggerClassName="-ml-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
           trigger={<Icon icon={MoreHorizontalIcon} />}
         >
-          {(close) => <Actions slug={place.slug} item={item} onSet={set} close={close} />}
+          {(close) => <ItemMenu place={place} item={item} onSet={set} close={close} />}
         </Popover>
       </td>
     </tr>
@@ -113,52 +110,3 @@ export const ItemRow = memo(function ItemRow({ place, item, statuses, labels, to
 
 /** A field without a value only shows up for someone who is about to give it one. */
 const emptyValue = "text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100";
-
-type ActionsProps = { slug: string; item: WorkItem; onSet: (change: Change, close?: () => void) => void; close: () => void };
-
-/** Also leads to the fields that a narrow list has no room for. */
-function Actions({ slug, item, onSet, close }: ActionsProps) {
-  const archive = useArchive(slug);
-  const [field, setField] = useState<"labels" | "due">();
-  if (field) {
-    return (
-      <>
-        <button type="button" onClick={() => setField(undefined)} className={`${choiceClass} mb-1 text-[13px] font-semibold focus-visible:outline-offset-[-2px]`}>
-          <Icon icon={ArrowLeft01Icon} size={14} />
-          {field === "labels" ? "Labels" : "Due date"}
-        </button>
-        {field === "labels" ? (
-          <LabelPicker slug={slug} values={item.label_ids} onChange={(ids) => onSet({ label_ids: ids })} />
-        ) : (
-          <DueDatePicker value={item.due_date} onPick={(date) => onSet({ due_date: date }, close)} />
-        )}
-      </>
-    );
-  }
-  const action = `${choiceClass} focus-visible:outline-offset-[-2px]`;
-  return (
-    <>
-      <button type="button" onClick={() => setField("labels")} className={action}>
-        <Icon icon={Tag01Icon} size={14} />
-        Labels
-      </button>
-      <button type="button" onClick={() => setField("due")} className={action}>
-        <Icon icon={Calendar03Icon} size={14} />
-        Due date
-      </button>
-      {item.can_archive && (
-        <button
-          type="button"
-          onClick={() => {
-            archive.mutate([item]);
-            close();
-          }}
-          className={action}
-        >
-          <Icon icon={Archive02Icon} size={14} />
-          Archive
-        </button>
-      )}
-    </>
-  );
-}

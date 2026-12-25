@@ -28,12 +28,12 @@ export function PriorityIcon({ priority }: { priority: Priority }) {
   );
 }
 
-/** The labels that fit into a row, and how many there are besides. */
-export function LabelPills({ labels, max }: { labels: Label[]; max: number }) {
+/** The labels that fit into a row, and how many there are besides. Without `max` they take as many lines as they need. */
+export function LabelPills({ labels, max = Infinity }: { labels: Label[]; max?: number }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className={`flex min-w-0 items-center gap-1.5 ${max === Infinity ? "flex-wrap" : ""}`}>
       {labels.slice(0, max).map((label) => (
-        <span key={label.id} className="flex min-w-0 items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-[12px] text-muted-foreground">
+        <span key={label.id} className="flex min-w-0 items-center gap-1.5 rounded-full border border-border px-2 py-px text-[12px] leading-[normal] text-muted-foreground">
           <ColorDot color={label.color} size="small" />
           <span className="truncate">{label.name}</span>
         </span>
@@ -45,19 +45,30 @@ export function LabelPills({ labels, max }: { labels: Label[]; max: number }) {
 
 export function DueDate({ date, today, overdue }: { date: string; today: string; overdue: boolean }) {
   return (
-    <span className="flex items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-foreground">
+    <span className="flex items-center gap-1.5 text-[12px] leading-[normal] whitespace-nowrap text-muted-foreground">
       <Icon icon={Calendar03Icon} size={14} />
       <span className={overdue ? "text-destructive" : ""}>{shortDate(date, today)}</span>
     </span>
   );
 }
 
+/** Says above the people to choose from that an import left the name of someone without an account. */
+export function NoAccount({ name }: { name: string | undefined }) {
+  return (
+    name && (
+      <p className="mb-1 border-b border-border px-2 pt-1 pb-2 text-[13px] break-words text-muted-foreground">
+        <span className="font-medium text-foreground">{name}</span> has no account. Choosing someone replaces the name.
+      </p>
+    )
+  );
+}
+
 /** `text` is the name of someone without an account, from an import. */
-export function Assignee({ person, text }: { person: Person | undefined; text?: string | undefined }) {
-  if (person) return <Avatar id={person.user_id} name={person.name} size={24} />;
+export function Assignee({ person, text, size = 24 }: { person: Person | undefined; text?: string | undefined; size?: 22 | 24 }) {
+  if (person) return <Avatar id={person.user_id} name={person.name} size={size} />;
   if (text) {
     return (
-      <span title={`${text} (no account)`} className="flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed border-ring text-[9px] font-semibold text-muted-foreground">
+      <span title={`${text} (no account)`} style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center rounded-full border border-dashed border-ring text-[9px] font-semibold text-muted-foreground">
         {initials(text)}
       </span>
     );

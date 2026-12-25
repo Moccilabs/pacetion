@@ -1,5 +1,6 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+import { FakeEventSource, fakeLocks } from "./stream";
 
 // jsdom has no scrolling.
 window.scrollTo = vi.fn();
@@ -53,5 +54,11 @@ globalThis.IntersectionObserver = class {
     return [];
   }
 };
+
+// Nor a width: this is a desktop.
+window.matchMedia = () => Object.assign(new EventTarget(), { matches: true }) as unknown as MediaQueryList;
+
+globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
+Object.defineProperty(navigator, "locks", { get: () => fakeLocks, configurable: true });
 
 afterEach(cleanup);
