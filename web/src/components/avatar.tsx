@@ -1,0 +1,23 @@
+const tones = [
+  "bg-violet-muted text-violet",
+  "bg-success-muted text-success",
+  "bg-info-muted text-info",
+  "bg-warning-muted text-warning",
+  "bg-destructive-muted text-destructive",
+];
+
+/** Decoration next to a name. The color belongs to the ID, so it stays when the name changes. */
+export function Avatar({ id, name }: { id: string; name: string }) {
+  const tone = Array.from(id).reduce((sum, char) => sum + char.charCodeAt(0), 0) % tones.length;
+  return (
+    <span aria-hidden className={`flex size-[34px] shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${tones[tone]}`}>
+      {initials(name)}
+    </span>
+  );
+}
+
+export function initials(name: string) {
+  const words = name.trim().split(/\s+/);
+  const letters = words.length > 1 ? [words[0], words.at(-1)] : [words[0]];
+  return letters.map((word) => Array.from(word ?? "")[0]?.toUpperCase()).join("");
+}

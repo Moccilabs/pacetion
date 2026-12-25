@@ -5,11 +5,9 @@ import { api, ApiError } from "../api/client";
 import { Button } from "../components/button";
 import { Alert } from "../components/feedback";
 import { TextField } from "../components/field";
-import { type FieldErrors, required, useFieldErrors } from "../form";
+import { type FieldErrors, minPasswordLength, required, useFieldErrors } from "../form";
 import { useStartSession } from "../session";
 import { AuthLayout } from "./auth-layout";
-
-const minPasswordLength = 10;
 
 type Values = { token: string; name: string; email: string; password: string };
 

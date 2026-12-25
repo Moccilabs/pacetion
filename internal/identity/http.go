@@ -50,12 +50,14 @@ type loginBody struct {
 }
 
 type registerInput struct {
-	Body registerBody
+	UserAgent string `header:"User-Agent" hidden:"true"`
+	Body      registerBody
 }
 
 type registerBody struct {
-	Name     string `json:"name" minLength:"1" maxLength:"100"`
-	Email    string `json:"email" minLength:"3" maxLength:"254"`
+	Token    string `json:"token,omitempty" maxLength:"200" doc:"The last part of an invite or join link. Without it, sign-up is closed."`
+	Name     string `json:"name" minLength:"1" maxLength:"100" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line"`
+	Email    string `json:"email,omitempty" maxLength:"254" doc:"Needed with a join link. An invite already has an address, and no other one is accepted."`
 	Password string `json:"password" minLength:"10" maxLength:"200"`
 }
 
@@ -102,11 +104,19 @@ func (s *Service) Register(api, authed huma.API, cookie httpapi.SessionCookie) {
 
 	huma.Register(api, huma.Operation{
 		OperationID: "register", Method: http.MethodPost, Path: "/auth/register", Tags: []string{"Account"},
-		Summary:       "Create an account",
-		Description:   "Always refused for now: this installation accepts no accounts without an invite.",
-		DefaultStatus: http.StatusCreated, Errors: []int{http.StatusForbidden, http.StatusUnprocessableEntity},
-	}, func(context.Context, *registerInput) (*userOutput, error) {
-		return nil, errRegistrationClosed
+		Summary: "Create an account with an invite",
+		Description: "The account joins the workspace of the invite and is signed in. An address that already has an account " +
+			"gets 409: sign in and call accept-invite instead.",
+		DefaultStatus: http.StatusCreated,
+		Errors:        []int{http.StatusForbidden, http.StatusConflict, http.StatusGone, http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *registerInput) (*sessionOutput, error) {
+		session, err := s.SignUp(ctx, SignUpInput{
+			Token: in.Body.Token, Name: in.Body.Name, Email: in.Body.Email, Password: in.Body.Password, UserAgent: in.UserAgent,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &sessionOutput{SetCookie: cookie.Set(session.Token, 0), Body: userBody(session.User)}, nil
 	})
 
 	huma.Register(authed, huma.Operation{

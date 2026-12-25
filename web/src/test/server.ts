@@ -1,11 +1,44 @@
 import { vi } from "vitest";
-import type { Instance, User, Workspace } from "../api/client";
+import type { Instance, Invite, Member, User, Workspace } from "../api/client";
 
 type Answer = { status?: number; body?: unknown };
 type Handler = (request: { url: URL; body: unknown }) => Answer;
 
 export const rafi: User = { id: "u1", name: "Rafi Pratama", email: "rafi@company.com", is_instance_admin: true };
-export const acme: Workspace = { id: "w1", name: "Acme", slug: "acme", role: "owner", created_at: "2026-12-25T00:00:00Z" };
+export const permissions = {
+  owner: ["workspace.view", "member.view", "member.manage", "owner.manage"],
+  admin: ["workspace.view", "member.view", "member.manage"],
+  member: ["workspace.view", "member.view"],
+  guest: ["workspace.view"],
+};
+export const acme: Workspace = {
+  id: "w1",
+  name: "Acme",
+  slug: "acme",
+  role: "owner",
+  permissions: permissions.owner,
+  created_at: "2026-12-25T00:00:00Z",
+};
+/** Acme as someone with another role sees it. */
+export const acmeAs = (role: Workspace["role"]): Workspace => ({ ...acme, role, permissions: permissions[role] });
+
+export const member = (user: { id: string; name: string; email: string }, role: Member["role"]): Member => ({
+  user_id: user.id,
+  name: user.name,
+  email: user.email,
+  role,
+  version: 1,
+  joined_at: "2026-12-25T00:00:00Z",
+});
+export const invite = (email: string, role: Invite["role"] = "member"): Invite => ({
+  id: `invite-${email.split("@")[0]}`,
+  email,
+  role,
+  invited_by: rafi.name,
+  url: `http://localhost:3000/invite/token-of-${email.split("@")[0]}`,
+  created_at: new Date().toISOString(),
+  expires_at: new Date(Date.now() + 6.5 * 86_400_000).toISOString(),
+});
 
 export const problem = (status: number, code: string, detail = "", extra = {}): Answer => ({
   status,
@@ -13,14 +46,21 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 });
 
 /** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean } = {}) {
-  const state = { user: initial.user ?? null, workspaces: initial.workspaces ?? [], setupRequired: initial.setupRequired ?? false };
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[] } = {}) {
+  const state = {
+    user: initial.user ?? null,
+    workspaces: initial.workspaces ?? [],
+    setupRequired: initial.setupRequired ?? false,
+    members: initial.members ?? [member(rafi, "owner")],
+    invites: initial.invites ?? [],
+    joinToken: "team-token",
+  };
   const calls: { operation: string; body: unknown }[] = [];
   const signedIn = (answer: () => Answer) => () => (state.user ? answer() : problem(401, "unauthenticated"));
 
   const handlers: Record<string, Handler> = {
     "GET /api/v1/instance": () => {
-      const body: Instance = { version: "0.1.0", edition: "core", features: [], setup_required: state.setupRequired };
+      const body: Instance = { version: "0.1.0", edition: "core", features: initial.sendsEmail ? ["email"] : [], setup_required: state.setupRequired };
       return { body };
     },
     "GET /api/v1/me": signedIn(() => ({ body: state.user })),
@@ -50,6 +90,48 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     },
   };
 
+  /** The pages below a workspace: the operation without the part that names the workspace. */
+  const inWorkspace = (operation: string, { url, body }: { url: URL; body: unknown }): Answer | undefined => {
+    const [, id] = /\/(?:members|invites)\/([^/]+)$/.exec(operation) ?? [];
+    switch (id ? operation.replace(id, "{id}") : operation) {
+      case "GET /members": {
+        const search = url.searchParams.get("search") ?? "";
+        const role = url.searchParams.get("role");
+        const items = state.members.filter((m) => `${m.name} ${m.email}`.toLowerCase().includes(search.toLowerCase()) && (!role || m.role === role));
+        return { body: { items, total: state.members.length } };
+      }
+      case "PATCH /members/{id}": {
+        const found = state.members.find((m) => m.user_id === id)!;
+        state.members = state.members.map((m) => (m === found ? { ...m, role: (body as Member).role, version: m.version + 1 } : m));
+        return { body: state.members.find((m) => m.user_id === id) };
+      }
+      case "DELETE /members/{id}":
+        state.members = state.members.filter((m) => m.user_id !== id);
+        return { status: 204 };
+      case "GET /roles":
+        return { body: { items: Object.entries(permissions).map(([role, granted]) => ({ role, permissions: granted })) } };
+      case "GET /invites": {
+        const role = url.searchParams.get("role");
+        const items = state.invites.filter((i) => i.email.includes(url.searchParams.get("search") ?? "") && (!role || i.role === role));
+        return { body: { items, total: state.invites.length } };
+      }
+      case "POST /invites": {
+        const items = (body as { invites: Invite[] }).invites.map(({ email, role }) => invite(email, role));
+        state.invites.push(...items);
+        return { status: 201, body: { items } };
+      }
+      case "DELETE /invites/{id}":
+        state.invites = state.invites.filter((i) => i.id !== id);
+        return { status: 204 };
+      case "POST /join-link/reset":
+      case "PUT /join-link":
+        if (operation.endsWith("reset")) state.joinToken = "fresh-token";
+        return { body: { url: `http://localhost:3000/join/${state.joinToken}`, expires_at: new Date(Date.now() + 6.5 * 86_400_000).toISOString() } };
+      default:
+        return undefined;
+    }
+  };
+
   vi.stubGlobal("fetch", async (request: Request) => {
     const url = new URL(request.url);
     const text = await request.text();
@@ -58,11 +140,14 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     calls.push({ operation, body });
     const handler = handlers[operation];
     const found = state.workspaces.find((w) => url.pathname === `/api/v1/workspaces/${w.slug}`);
-    const answer = handler ? handler({ url, body }) : found ? { body: found } : problem(404, "not_found", "Not found.");
+    const outer = state.workspaces.find((w) => url.pathname.startsWith(`/api/v1/workspaces/${w.slug}/`));
+    const inner = !handler && outer && inWorkspace(operation.replace(`/api/v1/workspaces/${outer.slug}`, ""), { url, body });
+    const answer = handler ? handler({ url, body }) : (inner || (found ? { body: found } : problem(404, "not_found", "Not found.")));
     return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status ?? 200 });
   });
 
   return {
+    state,
     calls,
     on: (operation: string, handler: Handler) => void (handlers[operation] = handler),
     sent: (operation: string) => calls.filter((call) => call.operation === operation).map((call) => call.body),

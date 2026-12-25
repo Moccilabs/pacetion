@@ -12,7 +12,8 @@ export function useStartSession() {
   };
 }
 
-export function useSignOut() {
+/** Signs out, then opens the sign-in page, or does something else with `afterwards`. */
+export function useSignOut(afterwards?: () => Promise<void>) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return useMutation({
@@ -28,12 +29,12 @@ export function useSignOut() {
       const instance = queryClient.getQueryData(instanceQuery.queryKey);
       queryClient.clear();
       if (instance) queryClient.setQueryData(instanceQuery.queryKey, instance);
-      await navigate({ to: "/sign-in" });
+      await (afterwards ? afterwards() : navigate({ to: "/sign-in" }));
     },
   });
 }
 
 /** Accepts only paths on this site, so a crafted link cannot send users elsewhere after signing in. */
 export function safeNext(next: unknown): string | undefined {
-  return typeof next === "string" && /^\/[a-z0-9][a-z0-9/-]*$/.test(next) ? next : undefined;
+  return typeof next === "string" && /^\/[A-Za-z0-9][A-Za-z0-9_/-]*$/.test(next) ? next : undefined;
 }

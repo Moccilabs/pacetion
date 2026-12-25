@@ -1,24 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
-import { buildRouter } from "./router";
+import { heading, open, press } from "./test/open";
 import { acme, fakeServer, problem, rafi } from "./test/server";
-
-function open(path: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = buildRouter(queryClient, createMemoryHistory({ initialEntries: [path] }));
-  render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
-  return { path: () => router.state.location.pathname };
-}
-
-const heading = (name: string) => screen.findByRole("heading", { name });
-const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
 
 test("a new installation leads from setup to the first workspace", async () => {
   const server = fakeServer({ setupRequired: true });
@@ -46,6 +30,11 @@ test("a new installation leads from setup to the first workspace", async () => {
   await press("Product");
   await press("Continue");
 
+  await heading("Invite your team");
+  expect(app.path()).toBe("/acme-cafe/onboarding/invite");
+  await userEvent.click(screen.getByRole("link", { name: "Skip for now" }));
+  await heading("Acme Café is ready");
+  await userEvent.click(screen.getByRole("link", { name: "Go to Acme Café" }));
   await heading("Welcome to Acme Café");
   expect(app.path()).toBe("/acme-cafe");
   expect(server.sent("POST /api/v1/workspaces")).toEqual([
@@ -117,6 +106,7 @@ test("the password can be shown", async () => {
 
 test.each([
   ["/acme", "/acme"],
+  ["/invite/AZaz09_-x", "/invite/AZaz09_-x"],
   ["//evil.example", "/other"],
   ["https://evil.example", "/other"],
   ["/\\evil.example", "/other"],

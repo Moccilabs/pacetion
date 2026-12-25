@@ -27,7 +27,10 @@ import (
 
 func TestMain(m *testing.M) { dbtest.Main(m) }
 
-const password = "correct horse battery"
+const (
+	password  = "correct horse battery"
+	secretKey = "test-secret-key-test-secret-key-test"
+)
 
 // instance is a running Pacetion with its own database.
 type instance struct {
@@ -36,12 +39,15 @@ type instance struct {
 	owner *pgxpool.Pool // sees everything, for checking results
 }
 
-func start(t *testing.T) *instance {
+func start(t *testing.T, options ...func(*config.App)) *instance {
 	t.Helper()
 	d := dbtest.New(t)
 	server := httptest.NewUnstartedServer(nil)
 	base := &url.URL{Scheme: "http", Host: server.Listener.Addr().String()}
-	cfg := config.App{BaseURL: base, DatabaseURL: d.AppURL()}
+	cfg := config.App{BaseURL: base, DatabaseURL: d.AppURL(), SecretKey: secretKey}
+	for _, option := range options {
+		option(&cfg)
+	}
 	a, err := newApp(t.Context(), cfg, slog.New(slog.DiscardHandler), false)
 	if err != nil {
 		t.Fatal(err)
@@ -143,9 +149,9 @@ func setupBody(token string) object {
 }
 
 // startWithAdmin returns an instance whose first account is signed in.
-func startWithAdmin(t *testing.T) (*instance, *client) {
+func startWithAdmin(t *testing.T, options ...func(*config.App)) (*instance, *client) {
 	t.Helper()
-	i := start(t)
+	i := start(t, options...)
 	token, err := i.app.identity.IssueSetupToken(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +161,8 @@ func startWithAdmin(t *testing.T) (*instance, *client) {
 	return i, c
 }
 
-// addUser creates a second account. There is no way to join yet, so it copies the first one's password.
+// addUser creates an account outside every workspace and signs it in. It copies the
+// first account's password.
 func (i *instance) addUser(t *testing.T, email string) *client {
 	t.Helper()
 	_, err := i.owner.Exec(t.Context(), `INSERT INTO users (id, name, email, password_hash)
@@ -281,8 +288,12 @@ func TestParallelSetupsCreateOneUser(t *testing.T) {
 func TestRegistrationIsClosed(t *testing.T) {
 	t.Parallel()
 	i, _ := startWithAdmin(t)
-	i.client(t).post("/api/v1/auth/register", object{"name": "Eve", "email": "eve@example.com", "password": password}).
-		want(t, http.StatusForbidden, "registration_closed")
+	for _, body := range []object{
+		{"name": "Eve", "email": "eve@example.com", "password": password},
+		{"name": "Eve", "email": "eve@example.com", "password": password, "token": ""},
+	} {
+		i.client(t).post("/api/v1/auth/register", body).want(t, http.StatusForbidden, "registration_closed")
+	}
 	if n := i.count(t, "SELECT count(*) FROM users"); n != 1 {
 		t.Errorf("%d users, want 1", n)
 	}

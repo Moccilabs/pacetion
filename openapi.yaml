@@ -1,5 +1,16 @@
 components:
   schemas:
+    CreatedInvitesBody:
+      additionalProperties: false
+      properties:
+        items:
+          description: In the order of the request.
+          items:
+            $ref: "#/components/schemas/InviteBody"
+          type: array
+      required:
+        - items
+      type: object
     FieldProblem:
       additionalProperties: false
       properties:
@@ -39,6 +50,116 @@ components:
         - features
         - setup_required
       type: object
+    InvitationBody:
+      additionalProperties: false
+      properties:
+        email:
+          description: The invited address. Missing for a join link.
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        invited_by:
+          description: The name of the person who sent the invite.
+          type: string
+        kind:
+          description: An invite is for one address and works once. A join link is for anyone.
+          enum:
+            - invite
+            - join
+          type: string
+        role:
+          enum:
+            - owner
+            - admin
+            - member
+            - guest
+          type: string
+        workspace_name:
+          type: string
+        workspace_slug:
+          type: string
+      required:
+        - kind
+        - workspace_name
+        - workspace_slug
+        - role
+        - expires_at
+      type: object
+    InviteBody:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        email:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        invited_by:
+          description: The name of the person who sent it. Missing when that account is gone.
+          type: string
+        role:
+          enum:
+            - owner
+            - admin
+            - member
+            - guest
+          type: string
+        url:
+          description: The link to pass on. Missing when the invite has expired, and on an owner's invite unless you may add owners.
+          type: string
+      required:
+        - id
+        - email
+        - role
+        - created_at
+        - expires_at
+      type: object
+    InviteListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/InviteBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+        total:
+          description: How many open and expired invites the workspace has, whatever the search and filter.
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
+    InviteTokenBody:
+      additionalProperties: false
+      properties:
+        token:
+          description: The last part of an invite or join link.
+          maxLength: 200
+          type: string
+      required:
+        - token
+      type: object
+    JoinLinkBody:
+      additionalProperties: false
+      properties:
+        expires_at:
+          format: date-time
+          type: string
+        url:
+          description: Anyone with this link can join as a member.
+          type: string
+      required:
+        - url
+        - expires_at
+      type: object
     LoginBody:
       additionalProperties: false
       properties:
@@ -56,6 +177,106 @@ components:
       required:
         - email
         - password
+      type: object
+    MemberBody:
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        joined_at:
+          format: date-time
+          type: string
+        last_active_at:
+          description: Accurate to 5 minutes. Missing for someone who was never here.
+          format: date-time
+          type: string
+        name:
+          type: string
+        role:
+          enum:
+            - owner
+            - admin
+            - member
+            - guest
+          type: string
+        user_id:
+          type: string
+        version:
+          description: Send it along when you change the role.
+          format: int32
+          type: integer
+      required:
+        - user_id
+        - name
+        - email
+        - role
+        - version
+        - joined_at
+      type: object
+    MemberChangeBody:
+      additionalProperties: false
+      properties:
+        role:
+          enum:
+            - owner
+            - admin
+            - member
+            - guest
+          type: string
+        version:
+          description: The version from the member list. If the role has changed since then, the answer is 409.
+          format: int32
+          type: integer
+      required:
+        - role
+        - version
+      type: object
+    MemberListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/MemberBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+        total:
+          description: How many members the workspace has, whatever the search and filter.
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
+    NewInviteBody:
+      additionalProperties: false
+      properties:
+        email:
+          maxLength: 254
+          type: string
+        role:
+          enum:
+            - owner
+            - admin
+            - member
+            - guest
+          type: string
+      required:
+        - email
+        - role
+      type: object
+    NewInvitesBody:
+      additionalProperties: false
+      properties:
+        invites:
+          items:
+            $ref: "#/components/schemas/NewInviteBody"
+          maxItems: 20
+          minItems: 1
+          type: array
+      required:
+        - invites
       type: object
     NewWorkspaceBody:
       additionalProperties: false
@@ -136,21 +357,56 @@ components:
       additionalProperties: false
       properties:
         email:
+          description: Needed with a join link. An invite already has an address, and no other one is accepted.
           maxLength: 254
-          minLength: 3
           type: string
         name:
           maxLength: 100
           minLength: 1
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
           type: string
         password:
           maxLength: 200
           minLength: 10
           type: string
+        token:
+          description: The last part of an invite or join link. Without it, sign-up is closed.
+          maxLength: 200
+          type: string
       required:
         - name
-        - email
         - password
+      type: object
+    RoleBody:
+      additionalProperties: false
+      properties:
+        permissions:
+          description: Clients ignore names they do not know.
+          items:
+            type: string
+          type: array
+        role:
+          enum:
+            - owner
+            - admin
+            - member
+            - guest
+          type: string
+      required:
+        - role
+        - permissions
+      type: object
+    RoleListBody:
+      additionalProperties: false
+      properties:
+        items:
+          description: The most powerful role first.
+          items:
+            $ref: "#/components/schemas/RoleBody"
+          type: array
+      required:
+        - items
       type: object
     SetupBody:
       additionalProperties: false
@@ -225,6 +481,11 @@ components:
           type: string
         name:
           type: string
+        permissions:
+          description: What the signed-in user may do in the whole workspace. Clients ignore names they do not know.
+          items:
+            type: string
+          type: array
         role:
           description: The role of the signed-in user.
           enum:
@@ -241,6 +502,7 @@ components:
         - name
         - slug
         - role
+        - permissions
         - created_at
       type: object
     WorkspaceListBody:
@@ -340,7 +602,7 @@ paths:
         - Account
   /api/v1/auth/register:
     post:
-      description: "Always refused for now: this installation accepts no accounts without an invite."
+      description: "The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead."
       operationId: register
       requestBody:
         content:
@@ -355,12 +617,28 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserBody"
           description: Created
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
         "403":
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
         "422":
           content:
             application/problem+json:
@@ -373,7 +651,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Internal Server Error
-      summary: Create an account
+      summary: Create an account with an invite
       tags:
         - Account
   /api/v1/instance:
@@ -395,6 +673,90 @@ paths:
       summary: Get the server version and features
       tags:
         - Installation
+  /api/v1/invites/accept:
+    post:
+      description: Returns the workspace. Someone who is already a member keeps their role. An invite for another address gets 403 with the code `invite_for_other_address`.
+      operationId: accept-invite
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InviteTokenBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Join a workspace with the signed-in account
+      tags:
+        - Invites
+  /api/v1/invites/lookup:
+    post:
+      description: Needs no account. An expired, revoked, used or unknown link gets 410, always with the same code.
+      operationId: look-up-invite
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InviteTokenBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationBody"
+          description: OK
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      summary: See where an invite or join link leads
+      tags:
+        - Invites
   /api/v1/me:
     get:
       operationId: get-me
@@ -613,3 +975,553 @@ paths:
       summary: Get a workspace
       tags:
         - Workspaces
+  /api/v1/workspaces/{slug}/invites:
+    get:
+      description: The newest first. Expired invites stay until they are renewed or revoked.
+      operationId: list-invites
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: Part of an email address.
+          explode: false
+          in: query
+          name: search
+          schema:
+            description: Part of an email address.
+            maxLength: 254
+            pattern: ^[^\p{Cc}]*$
+            patternDescription: text on one line
+            type: string
+        - explode: false
+          in: query
+          name: role
+          schema:
+            enum:
+              - owner
+              - admin
+              - member
+              - guest
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InviteListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List pending invites
+      tags:
+        - Invites
+    post:
+      description: Creates all invites or none. An invite is valid for 7 days, works once, and replaces an earlier one for the same address. It is only emailed if the installation lists the feature `email`; otherwise pass on the links yourself.
+      operationId: create-invites
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewInvitesBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedInvitesBody"
+          description: Created
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Invite people by email address
+      tags:
+        - Invites
+  /api/v1/workspaces/{slug}/invites/{invite_id}:
+    delete:
+      operationId: revoke-invite
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: invite_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Revoke an invite
+      tags:
+        - Invites
+  /api/v1/workspaces/{slug}/invites/{invite_id}/renew:
+    post:
+      description: For the same address and role. The old link stops working.
+      operationId: renew-invite
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: invite_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InviteBody"
+          description: Created
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Replace an invite with a new one
+      tags:
+        - Invites
+  /api/v1/workspaces/{slug}/join-link:
+    put:
+      description: Creates a link if there is none or it has expired. Anyone with the link can join as a member for 7 days.
+      operationId: ensure-join-link
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoinLinkBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the join link
+      tags:
+        - Invites
+  /api/v1/workspaces/{slug}/join-link/reset:
+    post:
+      description: The old link stops working.
+      operationId: reset-join-link
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoinLinkBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Replace the join link
+      tags:
+        - Invites
+  /api/v1/workspaces/{slug}/members:
+    get:
+      description: In the order in which they joined.
+      operationId: list-members
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: Part of a name or email address.
+          explode: false
+          in: query
+          name: search
+          schema:
+            description: Part of a name or email address.
+            maxLength: 254
+            pattern: ^[^\p{Cc}]*$
+            patternDescription: text on one line
+            type: string
+        - explode: false
+          in: query
+          name: role
+          schema:
+            enum:
+              - owner
+              - admin
+              - member
+              - guest
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List members
+      tags:
+        - Members
+  /api/v1/workspaces/{slug}/members/{user_id}:
+    delete:
+      description: Everyone may remove themselves. The join link and open invites for the person's address stop working, so that they cannot come back with them. If the person could manage members, this also goes for all open invites they could see. Those stay listed and can be renewed.
+      operationId: remove-member
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: user_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Remove a member, or leave the workspace
+      tags:
+        - Members
+    patch:
+      description: The new role counts from the member's next request. Open invites for roles that the member can no longer give stop working, and can be renewed. The join link ends when the member can no longer invite members.
+      operationId: change-member-role
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: user_id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberChangeBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Change a member's role
+      tags:
+        - Members
+  /api/v1/workspaces/{slug}/roles:
+    get:
+      operationId: list-roles
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleListBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List what each role may do
+      tags:
+        - Members

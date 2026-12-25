@@ -4,14 +4,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { api, ApiError, type SlugAvailability, type User } from "../api/client";
 import { slugAvailabilityQuery } from "../api/queries";
-import { Brand } from "../components/brand";
 import { Button } from "../components/button";
 import { Alert } from "../components/feedback";
 import { SelectField, TextField } from "../components/field";
 import { Icon } from "../components/icon";
 import { required, useFieldErrors } from "../form";
-import { useSignOut } from "../session";
 import { slugFromName } from "../slug";
+import { OnboardingBody, OnboardingFooter, OnboardingHeading, OnboardingLayout } from "./onboarding-layout";
 
 const teamSizes = [
   ["1-5", "1 – 5 people"],
@@ -39,7 +38,6 @@ const slugProblems: Record<NonNullable<SlugAvailability["reason"]>, string> = {
 export function CreateWorkspaceScreen({ user }: { user: User }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const signOut = useSignOut();
   const [name, setName] = useState("");
   const [customSlug, setCustomSlug] = useState<string>(); // undefined while it follows the name
   const [teamSize, setTeamSize] = useState<TeamSize | "">("");
@@ -55,7 +53,7 @@ export function CreateWorkspaceScreen({ user }: { user: User }) {
     },
     onSuccess: async (workspace) => {
       await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
-      await navigate({ to: "/$slug", params: { slug: workspace.slug } });
+      await navigate({ to: "/$slug/onboarding/invite", params: { slug: workspace.slug } });
     },
   });
   const lostRace = create.error instanceof ApiError && create.error.code === "slug_taken";
@@ -71,31 +69,12 @@ export function CreateWorkspaceScreen({ user }: { user: User }) {
   };
 
   return (
-    <div className="bg-onboarding flex min-h-dvh flex-col items-center gap-10 pt-10 sm:gap-[72px] sm:pb-10">
-      <title>Create your workspace · Pacetion</title>
-      <header className="flex w-full items-center gap-4 px-4 sm:px-12">
-        <Brand />
-        <div className="ml-auto flex min-w-0 items-center gap-2 text-[13px]">
-          <span className="truncate text-muted-foreground">{user.email}</span>
-          <button type="button" disabled={signOut.isPending} onClick={() => signOut.mutate()} className="shrink-0 rounded-sm font-medium">
-            Log out
-          </button>
-        </div>
-      </header>
-      <main className="w-full sm:w-[520px] sm:px-0">
-        <form
-          noValidate
-          onSubmit={submit}
-          className="overflow-hidden rounded-[16px] border border-border bg-card shadow-card"
-        >
-          <div className="flex flex-col gap-[22px] px-4 py-6 sm:p-8">
-            <div className="flex flex-col gap-1.5">
-              <h1 className="text-[24px] font-semibold tracking-[-0.5px]">Create your workspace</h1>
-              <p className="text-[14px] leading-[21px] text-muted-foreground">
-                A workspace is where your team plans, tracks and ships work together.
-              </p>
-            </div>
-            {signOut.isError && <Alert title="Couldn't log out">{signOut.error.message}</Alert>}
+    <OnboardingLayout user={user} step={1} title="Create your workspace">
+        <form noValidate onSubmit={submit}>
+          <OnboardingBody>
+            <OnboardingHeading title="Create your workspace">
+              A workspace is where your team plans, tracks and ships work together.
+            </OnboardingHeading>
             {formError && <Alert title="Couldn't create the workspace">{formError.message}</Alert>}
             <TextField
               label="Workspace name"
@@ -159,15 +138,14 @@ export function CreateWorkspaceScreen({ user }: { user: User }) {
                 })}
               </div>
             </fieldset>
-          </div>
-          <div className="flex justify-end border-t border-border bg-sidebar p-4 sm:px-8">
-            <Button type="submit" loading={create.isPending}>
+          </OnboardingBody>
+          <OnboardingFooter>
+            <Button type="submit" loading={create.isPending} className="ml-auto">
               Continue
             </Button>
-          </div>
+          </OnboardingFooter>
         </form>
-      </main>
-    </div>
+    </OnboardingLayout>
   );
 }
 

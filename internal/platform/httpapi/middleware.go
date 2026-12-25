@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -69,12 +70,23 @@ func logRequests(log *slog.Logger) func(http.Handler) http.Handler {
 				if r.URL.Path == HealthPath {
 					level = slog.LevelDebug
 				}
-				log.Log(r.Context(), level, "request", "method", r.Method, "path", r.URL.Path,
+				log.Log(r.Context(), level, "request", "method", r.Method, "path", loggedPath(r.URL.Path),
 					"status", ww.Status(), "duration_ms", time.Since(start).Milliseconds())
 			}()
 			next.ServeHTTP(ww, r)
 		})
 	}
+}
+
+// loggedPath hides the token in the address of an invite or a join link: whoever has
+// it can join the workspace.
+func loggedPath(path string) string {
+	for _, prefix := range []string{"/invite/", "/join/"} {
+		if strings.HasPrefix(path, prefix) {
+			return prefix + "[hidden]"
+		}
+	}
+	return path
 }
 
 // securityHeaders also enforces that the web app loads nothing from other servers:
@@ -86,7 +98,8 @@ func securityHeaders(next http.Handler) http.Handler {
 			"base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "same-origin")
+		// Addresses of invites contain a token, and proxies like to log the Referer.
+		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
 }

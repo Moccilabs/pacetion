@@ -3,7 +3,6 @@ package workspace
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/riverqueue/river"
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
@@ -21,15 +21,30 @@ import (
 	"github.com/Moccilabs/pacetion/internal/workspace/store"
 )
 
+// Users is what this module needs to know about accounts. Every method runs inside
+// the transaction of the caller.
+type Users interface {
+	// Email returns the normalized address of one account.
+	Email(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, error)
+	// IDsByEmail finds accounts by normalized address and leaves out unknown ones.
+	IDsByEmail(ctx context.Context, tx pgx.Tx, emails []string) (map[string]uuid.UUID, error)
+	Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error)
+}
+
 // Service manages workspaces.
 type Service struct {
 	db     *tenancy.DB
+	jobs   *river.Client[pgx.Tx]
 	events *event.Publisher
+	users  Users
+	links  *Links
+	// sendsEmail tells whether new invites go out by email. Without it, people copy the links.
+	sendsEmail bool
 }
 
-// New returns the service.
-func New(db *tenancy.DB, events *event.Publisher) *Service {
-	return &Service{db: db, events: events}
+// New returns the service. jobs must know the jobs from AddJobs.
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, links *Links, sendsEmail bool) *Service {
+	return &Service{db: db, jobs: jobs, events: event.NewPublisher(jobs), users: users, links: links, sendsEmail: sendsEmail}
 }
 
 // Workspace is a workspace as one of its members sees it.
@@ -43,7 +58,6 @@ type Workspace struct {
 
 var (
 	errSlugTaken = httpapi.NewProblem(http.StatusConflict, "slug_taken", "This URL is already taken.")
-	errCursor    = httpapi.NewProblem(http.StatusBadRequest, "invalid_cursor", "This cursor is not valid.")
 	errEmptyName = &huma.ErrorDetail{Location: "body.name", Message: "enter a name"}
 
 	slugMessages = map[slugReason]string{
@@ -157,9 +171,9 @@ func (s *Service) forMember(ctx context.Context, userID uuid.UUID, slug string) 
 
 // list returns the user's workspaces, oldest membership first.
 func (s *Service) list(ctx context.Context, userID uuid.UUID, cursor string, limit int) (items []Workspace, next string, err error) {
-	after, err := decodeCursor(cursor)
+	after, err := httpapi.DecodeCursor(cursor)
 	if err != nil {
-		return nil, "", errCursor
+		return nil, "", err
 	}
 	var rows []store.ListMemberWorkspacesRow
 	err = s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
@@ -173,24 +187,11 @@ func (s *Service) list(ctx context.Context, userID uuid.UUID, cursor string, lim
 	}
 	if len(rows) > limit {
 		rows = rows[:limit]
-		next = encodeCursor(rows[limit-1].MembershipID)
+		next = httpapi.EncodeCursor(rows[limit-1].MembershipID)
 	}
 	items = make([]Workspace, len(rows))
 	for i, row := range rows {
 		items[i] = Workspace{ID: row.ID, Name: row.Name, Slug: row.Slug, CreatedAt: row.CreatedAt, Role: authz.Role(row.Role)}
 	}
 	return items, next, nil
-}
-
-func encodeCursor(id uuid.UUID) string { return base64.RawURLEncoding.EncodeToString(id[:]) }
-
-func decodeCursor(cursor string) (uuid.UUID, error) {
-	if cursor == "" {
-		return uuid.Nil, nil
-	}
-	b, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return uuid.FromBytes(b)
 }

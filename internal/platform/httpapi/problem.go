@@ -16,6 +16,7 @@ import (
 const (
 	CodeNotFound         = "not_found"
 	CodeUnauthenticated  = "unauthenticated"
+	CodeForbidden        = "forbidden"
 	CodeValidationFailed = "validation_failed"
 	CodeCrossOrigin      = "cross_origin_request"
 	CodeInternal         = "internal_error"
@@ -48,6 +49,11 @@ func NotFound() *Problem {
 	return NewProblem(http.StatusNotFound, CodeNotFound, "Not found.")
 }
 
+// Forbidden is the answer when the user may know about something but not do this with it.
+func Forbidden() *Problem {
+	return NewProblem(http.StatusForbidden, CodeForbidden, "Your role in this workspace doesn't allow this.")
+}
+
 func (p *Problem) Error() string { return p.Code + ": " + p.Detail }
 
 // GetStatus implements huma.StatusError.
@@ -67,7 +73,7 @@ func (p *Problem) Write(w http.ResponseWriter, r *http.Request) {
 var codeByStatus = map[int]string{
 	http.StatusBadRequest:            "bad_request",
 	http.StatusUnauthorized:          CodeUnauthenticated,
-	http.StatusForbidden:             "forbidden",
+	http.StatusForbidden:             CodeForbidden,
 	http.StatusNotFound:              CodeNotFound,
 	http.StatusRequestEntityTooLarge: "request_too_large",
 	http.StatusUnsupportedMediaType:  "unsupported_media_type",

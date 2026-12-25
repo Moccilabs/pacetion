@@ -34,6 +34,8 @@ func TestLoadAppRejectsBadValues(t *testing.T) {
 		"no scheme":     {"PACETION_BASE_URL", "pacetion.example.com"},
 		"with path":     {"PACETION_BASE_URL", "https://example.com/pacetion"},
 		"bad log level": {"PACETION_LOG_LEVEL", "loud"},
+		"SMTP alone":    {"PACETION_SMTP_URL", "smtp://mail.example.com"},
+		"sender alone":  {"PACETION_MAIL_FROM", "pacetion@example.com"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := validApp()
@@ -66,5 +68,39 @@ func TestLoadMigrateNamesEveryMissingVariable(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not name %s: %v", name, err)
 		}
+	}
+}
+
+func TestLoadAppReadsSMTP(t *testing.T) {
+	m := validApp()
+	cfg, err := loadApp(env(m))
+	if err != nil || cfg.SMTP != nil {
+		t.Fatalf("without SMTP variables: %+v, %v", cfg.SMTP, err)
+	}
+
+	m["PACETION_SMTP_URL"], m["PACETION_MAIL_FROM"] = "smtps://user:p%40ss@mail.example.com:465", "Pacetion <pacetion@example.com>"
+	if cfg, err = loadApp(env(m)); err != nil {
+		t.Fatal(err)
+	}
+	if password, _ := cfg.SMTP.URL.User.Password(); password != "p@ss" || cfg.SMTP.From.Address != "pacetion@example.com" {
+		t.Errorf("SMTP = %+v", cfg.SMTP)
+	}
+
+	for name, tc := range map[string]struct{ url, from, names string }{
+		"scheme":   {"https://user:hunter2@mail.example.com", "a@example.com", "PACETION_SMTP_URL"},
+		"no host":  {"smtp://", "a@example.com", "PACETION_SMTP_URL"},
+		"bad port": {"smtp://user:hunter2@mail.example.com:x", "a@example.com", "PACETION_SMTP_URL"},
+		"sender":   {"smtp://user:hunter2@mail.example.com", "nobody", "PACETION_MAIL_FROM"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m["PACETION_SMTP_URL"], m["PACETION_MAIL_FROM"] = tc.url, tc.from
+			_, err := loadApp(env(m))
+			if err == nil || !strings.Contains(err.Error(), tc.names) {
+				t.Fatalf("want an error naming %s, got %v", tc.names, err)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("the error shows the password: %v", err)
+			}
+		})
 	}
 }

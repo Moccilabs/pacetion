@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const password = "correct horse battery";
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
@@ -23,6 +23,8 @@ async function capture(page: Page, name: string) {
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `${name} scrolls sideways at ${width}px`).toBe(0);
+    const cut = await page.evaluate(() => [...document.querySelectorAll("main, dialog[open]")].some((box) => box.scrollWidth > box.clientWidth));
+    expect(cut, `${name} cuts something off at ${width}px`).toBe(false);
   }
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -66,6 +68,14 @@ test("from an empty installation to the first workspace, out and in again", asyn
   await page.getByRole("button", { name: "Engineering" }).click();
   await capture(page, "create-workspace");
   await page.getByRole("button", { name: "Continue" }).click();
+
+  await expect(heading(page, "Invite your team")).toBeVisible();
+  await expect(page.getByLabel("Join link")).toHaveValue(/\/join\/./);
+  await capture(page, "invite-team");
+  await page.getByRole("link", { name: "Skip for now" }).click();
+  await expect(heading(page, "Acme is ready")).toBeVisible();
+  await capture(page, "get-started");
+  await page.getByRole("link", { name: "Go to Acme" }).click();
 
   await expect(heading(page, "Welcome to Acme")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/acme");
@@ -137,4 +147,101 @@ test("the phone layout has its own navigation, and errors have their own pages",
   await page.unroute("**/api/v1/workspaces/acme");
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(heading(page, "Welcome to Acme")).toBeVisible();
+});
+
+test("someone joins with an invite link, gets another role and is removed", async ({ page, context, browser, baseURL }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const signIn = await page.request.post("/api/v1/auth/login", { data: { email: "rafi@company.com", password } });
+  expect(signIn.status()).toBe(200);
+  await page.goto("/acme");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(heading(page, "Members & roles")).toBeVisible();
+
+  // This installation has no mail server: it hands out links, and says nothing about sending.
+  await page.getByRole("button", { name: "Invite members" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Email address 1").fill("Dina@Company.com");
+  await dialog.getByLabel("Email address 2").fill("bayu@partner.com");
+  await dialog.getByLabel("Role 2").selectOption("guest");
+  await expect(dialog.getByLabel("Join link")).toHaveValue(/\/join\/./);
+  const oldJoinLink = await dialog.getByLabel("Join link").inputValue();
+  await dialog.getByRole("button", { name: "Reset link" }).click();
+  await expect(dialog.getByLabel("Join link")).not.toHaveValue(oldJoinLink);
+  const joinLink = await dialog.getByLabel("Join link").inputValue();
+  await capture(page, "invite-dialog");
+  await dialog.getByRole("button", { name: "Create 2 invite links" }).click();
+  await expect(heading(page, "Share the invite links")).toBeVisible();
+  await expect(dialog).not.toContainText(/\bsen[dt]\b/i);
+  await capture(page, "invite-links");
+  await dialog.getByRole("button", { name: "Copy link for dina@company.com" }).click();
+  await expect(dialog.getByText("Copied")).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link).toMatch(new RegExp(`^${baseURL}/invite/[\\w-]+$`));
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("cell", { name: "dina@company.com", exact: true })).toBeVisible();
+  await capture(page, "pending-invites");
+
+  const other = await browser.newContext({ baseURL: baseURL! });
+  const dina = await other.newPage();
+  await dina.goto(link);
+  await expect(heading(dina, "Join Acme")).toBeVisible();
+  await expect(dina.getByLabel("Email")).toHaveValue("dina@company.com");
+  await capture(dina, "join");
+  await dina.getByLabel("Full name").fill("Dina Kusuma");
+  await dina.getByLabel("Password", { exact: true }).fill(password);
+  await dina.getByRole("button", { name: "Create account and join" }).click();
+  await expect(heading(dina, "Welcome to Acme")).toBeVisible();
+
+  // The link worked once. Whoever joined is led to the workspace, anyone else is not.
+  const stranger = await browser.newPage({ baseURL: baseURL! });
+  await stranger.goto(link);
+  await expect(heading(stranger, "This invite no longer works")).toBeVisible();
+  await capture(stranger, "invite-dead");
+  await stranger.goto(oldJoinLink);
+  await expect(heading(stranger, "This invite no longer works")).toBeVisible();
+  await stranger.goto(joinLink);
+  await expect(heading(stranger, "Join Acme")).toBeVisible();
+  await stranger.close();
+
+  // As a member she sees the others, but cannot change anything.
+  await dina.getByRole("link", { name: "Settings" }).click();
+  await expect(dina.getByRole("row", { name: /Rafi Pratama/ })).toBeVisible();
+  await expect(dina.getByRole("button", { name: /Invite/ })).toHaveCount(0);
+  await expect(dina.getByRole("checkbox")).toHaveCount(0);
+  await capture(dina, "members-as-member");
+
+  await page.getByRole("tab", { name: /Members/ }).click();
+  const row: Locator = page.getByRole("row", { name: /Dina Kusuma/ });
+  await expect(row).toContainText("Online");
+  await row.getByRole("checkbox").check();
+  await expect(page.getByText("1 selected")).toBeVisible();
+  await capture(page, "members");
+  await row.getByRole("checkbox").uncheck();
+  await row.getByLabel("Role of Dina Kusuma").selectOption("guest");
+  await expect(row.getByText("External")).toBeVisible();
+
+  // The new role counts from the next request on.
+  expect((await dina.request.get("/api/v1/workspaces/acme/members")).status()).toBe(403);
+  await dina.reload();
+  await expect(heading(dina, "This page wandered off")).toBeVisible();
+  await dina.goto("/acme");
+  await expect(heading(dina, "Welcome to Acme")).toBeVisible();
+  await expect(dina.getByRole("link", { name: "Settings" })).toHaveCount(0);
+
+  await row.getByRole("button", { name: "Actions for Dina Kusuma" }).click();
+  await page.screenshot({ path: "test-results/screens/member-menu-1440-light.png" });
+  await page.getByRole("button", { name: "Remove from workspace" }).click();
+  await expect(heading(page, "Remove Dina Kusuma?")).toBeVisible();
+  await capture(page, "remove-member");
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(row).toHaveCount(0);
+
+  expect((await dina.request.get("/api/v1/workspaces/acme")).status()).toBe(404);
+  await dina.reload();
+  await expect(heading(dina, "This page wandered off")).toBeVisible();
+  await other.close();
+
+  // No token of a link reached the log.
+  const log = execFileSync("docker", ["compose", "logs", "--no-color", "app"], { cwd: "..", encoding: "utf8" });
+  expect(log).not.toContain(link.split("/").at(-1)!);
 });

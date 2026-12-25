@@ -20,8 +20,11 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/db"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/mail"
+	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/platform/version"
+	"github.com/Moccilabs/pacetion/internal/readmodel"
 	"github.com/Moccilabs/pacetion/internal/workspace"
 	"github.com/Moccilabs/pacetion/web"
 )
@@ -45,7 +48,11 @@ type app struct {
 
 	identity   *identity.Service
 	workspaces *workspace.Service
+	readmodel  *readmodel.Service
 }
+
+// featureEmail is listed by GET /instance when this installation can send email.
+const featureEmail = "email"
 
 func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bool) (_ *app, err error) {
 	a := &app{cfg: cfg, log: log, withWorker: withWorker}
@@ -58,20 +65,26 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		}
 	}()
 	a.db = tenancy.New(a.pool)
-	if a.jobs, err = a.newJobClient(); err != nil {
+	signer, err := signedid.NewSigner(cfg.SecretKey)
+	if err != nil {
+		return nil, fmt.Errorf("derive the key for links: %w", err)
+	}
+	links := workspace.NewLinks(signer, cfg.BaseURL)
+	if a.jobs, err = a.newJobClient(links); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
-	if a.identity, err = identity.New(a.db); err != nil {
+	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, links, cfg.SMTP != nil)
+	if a.identity, err = identity.New(a.db, a.workspaces); err != nil {
 		return nil, err
 	}
-	a.workspaces = workspace.New(a.db, event.NewPublisher(a.jobs))
+	a.readmodel = readmodel.New(a.db)
 	return a, nil
 }
 
 func (a *app) close() { a.pool.Close() }
 
 // newJobClient returns a client that can queue jobs, and run them if this process works.
-func (a *app) newJobClient() (*river.Client[pgx.Tx], error) {
+func (a *app) newJobClient(links *workspace.Links) (*river.Client[pgx.Tx], error) {
 	cfg := &river.Config{
 		// River logs every maintenance pass; only problems matter here.
 		Logger:     slog.New(minLevel{a.log.Handler(), slog.LevelWarn}),
@@ -80,7 +93,15 @@ func (a *app) newJobClient() (*river.Client[pgx.Tx], error) {
 		// Rebuilding indexes needs the table owner, which the app is not.
 		ReindexerSchedule: river.NeverSchedule(),
 	}
-	if err := errors.Join(event.AddWorkers(cfg.Workers, a.db, consumers), identity.AddJobs(cfg, a.db)); err != nil {
+	var mailer workspace.Mailer // stays nil without SMTP
+	if a.cfg.SMTP != nil {
+		mailer = mail.NewSender(a.cfg.SMTP.URL, a.cfg.SMTP.From)
+	}
+	if err := errors.Join(
+		event.AddWorkers(cfg.Workers, a.db, consumers),
+		identity.AddJobs(cfg, a.db),
+		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, mailer),
+	); err != nil {
 		return nil, err
 	}
 	if a.withWorker {
@@ -100,7 +121,8 @@ func (a *app) register(api huma.API) {
 	authed := httpapi.RequireUser(api, cookie, a.identity.Authenticate)
 	a.registerInstance(api)
 	a.identity.Register(api, authed, cookie)
-	a.workspaces.Register(authed)
+	a.workspaces.Register(api, authed)
+	a.readmodel.Register(a.workspaces.MemberGroup(authed))
 }
 
 type instanceOutput struct {
@@ -123,8 +145,12 @@ func (a *app) registerInstance(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
+		features := []string{}
+		if a.cfg.SMTP != nil {
+			features = append(features, featureEmail)
+		}
 		return &instanceOutput{Body: instanceBody{
-			Version: version.Version, Edition: edition, Features: []string{}, SetupRequired: setupRequired,
+			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired,
 		}}, nil
 	})
 }

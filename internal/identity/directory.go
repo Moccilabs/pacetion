@@ -1,0 +1,39 @@
+package identity
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Moccilabs/pacetion/internal/identity/store"
+)
+
+// Directory answers questions of other modules about accounts, inside their transactions.
+type Directory struct{}
+
+// Email returns the address of one account.
+func (Directory) Email(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, error) {
+	user, err := store.New(tx).GetUser(ctx, id)
+	return user.Email, err
+}
+
+// IDsByEmail finds accounts by normalized address. Addresses without an account are missing.
+func (Directory) IDsByEmail(ctx context.Context, tx pgx.Tx, emails []string) (map[string]uuid.UUID, error) {
+	rows, err := store.New(tx).ListUserIDsByEmail(ctx, emails)
+	ids := make(map[string]uuid.UUID, len(rows))
+	for _, row := range rows {
+		ids[row.Email] = row.ID
+	}
+	return ids, err
+}
+
+// Names returns the names of accounts.
+func (Directory) Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListUserNames(ctx, ids)
+	names := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, err
+}

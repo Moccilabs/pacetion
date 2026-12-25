@@ -24,6 +24,23 @@ type Type string
 const (
 	// WorkspaceCreated is published once per workspace.
 	WorkspaceCreated Type = "workspace.created"
+
+	// InviteCreated and InviteRevoked are about one address. An invite that is replaced
+	// by a newer one counts as revoked; one that is accepted leads to MemberJoined.
+	InviteCreated Type = "invite.created"
+	InviteRevoked Type = "invite.revoked"
+	// InviteExpired means that the link was ended early, because someone who may have
+	// seen it can no longer give that role. Running out of time publishes nothing.
+	InviteExpired Type = "invite.expired"
+	// JoinLinkCreated is published for the first link and for every reset, which also
+	// ends the link before. JoinLinkRevoked leaves the workspace without a link.
+	JoinLinkCreated Type = "join_link.created"
+	JoinLinkRevoked Type = "join_link.revoked"
+
+	// The subject of these is the user. Someone who leaves is the actor of their own removal.
+	MemberJoined      Type = "member.joined"
+	MemberRoleChanged Type = "member.role_changed"
+	MemberRemoved     Type = "member.removed"
 )
 
 // InstanceType names a fact about the installation, which belongs to no workspace.
