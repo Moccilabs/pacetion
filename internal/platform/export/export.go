@@ -1,0 +1,233 @@
+// Package export collects what a workspace takes along when it leaves (INV-4). Every module
+// registers its tables here, or says why one stays behind. A test compares that with the
+// schema, so that no later table is forgotten.
+package export
+
+import (
+	"archive/zip"
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Table is a table that becomes json/<Name>.json, with one object per row.
+type Table struct {
+	Name string
+	// About explains it to people, in English.
+	About string
+	// Columns are the ones to export, separated by spaces. workspace_id never is one of them,
+	// because it is the same in every row.
+	Columns string
+	// LeftOut says for every other column why it is not in the export.
+	LeftOut map[string]string
+	// Order has the columns that identify a row, separated by commas. Without it, that is id.
+	Order string
+	// Where finds the rows of the workspace $1. Without it, that is workspace_id = $1.
+	Where string
+}
+
+// View becomes json/<Name>.json too, for data that no single table of the workspace has.
+type View struct {
+	Name, About string
+	// Query returns the rows of the workspace $1.
+	Query string
+}
+
+// Sheet is a CSV file for people: csv/<Name>.csv, or csv/<project>/<Name>.csv for each project.
+type Sheet struct {
+	Name, About string
+	PerProject  bool
+	Columns     []string
+	// Rows calls write once per row. projectID is only set for a sheet per project. It must
+	// not keep all rows in memory.
+	Rows func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, write func(cells ...Cell) error) error
+}
+
+// Registry knows everything that belongs to a workspace.
+type Registry struct {
+	tables  map[string]Table
+	views   map[string]View
+	sheets  []Sheet
+	skipped map[string]string
+}
+
+// NewRegistry returns an empty registry.
+func NewRegistry() *Registry {
+	return &Registry{tables: map[string]Table{}, views: map[string]View{}, skipped: map[string]string{}}
+}
+
+// Add registers tables.
+func (r *Registry) Add(tables ...Table) {
+	for _, t := range tables {
+		r.tables[t.Name] = t
+	}
+}
+
+// AddView registers a view.
+func (r *Registry) AddView(v View) { r.views[v.Name] = v }
+
+// AddSheet registers CSV files.
+func (r *Registry) AddSheet(s Sheet) { r.sheets = append(r.sheets, s) }
+
+// LeaveOut says why a table is not in the export.
+func (r *Registry) LeaveOut(table, reason string) { r.skipped[table] = reason }
+
+// Project is a project of the workspace. Its sheets are in a folder with the identifier.
+type Project struct {
+	ID         uuid.UUID
+	Identifier string
+}
+
+// Write writes everything as a ZIP file and returns how many rows each table and view has.
+// All numbers fit together when tx is from tenancy.InSnapshot. Rows go straight from the
+// database into the file, so the size of the workspace does not matter for the memory.
+func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceID uuid.UUID, projects []Project, at time.Time) (map[string]int, error) {
+	if _, err := tx.Exec(ctx, "SELECT set_config('TimeZone', 'UTC', true)"); err != nil {
+		return nil, err
+	}
+	z := &archive{zip: zip.NewWriter(w), at: at}
+	counts := map[string]int{}
+	queries := map[string]string{}
+	for name, t := range r.tables {
+		queries[name] = t.query()
+	}
+	for name, v := range r.views {
+		queries[name] = v.Query
+	}
+	for _, name := range slices.Sorted(maps.Keys(queries)) {
+		err := z.file("json/"+name+".json", func(w *bufio.Writer) (int, error) {
+			n, err := writeJSON(ctx, tx, w, queries[name], workspaceID)
+			counts[name] = n
+			return n, err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range r.sheets {
+		if !s.PerProject {
+			if err := z.sheet(ctx, tx, "csv/", s, workspaceID, uuid.Nil); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for _, p := range projects {
+			if err := z.sheet(ctx, tx, "csv/"+folder(p.Identifier)+"/", s, workspaceID, p.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	files := z.files
+	if err := z.file("README.txt", func(w *bufio.Writer) (int, error) { return 0, r.writeReadme(w, at, files) }); err != nil {
+		return nil, err
+	}
+	return counts, z.zip.Close()
+}
+
+func (t Table) query() string {
+	columns := strings.Fields(t.Columns)
+	for n, name := range columns {
+		columns[n] = pgx.Identifier{name}.Sanitize()
+	}
+	where, order := t.Where, t.Order
+	if where == "" {
+		where = "workspace_id = $1"
+	}
+	if order == "" {
+		order = "id"
+	}
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s", strings.Join(columns, ", "), pgx.Identifier{t.Name}.Sanitize(), where, order)
+}
+
+// writeJSON writes a list with one object per line.
+func writeJSON(ctx context.Context, tx pgx.Tx, w *bufio.Writer, query string, workspaceID uuid.UUID) (count int, err error) {
+	rows, err := tx.Query(ctx, "SELECT row_to_json(r)::text FROM ("+query+") r", workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	separator := "[\n"
+	for rows.Next() {
+		_, _ = w.WriteString(separator) // bufio keeps the first error for the next call
+		if _, err := w.Write(rows.RawValues()[0]); err != nil {
+			return count, err
+		}
+		separator = ",\n"
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return count, err
+	}
+	if count == 0 {
+		_, err = w.WriteString("[]\n")
+	} else {
+		_, err = w.WriteString("\n]\n")
+	}
+	return count, err
+}
+
+// folder returns the name of the folder of a project. Windows cannot unpack a few names.
+func folder(identifier string) string {
+	switch identifier {
+	case "CON", "PRN", "AUX", "NUL":
+		return identifier + "_"
+	}
+	if port := strings.TrimLeft(identifier, "COMLPT"); len(port) == 1 && port >= "0" && port <= "9" && (identifier == "COM"+port || identifier == "LPT"+port) {
+		return identifier + "_"
+	}
+	return identifier
+}
+
+// archive is a ZIP file that is being written.
+type archive struct {
+	zip   *zip.Writer
+	at    time.Time
+	files []file
+}
+
+type file struct {
+	name string
+	rows int
+}
+
+func (a *archive) file(name string, write func(w *bufio.Writer) (rows int, err error)) error {
+	entry, err := a.zip.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: a.at})
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(entry)
+	rows, err := write(w)
+	if err == nil {
+		err = w.Flush()
+	}
+	if err != nil {
+		return fmt.Errorf("export %s: %w", name, err)
+	}
+	a.files = append(a.files, file{name, rows})
+	return nil
+}
+
+func (a *archive) sheet(ctx context.Context, tx pgx.Tx, folder string, s Sheet, workspaceID, projectID uuid.UUID) error {
+	return a.file(folder+s.Name+".csv", func(w *bufio.Writer) (rows int, err error) {
+		out := NewCSV(w, ',')
+		if err := out.Header(s.Columns); err != nil {
+			return 0, err
+		}
+		err = s.Rows(ctx, tx, workspaceID, projectID, func(cells ...Cell) error {
+			rows++
+			return out.Write(cells...)
+		})
+		if err != nil {
+			return rows, err
+		}
+		return rows, out.Flush()
+	})
+}

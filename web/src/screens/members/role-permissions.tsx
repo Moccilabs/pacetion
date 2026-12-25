@@ -15,6 +15,7 @@ const labels: Record<string, string> = {
   "workspace.view": "Open the workspace",
   "workspace.manage": "Change the workspace settings",
   "workspace.delete": "Delete the workspace",
+  "workspace.export": "Export the whole workspace",
   "project.view_open": "See every project that isn't private",
   "project.create": "Create projects",
   "project.lead": "Lead projects",

@@ -19,6 +19,8 @@ const (
 	WorkspaceManage Permission = "workspace.manage"
 	// WorkspaceDelete allows deleting the workspace.
 	WorkspaceDelete Permission = "workspace.delete"
+	// WorkspaceExport allows taking a copy of everything in the workspace, also of private projects.
+	WorkspaceExport Permission = "workspace.export"
 	// ProjectView allows seeing a project and what is in it.
 	ProjectView Permission = "project.view"
 	// ProjectViewOpen allows seeing every project that is not private.
@@ -61,7 +63,7 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // Permissions that hold in the whole workspace. A role or permission that is not
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
-	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
+	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
 		WorkItemCreate, WorkItemEdit, WorkItemArchive, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
 		WorkItemCreate, WorkItemEdit, WorkItemArchive, LabelManage, MemberView, MemberManage},

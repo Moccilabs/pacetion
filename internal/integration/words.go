@@ -86,8 +86,11 @@ func priority(word string) (string, bool) {
 
 // key makes texts equal that people take for the same: it ignores case and extra spaces.
 func key(text string) string {
-	return strings.ToLower(strings.Join(strings.Fields(oneLine(text)), " "))
+	return strings.ToLower(collapse(oneLine(text)))
 }
+
+// collapse removes extra spaces.
+func collapse(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // oneLine turns line breaks and other control characters into spaces.
 func oneLine(text string) string {

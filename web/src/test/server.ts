@@ -17,7 +17,7 @@ export const rafi: User = {
   password_changed_at: "2026-12-25T00:00:00Z",
 };
 export const permissions = {
-  owner: ["workspace.view", "workspace.manage", "workspace.delete", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
   admin: ["workspace.view", "workspace.manage", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage"],
   member: ["workspace.view", "project.create", "member.view"],
   guest: ["workspace.view"],

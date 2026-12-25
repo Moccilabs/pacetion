@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Moccilabs/pacetion/internal/integration/csvfile"
+	"github.com/Moccilabs/pacetion/internal/platform/export"
 )
 
 const (
@@ -88,9 +89,9 @@ type surroundings struct {
 	statusNamed  map[string]uuid.UUID
 	personAt     map[string]uuid.UUID
 	peopleCalled map[string][]uuid.UUID
-	// labels has the ID of every label whose name is in the file, and types has the ones of
-	// which a work item can only have one.
-	labels map[string]uuid.UUID
+	// labels has every label whose name is in the file, by its name in lower case. Two groups can
+	// have the same name. types has the ones of which a work item can only have one.
+	labels map[string][]uuid.UUID
 	types  map[uuid.UUID]bool
 }
 
@@ -151,6 +152,30 @@ func (m *mapping) person(p *surroundings, value string) (id *uuid.UUID, ok bool)
 		return &found[0], true
 	}
 	return nil, false
+}
+
+// labelName returns the name of the label that a value stands for: as it is written if there
+// is one, and without extra spaces otherwise.
+func (p *surroundings) labelName(value string) string {
+	if _, ok := p.labels[strings.ToLower(value)]; ok {
+		return value
+	}
+	return collapse(value)
+}
+
+// labelIDs returns the label for every name. A name that is there a second time stands for the
+// label of the other group.
+func (p *surroundings) labelIDs(names []string) []uuid.UUID {
+	seen := map[string]int{}
+	ids := make([]uuid.UUID, len(names))
+	for n, name := range names {
+		k := strings.ToLower(name)
+		if found := p.labels[k]; seen[k] < len(found) {
+			ids[n] = found[seen[k]]
+		}
+		seen[k]++
+	}
+	return ids
 }
 
 // problem is why a row is left out.
@@ -228,7 +253,9 @@ func (m *mapping) read(p *surroundings, cells []string) (Item, []problem) {
 				item.AssigneeText = name
 			}
 		case fieldLabels:
-			item.labels = append(item.labels, splitLabels(value)...)
+			for _, name := range splitLabels(value) {
+				item.labels = append(item.labels, p.labelName(name))
+			}
 		case fieldDueDate:
 			day, ok := csvfile.ParseDate(value, m.DateOrder)
 			if !ok {
@@ -253,17 +280,19 @@ func (m *mapping) read(p *surroundings, cells []string) (Item, []problem) {
 	return item, problems
 }
 
-// checkLabels drops labels that a row has twice, and refuses what no work item can have.
+// checkLabels drops names that a row has more often than there are labels with it, and refuses
+// what no work item can have.
 func checkLabels(p *surroundings, item *Item) (problems []problem) {
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	var kind string
 	item.labels = slices.DeleteFunc(item.labels, func(name string) bool {
-		k := key(name)
-		if seen[k] {
+		k := strings.ToLower(name)
+		n, found := seen[k], p.labels[k]
+		if n > 0 && n >= len(found) {
 			return true
 		}
-		seen[k] = true
-		if id, ok := p.labels[k]; ok && p.types[id] {
+		seen[k]++
+		if n < len(found) && p.types[found[n]] {
 			if kind != "" {
 				problems = append(problems, problem{"A work item has only one label of the group Type", shorten(kind+", "+name, shownValue)})
 			}
@@ -280,9 +309,10 @@ func checkLabels(p *surroundings, item *Item) (problems []problem) {
 	return problems
 }
 
+// splitLabels returns the names in a cell as they are written.
 func splitLabels(value string) (names []string) {
-	for _, name := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' || r == '\n' }) {
-		if name = strings.Join(strings.Fields(oneLine(name)), " "); name != "" {
+	for _, name := range export.SplitNames(value) {
+		if name = oneLine(name); name != "" {
 			names = append(names, name)
 		}
 	}
@@ -302,13 +332,16 @@ func estimate(value string) (int32, bool) {
 	return int32(points), err == nil && points <= maxEstimate
 }
 
-// labelNames returns the names of all labels in the rows, each one once.
+// labelNames returns the names of all labels in the rows, each one once: as they are written,
+// and without extra spaces.
 func (m *mapping) labelNames(rows []row) []string {
 	names := map[string]string{}
 	for _, value := range m.values(rows, fieldLabels) {
-		for _, name := range splitLabels(value) {
-			if _, ok := names[key(name)]; !ok && utf8.RuneCountInString(name) <= maxLabel {
-				names[key(name)] = name
+		for _, written := range splitLabels(value) {
+			for _, name := range []string{written, collapse(written)} {
+				if utf8.RuneCountInString(name) <= maxLabel {
+					names[strings.ToLower(name)] = name
+				}
 			}
 		}
 	}

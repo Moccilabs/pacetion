@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
-import type { Import, ImportMapping, ImportPreview, ListedImport } from "./api/client";
+import type { Export, Import, ImportMapping, ImportPreview, ListedImport } from "./api/client";
 import { heading, open, press } from "./test/open";
 import { project } from "./test/projects";
 import { acme, acmeAs, fakeServer, member, problem, rafi } from "./test/server";
@@ -129,6 +129,7 @@ const choose = (...files: File[]) => fireEvent.change(screen.getByLabelText("CSV
 describe("the page", () => {
   test("lists the imports with their numbers", async () => {
     const server = fakeServer({ user: { ...rafi, timezone: "UTC" }, workspaces: [acme], projects: [project("WEB", "Website")] });
+    server.on(`GET ${base}/exports`, () => ({ body: { items: [] } }));
     server.on(`GET ${base}/imports`, () => ({ body: { items: [listed({}), listed({ id: "i2", file_name: "old.csv", state: "failed", created_count: 0, left_out_count: 130 })] } }));
     open(page);
     await heading("History");
@@ -139,7 +140,7 @@ describe("the page", () => {
     ]);
     expect(rows.getByRole("link", { name: "tasks.csv" }).getAttribute("href")).toBe(`${page}/i1`);
     // Nothing that does not work yet.
-    expect(screen.queryByText(/Linear|Jira|Asana|Export workspace|email you/)).toBeNull();
+    expect(screen.queryByText(/Linear|Jira|Asana|Format|email you/)).toBeNull();
   });
 
   test("exists for the lead of a project, and not for other members", async () => {
@@ -166,6 +167,130 @@ describe("the page", () => {
     open("/acme/projects/WEB");
     await heading("No work items yet");
     expect(screen.queryByRole("link", { name: "Import a CSV" })).toBeNull();
+  });
+});
+
+const exported = (change: Partial<Export> = {}): Export => ({
+  id: "e1",
+  state: "completed",
+  project_count: 3,
+  work_item_count: 1204,
+  size: 1_240_000,
+  created_at: "2026-12-20T12:00:00Z",
+  finished_at: "2026-12-20T12:01:00Z",
+  expires_at: "2026-12-27T12:01:00Z",
+  requested_by: { user_id: rafi.id, name: rafi.name },
+  ...change,
+});
+const beingMade = (id = "e1"): Export => {
+  const { finished_at: _, expires_at: __, ...others } = exported({ id, state: "running", project_count: 0, work_item_count: 0, size: 0 });
+  return others;
+};
+const showHistory = (exports: Export[], imports: ListedImport[] = [], workspace = acme) => {
+  const server = fakeServer({ user: { ...rafi, timezone: "UTC" }, workspaces: [workspace], projects: [project("WEB", "Website")] });
+  const state = { exports };
+  server.on(`GET ${base}/exports`, () => ({ body: { items: state.exports } }));
+  server.on(`GET ${base}/imports`, () => ({ body: { items: imports } }));
+  open(page);
+  return { server, state };
+};
+const historyRows = async () => (await within(await screen.findByRole("region", { name: "History" })).findAllByRole("listitem")).map((row) => row.textContent);
+const noon = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00Z`;
+const names = async () => (await historyRows()).map((row) => /^(Workspace export|.\.csv)/.exec(row!)?.[0]);
+
+describe("the export", () => {
+  test("is asked for once, and offered as a download when it is ready", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { server, state } = showHistory([]);
+      expect(await screen.findByText("Nothing was imported or exported yet.")).toBeTruthy();
+      expect(screen.getByText(/private projects, archived work items and the email addresses of members/)).toBeTruthy();
+      server.on(`POST ${base}/exports`, () => {
+        state.exports = [beingMade()];
+        return { status: 202, body: beingMade() };
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Export workspace" }));
+      expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Exporting…" })).disabled).toBe(true);
+      expect(await historyRows()).toEqual([expect.stringMatching(/^Workspace exportPreparing the file · Rafi PratamaDec 20.*Running$/)]);
+      expect(server.sent(`POST ${base}/exports`)).toHaveLength(1);
+      expect(screen.queryByRole("link", { name: /Download/ })).toBeNull();
+
+      state.exports = [exported()];
+      await act(() => vi.advanceTimersByTimeAsync(3500));
+      const link = await screen.findByRole("link", { name: "Download the export of Dec 20" });
+      expect(link.getAttribute("href")).toBe(`${base}/exports/e1/file`);
+      expect(link.hasAttribute("download")).toBe(true);
+      expect(await historyRows()).toEqual([expect.stringMatching(/^Workspace export3 projects · 1,204 work items · 1.2 MB · Rafi PratamaDec 20.*Download$/)]);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Export workspace" }).disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("says why there is no file", async () => {
+    showHistory([exported({ state: "expired" }), exported({ id: "e2", state: "failed", failure: "disk_full" }), exported({ id: "e3", state: "failed", failure: "internal" })]);
+    expect(await historyRows()).toEqual([
+      expect.stringMatching(/The file was deleted.*Expired$/),
+      expect.stringMatching(/The server has no space left.*Failed$/),
+      expect.stringMatching(/Something went wrong on the server.*Failed$/),
+    ]);
+    expect(screen.queryByRole("link", { name: /Download/ })).toBeNull();
+  });
+
+  test("says nothing about an empty history when it cannot be loaded", async () => {
+    const server = fakeServer({ user: rafi, workspaces: [acme] });
+    server.on(`GET ${base}/imports`, () => ({ body: { items: [] } }));
+    server.on(`GET ${base}/exports`, () => problem(422, "broken", "The history is broken."));
+    open(page);
+    expect(await screen.findByText("The history is broken.")).toBeTruthy();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(screen.queryByText(/Nothing was imported/)).toBeNull();
+  });
+
+  test("shows that someone else was faster", async () => {
+    const { server, state } = showHistory([]);
+    await screen.findByText("Nothing was imported or exported yet.");
+    server.on(`POST ${base}/exports`, () => {
+      state.exports = [beingMade()];
+      return problem(409, "export_running", "An export of this workspace is being made already.");
+    });
+    await press("Export workspace");
+    expect(await screen.findByText("An export of this workspace is being made already.")).toBeTruthy();
+    expect(await historyRows()).toHaveLength(1);
+  });
+
+  test("stands between the imports by its date, also when there are more", async () => {
+    const { server } = showHistory([]);
+    server.on(`GET ${base}/exports`, () => ({ body: { items: [exported({ created_at: noon(20) }), exported({ id: "e2", created_at: noon(10) })] } }));
+    server.on(`GET ${base}/imports`, ({ url }) => ({
+      body: url.searchParams.get("cursor")
+        ? { items: [listed({ id: "i3", file_name: "c.csv", started_at: noon(5) })] }
+        : { items: [listed({ file_name: "a.csv", started_at: noon(22) }), listed({ id: "i2", file_name: "b.csv", started_at: noon(15) })], next_cursor: "next" },
+    }));
+    cleanup();
+    open(page);
+    expect(await names()).toEqual(["a.csv", "Workspace export", "b.csv"]);
+    await press("Show more");
+    await waitFor(async () => expect(await names()).toEqual(["a.csv", "Workspace export", "b.csv", "Workspace export", "c.csv"]));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  test("is only for owners", async () => {
+    const { server } = showHistory([], [listed({})], acmeAs("admin"));
+    expect(await historyRows()).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Export" })).toBeNull();
+    expect(screen.getByText("Bring work in from other tools.")).toBeTruthy();
+    expect(server.asked(`GET ${base}/exports`)).toEqual([]);
+  });
+
+  test("of one project is on its list, for everyone who sees it", async () => {
+    const web = project("WEB", "Website");
+    web.permissions = ["project.view"];
+    fakeServer({ user: rafi, workspaces: [acmeAs("guest")], projects: [web] });
+    open("/acme/projects/WEB");
+    const link = await screen.findByRole("link", { name: "Export" });
+    expect(link.getAttribute("href")).toBe(`${base}/projects/project-WEB/export`);
+    expect(link.hasAttribute("download")).toBe(true);
   });
 });
 

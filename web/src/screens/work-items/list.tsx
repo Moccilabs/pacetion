@@ -1,4 +1,4 @@
-import { Add01Icon, ArrowUpDownIcon, CheckListIcon, CheckmarkCircle02Icon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowUpDownIcon, CheckListIcon, CheckmarkCircle02Icon, Download01Icon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
@@ -57,7 +57,15 @@ export function WorkItemsScreen({ user, workspace, project, search }: ScreenProp
       section="projects"
       project={project}
       parent={<span className="max-w-60 truncate">{project.name}</span>}
-      actions={<InviteButton workspace={workspace} />}
+      actions={
+        <>
+          <a href={`/api/v1/workspaces/${encodeURIComponent(workspace.slug)}/projects/${project.id}/export`} download className={buttonClass({ variant: "outline" })}>
+            <Icon icon={Download01Icon} />
+            Export
+          </a>
+          <InviteButton workspace={workspace} />
+        </>
+      }
     >
       <title>{`Work items · ${project.name} · Pacetion`}</title>
       <WorkItems user={user} workspace={workspace} project={project} view={viewOf(search)} />

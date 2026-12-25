@@ -10,6 +10,21 @@ import (
 	"github.com/google/uuid"
 )
 
+type Export struct {
+	ID           uuid.UUID
+	WorkspaceID  uuid.UUID
+	State        string
+	RequestedBy  *uuid.UUID
+	CreatedAt    time.Time
+	FinishedAt   *time.Time
+	Attempts     int32
+	File         *string
+	Size         int64
+	ProjectCount int32
+	ItemCount    int32
+	Failure      *string
+}
+
 type Import struct {
 	ID            uuid.UUID
 	WorkspaceID   uuid.UUID

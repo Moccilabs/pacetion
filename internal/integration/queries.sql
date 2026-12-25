@@ -75,3 +75,50 @@ WHERE i.workspace_id = @workspace_id AND i.finished_at < now() - sqlc.arg(retent
 
 -- name: ListStalledImports :many
 SELECT id FROM imports WHERE workspace_id = @workspace_id AND state = 'running' AND updated_at < now() - sqlc.arg(silence)::interval;
+
+-- name: TryHoldExports :one
+-- Whoever writes or deletes files with exports of the workspace holds this until the
+-- transaction ends, also when its process is killed.
+SELECT pg_try_advisory_xact_lock(hashtextextended('pacetion exports ' || sqlc.arg(workspace_id)::uuid::text, 0));
+
+-- name: CreateExport :one
+-- Returns nothing while another one is running.
+INSERT INTO exports (id, workspace_id, requested_by) VALUES (@id, @workspace_id, sqlc.arg(requested_by)::uuid)
+ON CONFLICT (workspace_id) WHERE state = 'running' DO NOTHING
+RETURNING *;
+
+-- name: GetExport :one
+SELECT * FROM exports WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListExports :many
+SELECT * FROM exports
+WHERE workspace_id = @workspace_id AND (sqlc.arg(before)::uuid = '00000000-0000-0000-0000-000000000000' OR id < sqlc.arg(before)::uuid)
+ORDER BY id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: BeginExport :one
+UPDATE exports SET attempts = attempts + 1 WHERE workspace_id = @workspace_id AND id = @id AND state = 'running' RETURNING attempts;
+
+-- name: ReturnExportAttempt :exec
+-- An orderly shutdown is no failure of the export.
+UPDATE exports SET attempts = greatest(attempts - 1, 0) WHERE workspace_id = @workspace_id AND id = @id AND state = 'running';
+
+-- name: CompleteExport :one
+UPDATE exports SET state = 'completed', finished_at = now(), file = sqlc.arg(file)::text, size = @size, project_count = @project_count, item_count = @item_count
+WHERE workspace_id = @workspace_id AND id = @id AND state = 'running'
+RETURNING *;
+
+-- name: FailExport :one
+UPDATE exports SET state = 'failed', finished_at = now(), failure = sqlc.arg(failure)::text
+WHERE workspace_id = @workspace_id AND id = @id AND state = 'running'
+RETURNING *;
+
+-- name: ListExportFiles :many
+SELECT id, file::text AS file, (finished_at < now() - sqlc.arg(retention)::interval)::boolean AS expired
+FROM exports WHERE workspace_id = @workspace_id AND file IS NOT NULL;
+
+-- name: ForgetExportFile :exec
+UPDATE exports SET file = NULL WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListRunningExports :many
+SELECT id FROM exports WHERE workspace_id = @workspace_id AND state = 'running';

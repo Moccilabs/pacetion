@@ -49,6 +49,72 @@ components:
       required:
         - items
       type: object
+    ExportBody:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        expires_at:
+          description: When the file is deleted, or was. Only for an export that has or had one.
+          format: date-time
+          type: string
+        failure:
+          description: "Why it failed. disk_full: the server has no space left."
+          enum:
+            - disk_full
+            - internal
+          type: string
+        finished_at:
+          description: Missing while it runs.
+          format: date-time
+          type: string
+        id:
+          type: string
+        project_count:
+          description: How many projects are in it, also private and archived ones. 0 until the end.
+          format: int32
+          type: integer
+        requested_by:
+          $ref: "#/components/schemas/ImportPersonBody"
+          description: Missing when the account is gone.
+        size:
+          description: The size of the file in bytes. 0 until the end.
+          format: int64
+          type: integer
+        state:
+          description: Only a completed export has a file.
+          enum:
+            - running
+            - completed
+            - failed
+            - expired
+          type: string
+        work_item_count:
+          description: How many work items are in it, also archived ones. 0 until the end.
+          format: int32
+          type: integer
+      required:
+        - id
+        - state
+        - project_count
+        - work_item_count
+        - size
+        - created_at
+      type: object
+    ExportListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ExportBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
     FieldProblem:
       additionalProperties: false
       properties:
@@ -3069,6 +3135,182 @@ paths:
       summary: Delete a workspace
       tags:
         - Workspaces
+  /api/v1/workspaces/{slug}/exports:
+    get:
+      description: For owners. The newest first. Exports without a file stay in the list.
+      operationId: list-exports
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List exports
+      tags:
+        - Exports
+    post:
+      description: "For owners. A ZIP file with CSV and JSON is made in the background; list-exports has the state. It holds everything in the workspace at one moment: also private projects, archived work items and the email addresses of members. While one is being made, the answer is 409 with the code `export_running`."
+      operationId: create-export
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportBody"
+          description: Accepted
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Export the whole workspace
+      tags:
+        - Exports
+  /api/v1/workspaces/{slug}/exports/{export}/file:
+    get:
+      description: For everyone who is an owner now. The file is deleted 7 days after it was made; then the answer is 410. README.txt in it explains the files.
+      operationId: download-export
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: export
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/zip:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The file
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Download an export
+      tags:
+        - Exports
   /api/v1/workspaces/{slug}/imports:
     get:
       description: Those of the projects that the signed-in user may manage, the last one that was started first. Drafts are not in the list.
@@ -4497,6 +4739,59 @@ paths:
       summary: Archive a project
       tags:
         - Projects
+  /api/v1/workspaces/{slug}/projects/{project}/export:
+    get:
+      description: "For everyone who sees the project. A CSV file with all work items that are not archived, which create-import understands. Assignees are email addresses, or names for guests. Values that a spreadsheet would run as a formula start with an apostrophe, which an import removes again. An import takes up to 10,000 rows and 10 MB: split a larger file first."
+      operationId: export-project
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            text/csv:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The file
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "507":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Insufficient Storage
+      security:
+        - session: []
+      summary: Download the work items of a project
+      tags:
+        - Exports
   /api/v1/workspaces/{slug}/projects/{project}/imports:
     post:
       description: "For owners, admins and the lead of the project. The body is the file: UTF-8, up to 10 MB and 10,000 rows, separated by commas, semicolons or tabs, with the names of the columns in the first row. The answer is a draft with a suggested mapping. It creates nothing in the project. A file that cannot be read gives 422, and `code` says why. Drafts are deleted after 7 days."

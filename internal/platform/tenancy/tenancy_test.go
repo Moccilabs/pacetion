@@ -71,6 +71,38 @@ func TestTransactionsSeeOnlyTheirWorkspace(t *testing.T) {
 	}
 }
 
+// E03-REQ-13: a long transaction sees nothing of what others do meanwhile.
+func TestInSnapshot(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t, dbtest.New(t).AppURL())
+	db := tenancy.New(pool)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), "INSERT INTO workspaces (id, name, slug) VALUES ($1, 'a', 'a')", id); err != nil {
+		t.Fatal(err)
+	}
+	add := func() error {
+		return db.InWorkspace(t.Context(), id, func(tx pgx.Tx) error { return addEvent(tx, t, id) })
+	}
+	if err := add(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InSnapshot(t.Context(), id, func(tx pgx.Tx) error {
+		before := countEvents(tx, t)
+		if err := add(); err != nil {
+			return err
+		}
+		if after := countEvents(tx, t); before != 1 || after != 1 {
+			t.Errorf("sees %d events and then %d, want 1", before, after)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InSnapshot(t.Context(), id, func(tx pgx.Tx) error { return addEvent(tx, t, id) }); err == nil {
+		t.Error("a transaction that only reads wrote something")
+	}
+}
+
 func TestInWorkspace(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t, dbtest.New(t).AppURL())

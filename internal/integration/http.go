@@ -312,6 +312,7 @@ type leftOutRowsOutput struct {
 // Register adds the operations. members is a group from workspace.Service.MemberGroup. The
 // history is in readmodel.
 func (s *Service) Register(members huma.API) {
+	s.registerExports(members)
 	tags := []string{"Imports"}
 	const who = "For owners, admins and the lead of the project. "
 	file := &huma.RequestBody{}

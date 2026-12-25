@@ -44,7 +44,7 @@ func start(t *testing.T, options ...func(*config.App)) *instance {
 	d := dbtest.New(t)
 	server := httptest.NewUnstartedServer(nil)
 	base := &url.URL{Scheme: "http", Host: server.Listener.Addr().String()}
-	cfg := config.App{BaseURL: base, DatabaseURL: d.AppURL(), SecretKey: secretKey}
+	cfg := config.App{BaseURL: base, DatabaseURL: d.AppURL(), SecretKey: secretKey, DataDir: t.TempDir()}
 	for _, option := range options {
 		option(&cfg)
 	}

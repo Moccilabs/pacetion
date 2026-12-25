@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list, import them from a CSV file, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list, import them from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -50,6 +50,7 @@ Copy the file to another server or disk, and keep it private: it is not encrypte
 
 - `PACETION_SECRET_KEY`. Keep a copy of it in another safe place, such as a password manager. Without this key, stored credentials in the backup cannot be read.
 - The rest of `.env`, and your reverse proxy with its certificates.
+- Exports of workspaces. After a restore on another server, make them again.
 - Files in an S3 bucket. Back up the bucket at its provider.
 
 **Every day:** set `COMPOSE_PROFILES=backup` in `.env` and run `docker compose up -d`. This makes a backup every 24 hours, named `pacetion-daily-…`, and keeps the last 7. It never deletes other files in the folder. After a failure it keeps the old backups and tries again after five minutes. `docker compose logs backup` shows the result.
@@ -191,7 +192,7 @@ The connection to the mail server is always encrypted: `smtp://` uses STARTTLS a
 | `PACETION_INTERNAL_SECRET` | app | Authenticates internal services, at least 32 characters |
 | `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
 | `PACETION_OWNER_DATABASE_URL` | migrate, backup, restore | PostgreSQL URL of the role that owns the tables |
-| `PACETION_DATA_DIR` | backup, restore | Optional, default `/var/lib/pacetion`: local files |
+| `PACETION_DATA_DIR` | app, worker, backup, restore | Optional, default `/var/lib/pacetion`: local files. With several servers, all of them need the same folder |
 | `PACETION_BACKUP_DIR` | migrate, backup | Optional, default `/backups`. In `.env`: the folder on the server, default `./backups` |
 | `PACETION_SMTP_URL` | app, worker | Optional mail server, for example `smtp://user:password@smtp.example.com:587` |
 | `PACETION_MAIL_FROM` | app, worker | Sender of all email, for example `Pacetion <pacetion@example.com>`. Required with `PACETION_SMTP_URL` |
@@ -219,6 +220,12 @@ docker compose exec app pacetion reset-password someone@example.com
 ```
 
 A deleted workspace keeps its URL and its data for 90 days. After that, a daily job deletes it for good.
+
+## Take your data out
+
+An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
+
+Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 
 ## Develop
 

@@ -277,6 +277,19 @@ export const importsQuery = (slug: string) =>
     refetchInterval: (query) => (query.state.data?.pages.some((page) => page.items.some((item) => item.state === "running")) ? 3000 : false),
   });
 
+/** The exports of the whole workspace, the latest first. Only owners may see them. */
+export const exportsQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "exports", slug],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 20, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/exports", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+    refetchInterval: (query) => (query.state.data?.pages.some((page) => page.items.some((item) => item.state === "running")) ? 3000 : false),
+  });
+
 /** What a draft would create. Every version of its mapping has its own preview. */
 export const importPreviewQuery = (slug: string, id: string, version: number) =>
   queryOptions({

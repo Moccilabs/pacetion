@@ -21,8 +21,10 @@ type App struct {
 	SecretKey      string
 	InternalSecret string
 	DatabaseURL    string
-	ListenAddr     string
-	LogLevel       slog.Level
+	// DataDir holds the local files, such as exports of workspaces.
+	DataDir    string
+	ListenAddr string
+	LogLevel   slog.Level
 	// SMTP is nil when the installation sends no email.
 	SMTP *SMTP
 }
@@ -156,6 +158,7 @@ func loadApp(getenv func(string) string) (App, error) {
 		SecretKey:      r.secret("PACETION_SECRET_KEY"),
 		InternalSecret: r.secret("PACETION_INTERNAL_SECRET"),
 		DatabaseURL:    r.required("PACETION_DATABASE_URL"),
+		DataDir:        r.dataDir(),
 		ListenAddr:     getenv("PACETION_LISTEN_ADDR"),
 		LogLevel:       r.logLevel(),
 		SMTP:           r.smtp(),

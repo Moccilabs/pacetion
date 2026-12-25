@@ -1,0 +1,12 @@
+package document
+
+import "github.com/Moccilabs/pacetion/internal/platform/export"
+
+// RegisterExport adds the tables of this module to the export of a workspace.
+func RegisterExport(r *export.Registry) {
+	r.Add(export.Table{
+		Name: "documents", About: "Formatted texts, such as descriptions: content has the BlockNote blocks, plain_text only the words. owner_id is what they belong to.",
+		Columns: "id owner_type owner_id content plain_text version created_at updated_at",
+		LeftOut: map[string]string{"seed": "What the editor starts from. content has the same text."},
+	})
+}

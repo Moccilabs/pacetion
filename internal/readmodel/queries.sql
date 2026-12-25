@@ -187,3 +187,29 @@ WHERE i.workspace_id = @workspace_id AND i.state <> 'draft'
     SELECT b.started_at, b.id FROM imports b WHERE b.workspace_id = @workspace_id AND b.id = sqlc.arg(before)::uuid))
 ORDER BY i.started_at DESC, i.id DESC
 LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListMembersToExport :many
+SELECT u.name, u.email, m.role, u.title, u.timezone, m.created_at AS joined_at
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = @workspace_id
+ORDER BY m.id;
+
+-- name: ListLabelsToExport :many
+SELECT name, label_group, description, color FROM labels WHERE workspace_id = @workspace_id ORDER BY label_group, lower(name);
+
+-- name: ListWorkItemsToExport :many
+-- The next work items of a project in the order that people chose.
+SELECT w.id, w.rank, w.number, p.identifier, w.title, s.name AS status, w.priority, w.due_date, w.estimate, w.archived_at,
+    COALESCE(w.assignee_text, CASE WHEN sqlc.arg(with_emails)::boolean THEN u.email ELSE u.name END, '')::text AS assignee,
+    COALESCE(d.plain_text, '') AS description,
+    ARRAY(SELECT l.name FROM work_item_labels wl JOIN labels l ON l.workspace_id = wl.workspace_id AND l.id = wl.label_id
+        WHERE wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id ORDER BY l.label_group DESC, lower(l.name))::text[] AS labels
+FROM work_items w
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN users u ON u.id = w.assignee_id
+LEFT JOIN documents d ON d.workspace_id = w.workspace_id AND d.id = w.document_id
+WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND (sqlc.arg(with_archived)::boolean OR w.archived_at IS NULL)
+  AND (w.rank, w.id) > (sqlc.arg(after_rank)::text COLLATE "C", sqlc.arg(after_id)::uuid)
+ORDER BY w.rank, w.id
+LIMIT sqlc.arg(max_rows)::int;

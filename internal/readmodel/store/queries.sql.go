@@ -345,6 +345,42 @@ func (q *Queries) ListLabels(ctx context.Context, arg ListLabelsParams) ([]ListL
 	return items, nil
 }
 
+const listLabelsToExport = `-- name: ListLabelsToExport :many
+SELECT name, label_group, description, color FROM labels WHERE workspace_id = $1 ORDER BY label_group, lower(name)
+`
+
+type ListLabelsToExportRow struct {
+	Name        string
+	LabelGroup  string
+	Description string
+	Color       string
+}
+
+func (q *Queries) ListLabelsToExport(ctx context.Context, workspaceID uuid.UUID) ([]ListLabelsToExportRow, error) {
+	rows, err := q.db.Query(ctx, listLabelsToExport, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLabelsToExportRow
+	for rows.Next() {
+		var i ListLabelsToExportRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.LabelGroup,
+			&i.Description,
+			&i.Color,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMembers = `-- name: ListMembers :many
 SELECT m.id AS membership_id, u.id AS user_id, u.name, u.email, u.title, u.timezone, m.role, m.version, m.created_at AS joined_at, u.last_active_at
 FROM memberships m JOIN users u ON u.id = m.user_id
@@ -403,6 +439,49 @@ func (q *Queries) ListMembers(ctx context.Context, arg ListMembersParams) ([]Lis
 			&i.Version,
 			&i.JoinedAt,
 			&i.LastActiveAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembersToExport = `-- name: ListMembersToExport :many
+SELECT u.name, u.email, m.role, u.title, u.timezone, m.created_at AS joined_at
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = $1
+ORDER BY m.id
+`
+
+type ListMembersToExportRow struct {
+	Name     string
+	Email    string
+	Role     string
+	Title    string
+	Timezone string
+	JoinedAt time.Time
+}
+
+func (q *Queries) ListMembersToExport(ctx context.Context, workspaceID uuid.UUID) ([]ListMembersToExportRow, error) {
+	rows, err := q.db.Query(ctx, listMembersToExport, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMembersToExportRow
+	for rows.Next() {
+		var i ListMembersToExportRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Email,
+			&i.Role,
+			&i.Title,
+			&i.Timezone,
+			&i.JoinedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -833,6 +912,92 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 			&i.AssigneeName,
 			&i.CreatorName,
 			&i.LabelIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkItemsToExport = `-- name: ListWorkItemsToExport :many
+SELECT w.id, w.rank, w.number, p.identifier, w.title, s.name AS status, w.priority, w.due_date, w.estimate, w.archived_at,
+    COALESCE(w.assignee_text, CASE WHEN $1::boolean THEN u.email ELSE u.name END, '')::text AS assignee,
+    COALESCE(d.plain_text, '') AS description,
+    ARRAY(SELECT l.name FROM work_item_labels wl JOIN labels l ON l.workspace_id = wl.workspace_id AND l.id = wl.label_id
+        WHERE wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id ORDER BY l.label_group DESC, lower(l.name))::text[] AS labels
+FROM work_items w
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN users u ON u.id = w.assignee_id
+LEFT JOIN documents d ON d.workspace_id = w.workspace_id AND d.id = w.document_id
+WHERE w.workspace_id = $2 AND w.project_id = $3 AND ($4::boolean OR w.archived_at IS NULL)
+  AND (w.rank, w.id) > ($5::text COLLATE "C", $6::uuid)
+ORDER BY w.rank, w.id
+LIMIT $7::int
+`
+
+type ListWorkItemsToExportParams struct {
+	WithEmails   bool
+	WorkspaceID  uuid.UUID
+	ProjectID    uuid.UUID
+	WithArchived bool
+	AfterRank    string
+	AfterID      uuid.UUID
+	MaxRows      int32
+}
+
+type ListWorkItemsToExportRow struct {
+	ID          uuid.UUID
+	Rank        string
+	Number      int32
+	Identifier  string
+	Title       string
+	Status      string
+	Priority    string
+	DueDate     *time.Time
+	Estimate    *int32
+	ArchivedAt  *time.Time
+	Assignee    string
+	Description string
+	Labels      []string
+}
+
+// The next work items of a project in the order that people chose.
+func (q *Queries) ListWorkItemsToExport(ctx context.Context, arg ListWorkItemsToExportParams) ([]ListWorkItemsToExportRow, error) {
+	rows, err := q.db.Query(ctx, listWorkItemsToExport,
+		arg.WithEmails,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.WithArchived,
+		arg.AfterRank,
+		arg.AfterID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkItemsToExportRow
+	for rows.Next() {
+		var i ListWorkItemsToExportRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Rank,
+			&i.Number,
+			&i.Identifier,
+			&i.Title,
+			&i.Status,
+			&i.Priority,
+			&i.DueDate,
+			&i.Estimate,
+			&i.ArchivedAt,
+			&i.Assignee,
+			&i.Description,
+			&i.Labels,
 		); err != nil {
 			return nil, err
 		}

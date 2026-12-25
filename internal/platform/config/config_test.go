@@ -60,6 +60,9 @@ func TestLoadAppAcceptsValidConfiguration(t *testing.T) {
 	if cfg.ListenAddr != ":8080" {
 		t.Errorf("listen address = %q", cfg.ListenAddr)
 	}
+	if cfg.DataDir != "/var/lib/pacetion" {
+		t.Errorf("data folder = %q", cfg.DataDir)
+	}
 }
 
 func TestLoadMigrateNamesEveryMissingVariable(t *testing.T) {

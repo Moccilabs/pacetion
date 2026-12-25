@@ -27,7 +27,7 @@ type AddLabelParams struct {
 	Color       string
 }
 
-// area after type
+// area before type
 // Someone else may create the same one at the same moment.
 func (q *Queries) AddLabel(ctx context.Context, arg AddLabelParams) (int64, error) {
 	result, err := q.db.Exec(ctx, addLabel,
@@ -372,11 +372,41 @@ func (q *Queries) ListAccess(ctx context.Context, arg ListAccessParams) ([]ListA
 	return items, nil
 }
 
+const listEveryProject = `-- name: ListEveryProject :many
+SELECT id, identifier FROM projects WHERE workspace_id = $1 ORDER BY identifier
+`
+
+type ListEveryProjectRow struct {
+	ID         uuid.UUID
+	Identifier string
+}
+
+// Also private and archived ones.
+func (q *Queries) ListEveryProject(ctx context.Context, workspaceID uuid.UUID) ([]ListEveryProjectRow, error) {
+	rows, err := q.db.Query(ctx, listEveryProject, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEveryProjectRow
+	for rows.Next() {
+		var i ListEveryProjectRow
+		if err := rows.Scan(&i.ID, &i.Identifier); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLabelsByName = `-- name: ListLabelsByName :many
 SELECT n.name::text AS wanted, l.id, l.label_group
 FROM unnest($1::text[]) AS n (name) JOIN labels l ON lower(l.name) = lower(n.name)
 WHERE l.workspace_id = $2
-ORDER BY l.label_group DESC, l.id
+ORDER BY l.label_group, l.id
 `
 
 type ListLabelsByNameParams struct {

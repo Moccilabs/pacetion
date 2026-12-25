@@ -22,6 +22,7 @@ export type Person = components["schemas"]["PersonBody"];
 export type Import = components["schemas"]["ImportBody"];
 export type ImportMapping = components["schemas"]["ImportMappingBody"];
 export type ListedImport = components["schemas"]["ListedImportBody"];
+export type Export = components["schemas"]["ExportBody"];
 export type ImportPreview = components["schemas"]["ImportPreviewBody"];
 type Problem = components["schemas"]["Problem"];
 

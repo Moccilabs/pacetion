@@ -10,6 +10,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Moccilabs/pacetion/internal/platform/export"
 )
 
 const (
@@ -106,7 +108,7 @@ func columns(cells []string) ([]string, error) {
 	seen := map[string]bool{}
 	names := make([]string, len(cells))
 	for n, cell := range cells {
-		name := strings.Join(strings.Fields(unescape(cell)), " ")
+		name := strings.Join(strings.Fields(export.Original(cell)), " ")
 		if name == "" {
 			return nil, &Error{"import_column_without_name", fmt.Sprintf("Column %d has no name. The first row has to hold a name for every column.", n+1)}
 		}
@@ -123,7 +125,7 @@ func columns(cells []string) ([]string, error) {
 // fit adds the values that are missing at the end of a row, and drops empty ones that belong to no column.
 func fit(cells []string, columns int) []string {
 	for n, cell := range cells {
-		cells[n] = unescape(cell)
+		cells[n] = export.Original(cell)
 	}
 	for len(cells) > columns && strings.TrimSpace(cells[len(cells)-1]) == "" {
 		cells = cells[:len(cells)-1]

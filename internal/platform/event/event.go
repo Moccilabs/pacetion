@@ -83,6 +83,12 @@ const (
 	ImportStarted   Type = "import.started"
 	ImportCompleted Type = "import.completed"
 	ImportFailed    Type = "import.failed"
+
+	// ExportStarted, ExportCompleted and ExportFailed are about one copy of the whole workspace.
+	// Running out of time, which deletes the file, publishes nothing.
+	ExportStarted   Type = "export.started"
+	ExportCompleted Type = "export.completed"
+	ExportFailed    Type = "export.failed"
 )
 
 // InstanceType names a fact about the installation, which belongs to no workspace.

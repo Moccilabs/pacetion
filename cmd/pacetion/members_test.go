@@ -353,7 +353,7 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 	}
 	cfg := &river.Config{
 		Workers: river.NewWorkers(), Logger: slog.New(slog.DiscardHandler), TestOnly: true,
-		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, integration.Queue: {MaxWorkers: 1}},
+		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, integration.Queue: {MaxWorkers: 1}, integration.ExportQueue: {MaxWorkers: 1}},
 	}
 	if err := errors.Join(
 		identity.AddJobs(cfg, i.app.db, identity.NewLinks(signer, i.app.cfg.BaseURL), mailer),

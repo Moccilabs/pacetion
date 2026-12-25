@@ -23,9 +23,11 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
+	"github.com/Moccilabs/pacetion/internal/platform/export"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/platform/version"
 	"github.com/Moccilabs/pacetion/internal/project"
@@ -36,9 +38,14 @@ import (
 )
 
 const (
+	// shutdownTimeout is how long requests and jobs may finish, and cancelTimeout how long jobs
+	// that were cancelled after that may clean up. Together they are shorter than
+	// stop_grace_period in compose.yaml.
 	shutdownTimeout = 15 * time.Second
+	cancelTimeout   = 10 * time.Second
 	jobTimeout      = time.Minute
-	// rescueAfter is when a job runs again whose process was killed. No job takes that long.
+	// rescueAfter is when a job runs again whose process was killed, unless it has more time than
+	// jobTimeout.
 	rescueAfter = 2 * time.Minute
 )
 
@@ -53,6 +60,7 @@ type app struct {
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
 	withWorker bool
+	softStop   time.Duration // shutdownTimeout, and less in tests
 
 	identity   *identity.Service
 	workspaces *workspace.Service
@@ -66,7 +74,7 @@ type app struct {
 const featureEmail = "email"
 
 func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bool) (_ *app, err error) {
-	a := &app{cfg: cfg, log: log, withWorker: withWorker}
+	a := &app{cfg: cfg, log: log, withWorker: withWorker, softStop: shutdownTimeout}
 	if a.pool, err = db.Open(ctx, cfg.DatabaseURL); err != nil {
 		return nil, err
 	}
@@ -94,8 +102,21 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	a.imports = integration.New(a.db, a.jobs, integration.Modules{
 		Workspaces: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{},
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
+		ProjectItems: a.readmodel, Files: storage.NewDisk(cfg.DataDir), Data: exportedData(),
 	})
 	return a, nil
+}
+
+// exportedData lists what an export of a workspace has. Every module that owns tables is here.
+func exportedData() *export.Registry {
+	r := export.NewRegistry()
+	for _, register := range []func(*export.Registry){
+		workspace.RegisterExport, project.RegisterExport, workitem.RegisterExport, document.RegisterExport,
+		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport,
+	} {
+		register(r)
+	}
+	return r
 }
 
 // importedItems lets imports create work items.
@@ -140,7 +161,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 		return nil, err
 	}
 	if a.withWorker {
-		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}}
+		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}}
 	} else {
 		cfg.PeriodicJobs = nil
 	}
@@ -236,7 +257,7 @@ func (a *app) serve(ctx context.Context) error {
 	case <-ctx.Done():
 		a.log.Info("shutting down")
 	}
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.softStop)
 	defer cancel()
 	return errors.Join(err, server.Shutdown(stopCtx), a.stopJobs(stopCtx))
 }
@@ -249,16 +270,21 @@ func (a *app) work(ctx context.Context) error {
 	a.log.InfoContext(ctx, "worker started", "version", version.Version, "edition", edition)
 	<-ctx.Done()
 	a.log.Info("shutting down")
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.softStop)
 	defer cancel()
 	return a.stopJobs(stopCtx)
 }
 
+// stopJobs lets jobs finish until ctx ends, and then cancels the rest. A job that went on
+// would keep its connection, and the pool cannot close before it has all of them back.
 func (a *app) stopJobs(ctx context.Context) error {
-	if !a.withWorker {
+	if !a.withWorker || a.jobs.Stop(ctx) == nil {
 		return nil
 	}
-	return a.jobs.Stop(ctx)
+	a.log.Info("cancelling jobs that still run")
+	cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+	defer cancel()
+	return a.jobs.StopAndCancel(cancelCtx)
 }
 
 // minLevel raises the lowest level that a handler writes.

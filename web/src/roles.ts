@@ -13,6 +13,7 @@ export const roles: Record<Role, { name: string; phrase: string }> = {
 type Permission =
   | "workspace.manage"
   | "workspace.delete"
+  | "workspace.export"
   | "project.create"
   | "project.manage"
   | "label.manage"

@@ -1,6 +1,7 @@
-// Package integration brings work in from elsewhere. An import turns the rows of a CSV file
-// into work items: the file is uploaded once, its columns are mapped, and nothing is created
-// before somebody has seen a preview and confirmed it.
+// Package integration brings work in from elsewhere, and out again. An import turns the rows
+// of a CSV file into work items: the file is uploaded once, its columns are mapped, and
+// nothing is created before somebody has seen a preview and confirmed it. An export is a ZIP
+// file with everything in a workspace, or a CSV file with the work items of one project.
 package integration
 
 import (
@@ -20,6 +21,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/integration/store"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
+	"github.com/Moccilabs/pacetion/internal/platform/export"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
@@ -49,7 +51,8 @@ type Projects interface {
 	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 	Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error)
 	StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)
-	LabelsByName(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, names []string) (ids map[string]uuid.UUID, groups map[uuid.UUID]string, err error)
+	LabelsByName(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, names []string) (ids map[string][]uuid.UUID, groups map[uuid.UUID]string, err error)
+	Everything(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) ([]export.Project, error)
 }
 
 // Labels creates the labels that a file brings along.
@@ -67,17 +70,21 @@ type Items interface {
 	Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, importID uuid.UUID, items []Item) error
 }
 
-// Modules are the other parts of Pacetion that an import works with.
+// Modules are the other parts of Pacetion that imports and exports work with.
 type Modules struct {
-	Workspaces Workspaces
-	Users      Users
-	Projects   Projects
-	Labels     Labels
-	People     People
-	Items      Items
+	Workspaces   Workspaces
+	Users        Users
+	Projects     Projects
+	Labels       Labels
+	People       People
+	Items        Items
+	ProjectItems ProjectItems
+	Files        Files
+	// Data is everything that an export of a workspace has.
+	Data *export.Registry
 }
 
-// Service imports files.
+// Service imports and exports files.
 type Service struct {
 	db     *tenancy.DB
 	jobs   *river.Client[pgx.Tx]
@@ -331,14 +338,16 @@ func (s *Service) look(ctx context.Context, tx pgx.Tx, workspaceID, projectID uu
 }
 
 func (s *Service) lookAtLabels(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, p *surroundings, names []string) error {
-	p.labels = map[string]uuid.UUID{}
+	p.labels = map[string][]uuid.UUID{}
 	if len(names) == 0 {
 		return nil
 	}
 	ids, groups, err := s.Projects.LabelsByName(ctx, tx, workspaceID, names)
-	for name, id := range ids {
-		p.labels[key(name)] = id
-		p.types[id] = groups[id] == "type"
+	for name, found := range ids {
+		p.labels[strings.ToLower(name)] = found
+	}
+	for id, group := range groups {
+		p.types[id] = group == "type"
 	}
 	return err
 }
@@ -452,8 +461,8 @@ func (i *Import) foresee() (o outcome, err error) {
 			o.items, o.itemRows = append(o.items, item), append(o.itemRows, r)
 		}
 		for _, name := range item.labels {
-			if _, exists := i.around.labels[key(name)]; !exists && !labels[key(name)] {
-				labels[key(name)] = true
+			if _, exists := i.around.labels[strings.ToLower(name)]; !exists && !labels[strings.ToLower(name)] {
+				labels[strings.ToLower(name)] = true
 				o.newLabels = append(o.newLabels, name)
 			}
 		}

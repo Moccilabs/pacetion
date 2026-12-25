@@ -121,10 +121,14 @@ SELECT id, label_group FROM labels WHERE workspace_id = @workspace_id AND id = A
 SELECT n.name::text AS wanted, l.id, l.label_group
 FROM unnest(sqlc.arg(names)::text[]) AS n (name) JOIN labels l ON lower(l.name) = lower(n.name)
 WHERE l.workspace_id = @workspace_id
-ORDER BY l.label_group DESC, l.id; -- area after type
+ORDER BY l.label_group, l.id; -- area before type
 
 -- name: AddLabel :execrows
 -- Someone else may create the same one at the same moment.
 INSERT INTO labels (id, workspace_id, label_group, name, color)
 VALUES (@id, @workspace_id, @label_group, @name, @color)
 ON CONFLICT (workspace_id, label_group, lower(name)) DO NOTHING;
+
+-- name: ListEveryProject :many
+-- Also private and archived ones.
+SELECT id, identifier FROM projects WHERE workspace_id = @workspace_id ORDER BY identifier;

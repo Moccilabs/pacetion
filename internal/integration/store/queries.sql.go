@@ -84,6 +84,97 @@ func (q *Queries) AddRows(ctx context.Context, arg AddRowsParams) error {
 	return err
 }
 
+const beginExport = `-- name: BeginExport :one
+UPDATE exports SET attempts = attempts + 1 WHERE workspace_id = $1 AND id = $2 AND state = 'running' RETURNING attempts
+`
+
+type BeginExportParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) BeginExport(ctx context.Context, arg BeginExportParams) (int32, error) {
+	row := q.db.QueryRow(ctx, beginExport, arg.WorkspaceID, arg.ID)
+	var attempts int32
+	err := row.Scan(&attempts)
+	return attempts, err
+}
+
+const completeExport = `-- name: CompleteExport :one
+UPDATE exports SET state = 'completed', finished_at = now(), file = $1::text, size = $2, project_count = $3, item_count = $4
+WHERE workspace_id = $5 AND id = $6 AND state = 'running'
+RETURNING id, workspace_id, state, requested_by, created_at, finished_at, attempts, file, size, project_count, item_count, failure
+`
+
+type CompleteExportParams struct {
+	File         string
+	Size         int64
+	ProjectCount int32
+	ItemCount    int32
+	WorkspaceID  uuid.UUID
+	ID           uuid.UUID
+}
+
+func (q *Queries) CompleteExport(ctx context.Context, arg CompleteExportParams) (Export, error) {
+	row := q.db.QueryRow(ctx, completeExport,
+		arg.File,
+		arg.Size,
+		arg.ProjectCount,
+		arg.ItemCount,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Export
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.State,
+		&i.RequestedBy,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Attempts,
+		&i.File,
+		&i.Size,
+		&i.ProjectCount,
+		&i.ItemCount,
+		&i.Failure,
+	)
+	return i, err
+}
+
+const createExport = `-- name: CreateExport :one
+INSERT INTO exports (id, workspace_id, requested_by) VALUES ($1, $2, $3::uuid)
+ON CONFLICT (workspace_id) WHERE state = 'running' DO NOTHING
+RETURNING id, workspace_id, state, requested_by, created_at, finished_at, attempts, file, size, project_count, item_count, failure
+`
+
+type CreateExportParams struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	RequestedBy uuid.UUID
+}
+
+// Returns nothing while another one is running.
+func (q *Queries) CreateExport(ctx context.Context, arg CreateExportParams) (Export, error) {
+	row := q.db.QueryRow(ctx, createExport, arg.ID, arg.WorkspaceID, arg.RequestedBy)
+	var i Export
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.State,
+		&i.RequestedBy,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Attempts,
+		&i.File,
+		&i.Size,
+		&i.ProjectCount,
+		&i.ItemCount,
+		&i.Failure,
+	)
+	return i, err
+}
+
 const createImport = `-- name: CreateImport :one
 INSERT INTO imports (id, workspace_id, project_id, file_name, delimiter, columns, row_count, mapping, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -171,6 +262,38 @@ func (q *Queries) DeleteOldRows(ctx context.Context, arg DeleteOldRowsParams) er
 	return err
 }
 
+const failExport = `-- name: FailExport :one
+UPDATE exports SET state = 'failed', finished_at = now(), failure = $1::text
+WHERE workspace_id = $2 AND id = $3 AND state = 'running'
+RETURNING id, workspace_id, state, requested_by, created_at, finished_at, attempts, file, size, project_count, item_count, failure
+`
+
+type FailExportParams struct {
+	Failure     string
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) FailExport(ctx context.Context, arg FailExportParams) (Export, error) {
+	row := q.db.QueryRow(ctx, failExport, arg.Failure, arg.WorkspaceID, arg.ID)
+	var i Export
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.State,
+		&i.RequestedBy,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Attempts,
+		&i.File,
+		&i.Size,
+		&i.ProjectCount,
+		&i.ItemCount,
+		&i.Failure,
+	)
+	return i, err
+}
+
 const finishImport = `-- name: FinishImport :one
 UPDATE imports i SET state = $1, failure = $2, finished_at = now(), updated_at = now(), text_name_count = (
     SELECT count(DISTINCT lower(r.kept_name)) FROM import_rows r WHERE r.workspace_id = i.workspace_id AND r.import_id = i.id)
@@ -214,6 +337,49 @@ func (q *Queries) FinishImport(ctx context.Context, arg FinishImportParams) (Imp
 		&i.LeftOutCount,
 		&i.LabelCount,
 		&i.TextNameCount,
+		&i.Failure,
+	)
+	return i, err
+}
+
+const forgetExportFile = `-- name: ForgetExportFile :exec
+UPDATE exports SET file = NULL WHERE workspace_id = $1 AND id = $2
+`
+
+type ForgetExportFileParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) ForgetExportFile(ctx context.Context, arg ForgetExportFileParams) error {
+	_, err := q.db.Exec(ctx, forgetExportFile, arg.WorkspaceID, arg.ID)
+	return err
+}
+
+const getExport = `-- name: GetExport :one
+SELECT id, workspace_id, state, requested_by, created_at, finished_at, attempts, file, size, project_count, item_count, failure FROM exports WHERE workspace_id = $1 AND id = $2
+`
+
+type GetExportParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) GetExport(ctx context.Context, arg GetExportParams) (Export, error) {
+	row := q.db.QueryRow(ctx, getExport, arg.WorkspaceID, arg.ID)
+	var i Export
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.State,
+		&i.RequestedBy,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.Attempts,
+		&i.File,
+		&i.Size,
+		&i.ProjectCount,
+		&i.ItemCount,
 		&i.Failure,
 	)
 	return i, err
@@ -274,6 +440,88 @@ func (q *Queries) LeaveOutTheRest(ctx context.Context, arg LeaveOutTheRestParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listExportFiles = `-- name: ListExportFiles :many
+SELECT id, file::text AS file, (finished_at < now() - $1::interval)::boolean AS expired
+FROM exports WHERE workspace_id = $2 AND file IS NOT NULL
+`
+
+type ListExportFilesParams struct {
+	Retention   time.Duration
+	WorkspaceID uuid.UUID
+}
+
+type ListExportFilesRow struct {
+	ID      uuid.UUID
+	File    string
+	Expired bool
+}
+
+func (q *Queries) ListExportFiles(ctx context.Context, arg ListExportFilesParams) ([]ListExportFilesRow, error) {
+	rows, err := q.db.Query(ctx, listExportFiles, arg.Retention, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListExportFilesRow
+	for rows.Next() {
+		var i ListExportFilesRow
+		if err := rows.Scan(&i.ID, &i.File, &i.Expired); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExports = `-- name: ListExports :many
+SELECT id, workspace_id, state, requested_by, created_at, finished_at, attempts, file, size, project_count, item_count, failure FROM exports
+WHERE workspace_id = $1 AND ($2::uuid = '00000000-0000-0000-0000-000000000000' OR id < $2::uuid)
+ORDER BY id DESC
+LIMIT $3::int
+`
+
+type ListExportsParams struct {
+	WorkspaceID uuid.UUID
+	Before      uuid.UUID
+	MaxRows     int32
+}
+
+func (q *Queries) ListExports(ctx context.Context, arg ListExportsParams) ([]Export, error) {
+	rows, err := q.db.Query(ctx, listExports, arg.WorkspaceID, arg.Before, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Export
+	for rows.Next() {
+		var i Export
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.State,
+			&i.RequestedBy,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Attempts,
+			&i.File,
+			&i.Size,
+			&i.ProjectCount,
+			&i.ItemCount,
+			&i.Failure,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listLeftOutRows = `-- name: ListLeftOutRows :many
@@ -340,6 +588,30 @@ func (q *Queries) ListRows(ctx context.Context, arg ListRowsParams) ([]ListRowsR
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningExports = `-- name: ListRunningExports :many
+SELECT id FROM exports WHERE workspace_id = $1 AND state = 'running'
+`
+
+func (q *Queries) ListRunningExports(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listRunningExports, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -500,6 +772,21 @@ func (q *Queries) MarkLeftOut(ctx context.Context, arg MarkLeftOutParams) error 
 	return err
 }
 
+const returnExportAttempt = `-- name: ReturnExportAttempt :exec
+UPDATE exports SET attempts = greatest(attempts - 1, 0) WHERE workspace_id = $1 AND id = $2 AND state = 'running'
+`
+
+type ReturnExportAttemptParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// An orderly shutdown is no failure of the export.
+func (q *Queries) ReturnExportAttempt(ctx context.Context, arg ReturnExportAttemptParams) error {
+	_, err := q.db.Exec(ctx, returnExportAttempt, arg.WorkspaceID, arg.ID)
+	return err
+}
+
 const setMapping = `-- name: SetMapping :one
 UPDATE imports SET mapping = $1, version = version + 1, updated_at = now()
 WHERE workspace_id = $2 AND id = $3
@@ -586,4 +873,17 @@ func (q *Queries) StartImport(ctx context.Context, arg StartImportParams) (Impor
 		&i.Failure,
 	)
 	return i, err
+}
+
+const tryHoldExports = `-- name: TryHoldExports :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('pacetion exports ' || $1::uuid::text, 0))
+`
+
+// Whoever writes or deletes files with exports of the workspace holds this until the
+// transaction ends, also when its process is killed.
+func (q *Queries) TryHoldExports(ctx context.Context, workspaceID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, tryHoldExports, workspaceID)
+	var pg_try_advisory_xact_lock bool
+	err := row.Scan(&pg_try_advisory_xact_lock)
+	return pg_try_advisory_xact_lock, err
 }

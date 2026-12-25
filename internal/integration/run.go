@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,7 +66,7 @@ type upkeepArgs struct {
 
 func (upkeepArgs) Kind() string { return "integration.import_upkeep" }
 
-// AddJobs registers the jobs of imports. The service needs the client that cfg is for, so it
+// AddJobs registers the jobs of imports and exports. The service needs the client that cfg is for, so it
 // only has to exist when the client starts.
 func AddJobs(cfg *river.Config, service func() *Service) error {
 	cfg.PeriodicJobs = append(cfg.PeriodicJobs, river.NewPeriodicJob(river.PeriodicInterval(upkeepInterval),
@@ -73,6 +74,7 @@ func AddJobs(cfg *river.Config, service func() *Service) error {
 		&river.PeriodicJobOpts{RunOnStart: true}))
 	return errors.Join(
 		river.AddWorkerSafely(cfg.Workers, &batchWorker{service: service}),
+		river.AddWorkerSafely(cfg.Workers, &exportWorker{service: service}),
 		river.AddWorkerSafely(cfg.Workers, &upkeepAllWorker{service: service}),
 		river.AddWorkerSafely(cfg.Workers, &upkeepWorker{service: service}),
 	)
@@ -204,8 +206,8 @@ func (s *Service) importRows(ctx context.Context, tx pgx.Tx, actor authz.Actor, 
 			continue
 		}
 		for _, name := range item.labels {
-			if _, exists := around.labels[key(name)]; !exists && missing[key(name)] == "" {
-				missing[key(name)] = name
+			if _, exists := around.labels[strings.ToLower(name)]; !exists && missing[strings.ToLower(name)] == "" {
+				missing[strings.ToLower(name)] = name
 			}
 		}
 		items = append(items, item)
@@ -227,9 +229,7 @@ func (s *Service) importRows(ctx context.Context, tx pgx.Tx, actor authz.Actor, 
 		}
 	}
 	for n, item := range items {
-		for _, name := range item.labels {
-			items[n].LabelIDs = append(items[n].LabelIDs, around.labels[key(name)])
-		}
+		items[n].LabelIDs = around.labelIDs(item.labels)
 	}
 	if err := s.Items.Import(ctx, tx, actor, i.ProjectID, i.ID, items); err != nil {
 		return i, err
@@ -300,10 +300,20 @@ type upkeepAllWorker struct {
 
 func (w *upkeepAllWorker) Work(ctx context.Context, _ *river.Job[upkeepAllArgs]) error {
 	s := w.service()
+	stored, err := s.Files.List(exportFolder, "")
+	if err != nil {
+		slog.ErrorContext(ctx, "cannot look for old exports", "error", err)
+	}
 	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
 		ids, err := s.Workspaces.IDs(ctx, tx)
-		if err != nil || len(ids) == 0 {
+		if err != nil {
 			return err
+		}
+		if err := s.deleteStrayExports(stored, ids); err != nil {
+			slog.ErrorContext(ctx, "cannot delete old exports", "error", err)
+		}
+		if len(ids) == 0 {
+			return nil
 		}
 		params := make([]river.InsertManyParams, len(ids))
 		for n, id := range ids {
@@ -319,9 +329,13 @@ type upkeepWorker struct {
 	service func() *Service
 }
 
-// Work deletes what is no longer needed, and lets silent imports go on.
+// Work deletes what is no longer needed, and lets silent imports and exports go on.
 func (w *upkeepWorker) Work(ctx context.Context, job *river.Job[upkeepArgs]) error {
 	s, workspaceID := w.service(), job.Args.WorkspaceID
+	return errors.Join(s.tendImports(ctx, workspaceID), s.tendExports(ctx, workspaceID))
+}
+
+func (s *Service) tendImports(ctx context.Context, workspaceID uuid.UUID) error {
 	return s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		if err := q.DeleteOldDrafts(ctx, store.DeleteOldDraftsParams{WorkspaceID: workspaceID, Retention: retention}); err != nil {

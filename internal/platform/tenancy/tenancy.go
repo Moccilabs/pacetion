@@ -26,10 +26,20 @@ func New(pool *pgxpool.Pool) *DB { return &DB{pool: pool} }
 // InWorkspace runs fn in one transaction that sees only the given workspace.
 // The outermost caller opens it and passes tx on to other modules (AD-4).
 func (db *DB) InWorkspace(ctx context.Context, workspaceID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	return db.in(ctx, workspaceID, pgx.TxOptions{}, fn)
+}
+
+// InSnapshot is like InWorkspace for a transaction that only reads, and sees the workspace as
+// it is at the start, however long it takes.
+func (db *DB) InSnapshot(ctx context.Context, workspaceID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	return db.in(ctx, workspaceID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
+}
+
+func (db *DB) in(ctx context.Context, workspaceID uuid.UUID, options pgx.TxOptions, fn func(tx pgx.Tx) error) error {
 	if workspaceID == uuid.Nil {
 		return errors.New("tenancy: no workspace ID")
 	}
-	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, db.pool, options, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT set_config('app.workspace_id', $1, true)", workspaceID.String()); err != nil {
 			return fmt.Errorf("enter workspace: %w", err)
 		}
