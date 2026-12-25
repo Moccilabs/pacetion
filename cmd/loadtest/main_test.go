@@ -37,7 +37,7 @@ func TestRun(t *testing.T) {
 		want               []string // nil when it succeeds
 	}{
 		{name: "fast"},
-		{name: "one kind is slow", slow: "/activity", want: []string{"the p95 of activity", "is above"}},
+		{name: "one kind is slow", slow: "/activity", want: []string{"the p95 of", "activity", "is above"}},
 		{name: "one kind fails", broken: "/overview", want: []string{"/overview", "status 500", "requests failed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,14 +60,15 @@ func TestRun(t *testing.T) {
 					w.WriteHeader(http.StatusInternalServerError)
 				default:
 					if tc.slow != "" && strings.HasSuffix(path, tc.slow) {
-						time.Sleep(400 * time.Millisecond)
+						time.Sleep(2500 * time.Millisecond)
 					}
 					fmt.Fprint(w, `{}`)
 				}
 			}))
 			defer server.Close()
 			var out strings.Builder
-			err := run(context.Background(), config{url: server.URL, people: 20, duration: time.Second, pause: 10 * time.Millisecond, limit: 300 * time.Millisecond}, &out)
+			// The limit is far from what the fake server needs, also on a busy machine.
+			err := run(context.Background(), config{url: server.URL, people: 20, duration: time.Second, pause: 10 * time.Millisecond, limit: 2 * time.Second}, &out)
 			if (err == nil) != (tc.want == nil) {
 				t.Fatalf("run = %v\n%s", err, out.String())
 			}

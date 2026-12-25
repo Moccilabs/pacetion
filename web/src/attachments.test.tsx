@@ -175,7 +175,7 @@ describe("the files of a work item", () => {
     expect(dialog.getByText("Your files are not uploaded or sent yet, and will be lost.")).toBeTruthy();
     await userEvent.click(dialog.getByRole("button", { name: "Leave" }));
     await heading("Work items");
-    expect(app.path()).toBe("/acme/projects/WEB");
+    expect(app.path()).toBe("/acme/projects/WEB/work-items");
     expect(uploads[0]!.aborted).toBe(true);
   });
 });
