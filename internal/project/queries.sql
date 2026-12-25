@@ -139,3 +139,12 @@ ON CONFLICT (workspace_id, label_group, lower(name)) DO NOTHING;
 -- name: ListEveryProject :many
 -- Also private and archived ones.
 SELECT id, identifier FROM projects WHERE workspace_id = @workspace_id ORDER BY identifier;
+
+-- name: LockExpiredProject :one
+-- One that was archived long enough ago.
+SELECT * FROM projects WHERE workspace_id = @workspace_id AND archived_at <= now() - sqlc.arg(retention)::interval
+ORDER BY archived_at, id LIMIT 1 FOR UPDATE;
+
+-- name: DeleteProject :exec
+-- Statuses and members go with it. The identifiers stay taken.
+DELETE FROM projects WHERE workspace_id = @workspace_id AND id = @id;

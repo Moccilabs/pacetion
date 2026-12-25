@@ -15,7 +15,7 @@ import (
 	editorschema "github.com/Moccilabs/pacetion/packages/editor-schema"
 )
 
-// Texts creates documents for other modules, inside their transactions.
+// Texts creates and deletes documents for other modules, inside their transactions.
 type Texts struct{}
 
 // block is the part of a BlockNote block that a paragraph uses, with the editor's defaults.
@@ -71,4 +71,9 @@ func (Texts) CreatePlain(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, 
 		ID: id, WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID, Blocks: encoded, PlainText: text, SchemaVersion: int32(editorschema.Version()),
 	})
 	return id, err
+}
+
+// Delete deletes the documents of owners that are deleted for good.
+func (Texts) Delete(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ownerType string, ownerIDs []uuid.UUID) error {
+	return store.New(tx).DeleteDocuments(ctx, store.DeleteDocumentsParams{WorkspaceID: workspaceID, OwnerType: ownerType, OwnerIds: ownerIDs})
 }

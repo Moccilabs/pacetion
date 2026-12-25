@@ -2,14 +2,17 @@ import { type KeyboardEvent, type ReactNode, useId } from "react";
 
 type TabsProps<Id extends string> = {
   label: string;
-  tabs: { id: Id; label: string; count?: number | undefined }[];
+  /** `short` is what a phone shows instead of the label. */
+  tabs: { id: Id; label: string; short?: string; count?: number | undefined }[];
   active: Id;
   onChange: (id: Id) => void;
+  /** Without space around the content, for rows that go from one side to the other. */
+  flush?: boolean;
   /** The content of the active tab. */
   children: ReactNode;
 };
 
-export function Tabs<Id extends string>({ label, tabs, active, onChange, children }: TabsProps<Id>) {
+export function Tabs<Id extends string>({ label, tabs, active, onChange, flush = false, children }: TabsProps<Id>) {
   const prefix = useId();
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -25,7 +28,7 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, childre
         tabIndex={-1}
         aria-label={label}
         onKeyDown={move}
-        className="flex shrink-0 gap-6 overflow-x-auto border-b border-border px-4 pt-3 lg:px-10"
+        className={`flex shrink-0 overflow-x-auto border-b border-border px-4 ${flush ? "gap-5 md:px-6" : "gap-6 pt-3 lg:px-10"}`}
       >
         {tabs.map((tab) => {
           const selected = tab.id === active;
@@ -36,14 +39,22 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, childre
               type="button"
               role="tab"
               aria-selected={selected}
+              aria-label={tab.short && tab.label}
               aria-controls={`${prefix}-panel`}
               tabIndex={selected ? 0 : -1}
               onClick={() => onChange(tab.id)}
-              className={`flex h-[43px] shrink-0 items-center gap-2 border-b-2 px-0.5 text-[14px] font-medium transition-colors duration-150 focus-visible:outline-offset-[-2px] ${
+              className={`flex h-[43px] shrink-0 items-center gap-2 border-b-2 ${flush ? "px-1" : "px-0.5"} text-[14px] font-medium transition-colors duration-150 focus-visible:outline-offset-[-2px] ${
                 selected ? "border-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              {tab.label}
+              {tab.short ? (
+                <>
+                  <span className="md:hidden">{tab.short}</span>
+                  <span className="max-md:hidden">{tab.label}</span>
+                </>
+              ) : (
+                tab.label
+              )}
               {tab.count !== undefined && (
                 <span className="flex h-[18px] items-center rounded-full bg-muted px-1.5 text-[11px] text-muted-foreground">{tab.count}</span>
               )}
@@ -51,7 +62,7 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, childre
           );
         })}
       </div>
-      <div id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-${active}`} className="flex flex-col gap-6 px-4 pt-6 pb-10 lg:px-10">
+      <div id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-${active}`} className={flush ? "flex flex-1 flex-col" : "flex flex-col gap-6 px-4 pt-6 pb-10 lg:px-10"}>
         {children}
       </div>
     </>

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -32,6 +33,9 @@ Commands:
                             put a backup into an empty installation, or replace this one
   reset-password <email>    print a link with which this user can choose a new password
   restore-workspace <slug>  bring back a workspace that was deleted in the last 90 days
+  active-members [-week YYYY-MM-DD]
+                            count who worked in a week, from Monday in UTC. The default is
+                            the last full week; any day of another one chooses that
   openapi                   print the API description, then exit
   version                   print the version, then exit
 `
@@ -70,12 +74,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	withWorker := true
 	var backupOpts backupOptions
 	var restoreOpts restoreOptions
+	var week string
 	switch args[0] {
 	case "serve":
 		flags.BoolVar(&withWorker, "worker", true, "also run background jobs")
 	case "backup":
 		flags.DurationVar(&backupOpts.every, "every", 0, "repeat after this time")
 		flags.IntVar(&backupOpts.keep, "keep", 7, "number of repeated backups to keep")
+	case "active-members":
+		flags.StringVar(&week, "week", "", "a day of the week to look at")
 	case "restore":
 		flags.BoolVar(&restoreOpts.acceptOtherKey, "accept-other-key", false, "continue with another PACETION_SECRET_KEY")
 		flags.BoolVar(&restoreOpts.replace, "replace", false, "give up what is in the installation now")
@@ -95,6 +102,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if args[0] == "backup" {
 		if err := backupOpts.check(flags); err != nil {
+			fmt.Fprintf(stderr, "%v\n\n%s", err, usage)
+			return errUsage
+		}
+	}
+	var monday time.Time
+	if args[0] == "active-members" {
+		var err error
+		if monday, err = chosenWeek(week, time.Now()); err != nil {
 			fmt.Fprintf(stderr, "%v\n\n%s", err, usage)
 			return errUsage
 		}
@@ -138,6 +153,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return resetPassword(ctx, flags.Arg(0), stdout, stderr)
 	case "restore-workspace":
 		return restoreWorkspace(ctx, flags.Arg(0), stdout, stderr)
+	case "active-members":
+		return activeMembers(ctx, monday, stdout, stderr)
 	case "openapi":
 		return printOpenAPI(stdout)
 	case "version":

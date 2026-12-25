@@ -608,3 +608,11 @@ func reasons(problems []problem) string {
 	}
 	return strings.Join(texts, "; ")
 }
+
+// Directory serves other modules, inside their transactions.
+type Directory struct{}
+
+// DeleteImports deletes the imports of a project that is deleted for good.
+func (Directory) DeleteImports(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error {
+	return store.New(tx).DeleteImportsOf(ctx, store.DeleteImportsOfParams{WorkspaceID: workspaceID, ProjectID: projectID})
+}

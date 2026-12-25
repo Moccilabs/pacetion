@@ -100,7 +100,7 @@ function Outcome({ slug, current }: { slug: string; current: Import }) {
             {left === 1 ? "Download the row" : `Download the ${left.toLocaleString("en")} rows`}
           </a>
         )}
-        <Link to="/$slug/projects/$project" params={{ slug, project: project.identifier }} className={buttonClass({})}>
+        <Link to="/$slug/projects/$project/work-items" params={{ slug, project: project.identifier }} className={buttonClass({})}>
           Open work items
         </Link>
       </div>

@@ -55,6 +55,9 @@ const (
 	ProjectUpdated  Type = "project.updated"
 	ProjectArchived Type = "project.archived"
 	ProjectRestored Type = "project.restored"
+	// ProjectDeleted has no actor: it happens to what was archived long enough ago. It is all
+	// that remains, and also stands for everything that was in the project.
+	ProjectDeleted Type = "project.deleted"
 	// ProjectStatusesReordered lists the IDs in their old and new order.
 	ProjectStatusesReordered Type = "project.statuses_reordered"
 	// The subject of these is the user, a guest or a member of a private project. Whoever
@@ -78,6 +81,9 @@ const (
 	WorkItemUpdated  Type = "work_item.updated"
 	WorkItemArchived Type = "work_item.archived"
 	WorkItemRestored Type = "work_item.restored"
+	// WorkItemDeleted has no actor: it happens to what was archived long enough ago. It is all
+	// that remains of the work item, and names its code.
+	WorkItemDeleted Type = "work_item.deleted"
 
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.
@@ -255,6 +261,26 @@ func ChangedSince(ctx context.Context, tx pgx.Tx, workspaceID, subjectID uuid.UU
 		}
 	}
 	return fields, len(events) == int(now-since), nil
+}
+
+// Forget deletes everything that is recorded about subjects which are deleted for good in the
+// same transaction.
+func Forget(ctx context.Context, tx pgx.Tx, subjectIDs ...uuid.UUID) error {
+	if _, err := tx.Exec(ctx, "SELECT forget_events($1)", subjectIDs); err != nil {
+		return fmt.Errorf("delete events: %w", err)
+	}
+	return nil
+}
+
+// ForgetProject deletes some of what is recorded about a project and everything in it, and says
+// whether there is more. WorkItemDeleted stays.
+func ForgetProject(ctx context.Context, tx pgx.Tx, projectID uuid.UUID) (more bool, err error) {
+	const batch = 2000
+	var deleted int
+	if err := tx.QueryRow(ctx, "SELECT forget_project_events($1, $2)", projectID, batch).Scan(&deleted); err != nil {
+		return false, fmt.Errorf("delete events of a project: %w", err)
+	}
+	return deleted == batch, nil
 }
 
 // RecordFirst stores when something happened for the first time in this

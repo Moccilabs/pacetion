@@ -445,16 +445,25 @@ func (s *Service) archive(ctx context.Context, actor authz.Actor, targets []targ
 	})
 }
 
-// restore brings archived work items back as they were. Doing it twice is fine.
+// restore brings archived work items back as they were. Doing it twice is fine. Those of an
+// archived project come back with the project, unless they were archived on their own before.
 func (s *Service) restore(ctx context.Context, actor authz.Actor, targets []target) error {
-	return s.change(ctx, actor, targets, authz.WorkItemArchive, nil, s.projects.Hold, func(c command) error {
+	archived := map[uuid.UUID]bool{}
+	hold := func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error) {
+		identifier, archived[projectID], err = s.projects.HoldArchived(ctx, tx, workspaceID, projectID)
+		return identifier, err
+	}
+	return s.change(ctx, actor, targets, authz.WorkItemArchive, nil, hold, func(c command) error {
 		var events []event.Event
 		for n, row := range c.rows {
+			if row.ArchivedAt != nil && time.Since(*row.ArchivedAt) > retention {
+				return targets[n].explain(httpapi.NotFound(), "there is no such work item")
+			}
+			if archived[row.ProjectID] {
+				return targets[n].explain(errProjectArchived, "its project is archived")
+			}
 			if row.ArchivedAt == nil {
 				continue
-			}
-			if time.Since(*row.ArchivedAt) > retention {
-				return targets[n].explain(httpapi.NotFound(), "there is no such work item")
 			}
 			if err := c.q.RestoreItem(ctx, store.RestoreItemParams{WorkspaceID: row.WorkspaceID, ID: row.ID}); err != nil {
 				return err

@@ -362,7 +362,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List what is archived
+         * @description The latest first, for 90 days. These are the work items of projects that the signed-in user may see, and the projects that they may restore. Work items of an archived project are missing: they come back together with it.
+         */
+        get: operations["list-archive"];
         put?: never;
         /**
          * Delete a workspace
@@ -972,6 +976,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/projects/{project}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the progress of a project
+         * @description How far its work items are, and who is in it.
+         */
+        get: operations["get-project-overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/projects/{project}/people": {
         parameters: {
             query?: never;
@@ -1470,6 +1494,44 @@ export interface components {
         ArchiveBody: {
             /** @description The name of the workspace, as confirmation. */
             name: string;
+        };
+        ArchiveListBody: {
+            items: components["schemas"]["ArchivedItemBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /**
+             * Format: int64
+             * @description How many archived projects the signed-in user sees, whatever the type.
+             */
+            project_total: number;
+            /**
+             * Format: int64
+             * @description The same for work items.
+             */
+            work_item_total: number;
+        };
+        ArchivedItemBody: {
+            /** Format: date-time */
+            archived_at: string;
+            /** @description Missing when the account is gone. */
+            archived_by?: components["schemas"]["PersonBody"];
+            /** @description Whether the signed-in user may restore it. */
+            can_restore: boolean;
+            /**
+             * @description The code of a work item, or the identifier of a project.
+             * @example WEB-12
+             */
+            code: string;
+            /**
+             * Format: date-time
+             * @description When it can no longer be restored. It is deleted for good within a day after that.
+             */
+            deleted_at: string;
+            id: string;
+            /** @description The title of a work item, or the name of a project. */
+            title: string;
+            /** @enum {string} */
+            type: "project" | "work_item";
         };
         CommentBody: {
             /** @description Missing when the account is gone. */
@@ -2357,6 +2419,23 @@ export interface components {
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
+        ProjectOverviewBody: {
+            /** @description Those with a status of the category done, also late ones. */
+            completed: components["schemas"]["ShareBody"];
+            in_progress: components["schemas"]["ShareBody"];
+            /** Format: int64 */
+            member_total: number;
+            /** @description Everyone who sees the project, the lead first. At most 100. */
+            members: components["schemas"]["TeamMemberBody"][];
+            not_started: components["schemas"]["ShareBody"];
+            /** @description Those that were due before today, where the reader is, and are not completed. They are not counted as in progress or not started. */
+            overdue: components["schemas"]["ShareBody"];
+            /**
+             * Format: int64
+             * @description How many work items the project has, without archived ones. Each of them counts in exactly one of the four parts, and unless there are none, the percentages add up to 100.
+             */
+            total: number;
+        };
         RegisterBody: {
             /** @description Needed with a join link. An invite already has an address, and no other one is accepted. */
             email?: string;
@@ -2450,6 +2529,12 @@ export interface components {
             /** @description Printed in the server log when Pacetion starts. */
             token: string;
         };
+        ShareBody: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            percent: number;
+        };
         SignalBody: {
             /** @description The ID of the event. */
             id: string;
@@ -2529,6 +2614,13 @@ export interface components {
             order_version: number;
             /** @description All statuses of the project in their new order. */
             status_ids: string[];
+        };
+        TeamMemberBody: {
+            is_lead: boolean;
+            name: string;
+            /** @description A job title, or empty. Guests do not get it. */
+            title: string;
+            user_id: string;
         };
         TransferBody: {
             /** @description The member who becomes the owner. */
@@ -3723,6 +3815,62 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-archive": {
+        parameters: {
+            query?: {
+                /** @description Only one kind. */
+                type?: "project" | "work_item";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5991,6 +6139,52 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-project-overview": {
+        parameters: {
+            query?: {
+                /** @description Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies. */
+                timezone?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOverviewBody"];
                 };
             };
             /** @description Unprocessable Entity */
