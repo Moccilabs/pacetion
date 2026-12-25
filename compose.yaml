@@ -24,7 +24,7 @@ services:
     build: .
     command: migrate
     environment:
-      PACETION_OWNER_DATABASE_URL: postgres://pacetion_owner:${PACETION_DB_OWNER_PASSWORD}@postgres:5432/pacetion?sslmode=disable
+      PACETION_OWNER_DATABASE_URL: &owner-database postgres://pacetion_owner:${PACETION_DB_OWNER_PASSWORD}@postgres:5432/pacetion?sslmode=disable
       PACETION_DATABASE_URL: &app-database postgres://pacetion_app:${PACETION_DB_APP_PASSWORD:?set it in .env, see README.md}@postgres:5432/pacetion?sslmode=disable
       PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
     depends_on:
@@ -41,6 +41,8 @@ services:
       PACETION_INTERNAL_SECRET: ${PACETION_INTERNAL_SECRET:-}
       PACETION_DATABASE_URL: *app-database
       PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
+    volumes:
+      - data:/var/lib/pacetion
     ports:
       - "${PACETION_PORT:-8080}:8080"
     stop_grace_period: 30s
@@ -53,5 +55,29 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Off by default. It makes daily backups when COMPOSE_PROFILES in .env contains "backup".
+  # `docker compose run --rm backup <command>` uses it for single backups and restores.
+  backup:
+    image: *image
+    build: .
+    profiles: [backup]
+    command: backup -every 24h -keep 7
+    restart: unless-stopped
+    # Root can write to a folder of any user on the host. The files get the owner of the folder.
+    user: root
+    working_dir: /backups
+    environment:
+      PACETION_SECRET_KEY: ${PACETION_SECRET_KEY:-}
+      PACETION_OWNER_DATABASE_URL: *owner-database
+      PACETION_DATABASE_URL: *app-database
+      PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
+    volumes:
+      - data:/var/lib/pacetion
+      - ${PACETION_BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres:
+  data:

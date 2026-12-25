@@ -68,3 +68,30 @@ func TestLoadMigrateNamesEveryMissingVariable(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupAndRestoreNameEveryMissingVariable(t *testing.T) {
+	_, backupErr := loadBackup(env(nil))
+	_, restoreErr := loadRestore(env(nil))
+	for name, err := range map[string]error{
+		"PACETION_OWNER_DATABASE_URL": backupErr, "PACETION_SECRET_KEY": backupErr, "PACETION_DATABASE_URL": restoreErr,
+	} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("error does not name %s: %v", name, err)
+		}
+	}
+	if restoreErr == nil || !strings.Contains(restoreErr.Error(), "PACETION_SECRET_KEY") {
+		t.Errorf("restore does not ask for the secret key: %v", restoreErr)
+	}
+}
+
+func TestBackupFoldersHaveDefaults(t *testing.T) {
+	m := map[string]string{"PACETION_OWNER_DATABASE_URL": "postgres://owner@db/pacetion", "PACETION_SECRET_KEY": strings.Repeat("s", 32)}
+	cfg, err := loadBackup(env(m))
+	if err != nil || cfg.DataDir != "/var/lib/pacetion" || cfg.BackupDir != "/backups" {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+	m["PACETION_BACKUP_DIR"] = "/mnt/disk"
+	if cfg, _ := loadBackup(env(m)); cfg.BackupDir != "/mnt/disk" {
+		t.Errorf("backup folder = %q", cfg.BackupDir)
+	}
+}

@@ -17,7 +17,11 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags ee 
     -o /out/pacetion ./cmd/pacetion
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10001 pacetion
+# The client programs dump and restore the database for backups. They need the major
+# version of the server in compose.yaml. A new volume takes the owner of the data folder.
+RUN apk add --no-cache ca-certificates tzdata postgresql18-client \
+    && adduser -D -H -u 10001 pacetion \
+    && install -d -o pacetion -g pacetion -m 0700 /var/lib/pacetion
 COPY --from=build /out/pacetion /usr/local/bin/pacetion
 # The image contains the core (AGPL-3.0) and the paid features (commercial license).
 COPY LICENSE /licenses/LICENSE

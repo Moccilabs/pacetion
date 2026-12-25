@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account and create workspaces.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, and back up and restore the installation.
 
 ## Install
 
@@ -34,6 +34,70 @@ You need a server with Docker and the Compose plugin.
 
    Each restart prints a new token until the first account exists. That account is the admin of the installation.
 
+### Back up
+
+Run this in the folder with `compose.yaml`. Pacetion keeps working in the meantime.
+
+```sh
+docker compose run --rm backup backup
+```
+
+It writes one file such as `pacetion-20261225-030000Z.tar.gz` to `backups/`, or to the folder in `PACETION_BACKUP_DIR`. The file has the database, the local files and the schema version. It gets its name only when it is complete and verified.
+
+Copy the file to another server or disk, and keep it private: it is not encrypted, and it contains personal data and password hashes.
+
+**Not in the backup:**
+
+- `PACETION_SECRET_KEY`. Keep a copy of it in another safe place, such as a password manager. Without this key, stored credentials in the backup cannot be read.
+- The rest of `.env`, and your reverse proxy with its certificates.
+- Files in an S3 bucket. Back up the bucket at its provider.
+
+**Every day:** set `COMPOSE_PROFILES=backup` in `.env` and run `docker compose up -d`. This makes a backup every 24 hours, named `pacetion-daily-…`, and keeps the last 7. It never deletes other files in the folder. After a failure it keeps the old backups and tries again after five minutes. `docker compose logs backup` shows the result.
+
+### Restore on another server
+
+A backup can only be restored into an empty installation, by the same or a newer version of Pacetion. Only restore files that you trust: a backup contains database commands.
+
+1. On the new server, get the code and create `.env` as in step 1 of [Install](#install). Set `PACETION_SECRET_KEY` to the key of the old installation. The other secrets can be new.
+
+   A server without internet does not need the code. Copy `compose.yaml`, `.env` and the two images instead. On the old server:
+
+   ```sh
+   docker save pacetion:local postgres:18.7-alpine | gzip > images.tar.gz
+   ```
+
+   On the new server:
+
+   ```sh
+   docker load -i images.tar.gz && mkdir -p backups
+   ```
+
+2. Copy the backup to `backups/` and restore it. The first run may build the image.
+
+   ```sh
+   docker compose run --rm backup restore pacetion-20261225-030000Z.tar.gz
+   ```
+
+3. Start Pacetion and sign in as before:
+
+   ```sh
+   docker compose up -d --wait
+   ```
+
+If the restore is refused or fails, it says why and leaves the installation as it was. If it cannot put the database back after a failure, it says that too: then start again with empty volumes.
+
+| Message | What to do |
+|---|---|
+| Pacetion is running | `docker compose stop app`, then try again |
+| Already contains data or files | Use a new server, or another folder and `COMPOSE_PROJECT_NAME` |
+| Damaged | Use another copy of the file |
+| The backup is newer | Install at least the version that the message names |
+| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again |
+
+If the server loses power or the restore is killed, start again with empty volumes.
+
+With your own PostgreSQL instead of the one in `compose.yaml`, the owner role needs `BYPASSRLS` to read all workspaces, and the limited role needs the same name on both servers.
+
 ### HTTPS
 
 Put a reverse proxy with a certificate in front of the port, such as Caddy, nginx or Traefik, and set `PACETION_BASE_URL` to the `https://` address. Without HTTPS, passwords travel unencrypted. Use plain `http://` only to try Pacetion on your own machine.
@@ -43,14 +107,16 @@ Put a reverse proxy with a certificate in front of the port, such as Caddy, ngin
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PACETION_BASE_URL` | app | Public address, for example `https://pacetion.example.com` |
-| `PACETION_SECRET_KEY` | app | Encrypts stored credentials, at least 32 characters. Back it up separately |
+| `PACETION_SECRET_KEY` | app, backup, restore | Encrypts stored credentials, at least 32 characters. Back it up separately |
 | `PACETION_INTERNAL_SECRET` | app | Authenticates internal services, at least 32 characters |
-| `PACETION_DATABASE_URL` | app, migrate | PostgreSQL URL of the limited role. `migrate` creates this role |
-| `PACETION_OWNER_DATABASE_URL` | migrate | PostgreSQL URL of the role that owns the tables |
+| `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
+| `PACETION_OWNER_DATABASE_URL` | migrate, backup, restore | PostgreSQL URL of the role that owns the tables |
+| `PACETION_DATA_DIR` | backup, restore | Optional, default `/var/lib/pacetion`: local files |
+| `PACETION_BACKUP_DIR` | backup | Optional, default `/backups`. In `.env`: the folder on the server, default `./backups` |
 | `PACETION_LISTEN_ADDR` | app | Optional, default `:8080` |
 | `PACETION_LOG_LEVEL` | all | Optional: `debug`, `info`, `warn` or `error` |
 
-Compose builds both database URLs from the passwords in `.env`.
+Compose builds both database URLs from the passwords in `.env`. Only `migrate`, `backup` and `restore` get the URL of the owner.
 
 ### Commands
 
@@ -59,6 +125,8 @@ Compose builds both database URLs from the passwords in `.env`.
 | `pacetion migrate` | Updates the database schema and the limited role, then exits |
 | `pacetion serve` | Serves the web app and API, and runs background jobs. `-worker=false` leaves the jobs to `worker` |
 | `pacetion worker` | Runs background jobs only |
+| `pacetion backup` | Writes one backup. `-every 24h -keep 7` repeats it and keeps the newest files |
+| `pacetion restore <file>` | Puts a backup into an empty installation. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
 
 ## Develop
 
@@ -67,8 +135,9 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 | Command | What it does |
 |---|---|
 | `make setup` | Installs the npm packages |
-| `make check` | Runs all checks and tests except the browser test. It starts a PostgreSQL container for tests on port 55632 |
+| `make check` | Runs all checks and tests except the two below. It starts a PostgreSQL container for tests on port 55632 |
 | `make e2e` | Builds the image, starts it with empty volumes and walks through the first run in a browser |
+| `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make generate` | Updates the SQL code, `openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
 
 For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173` and run `npm run dev` in `web/`.

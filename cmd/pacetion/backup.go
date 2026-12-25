@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/Moccilabs/pacetion/internal/platform/backup"
+	"github.com/Moccilabs/pacetion/internal/platform/config"
+)
+
+type backupOptions struct {
+	every time.Duration // 0 makes one backup
+	keep  int
+}
+
+func (o backupOptions) check(flags *flag.FlagSet) error {
+	given := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	switch {
+	case given["keep"] && !given["every"]:
+		return errors.New("-keep only works together with -every: a single backup deletes nothing")
+	case given["every"] && o.every < time.Minute:
+		return errors.New("-every must be at least 1m")
+	case o.keep < 1:
+		return errors.New("-keep must be at least 1")
+	}
+	return nil
+}
+
+func runBackup(ctx context.Context, opts backupOptions, stdout io.Writer) error {
+	cfg, err := config.LoadBackup()
+	if err != nil {
+		return err
+	}
+	source := backup.Source{
+		OwnerDatabaseURL: cfg.OwnerDatabaseURL, SecretKey: cfg.SecretKey, DataDir: cfg.DataDir, BackupDir: cfg.BackupDir,
+	}
+	if opts.every > 0 {
+		return backup.Schedule(ctx, source, opts.every, opts.keep, newLogger(stdout, cfg.LogLevel))
+	}
+	res, err := backup.Create(ctx, source)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Backup written and verified: %s (%d bytes, Pacetion %s, schema %d, %d files)\n%s\n",
+		res.Path, res.Size, res.Manifest.AppVersion, res.Manifest.SchemaVersion, res.Manifest.Files(), backup.KeyReminder)
+	return nil
+}
+
+func runRestore(ctx context.Context, file string, acceptOtherKey bool, stdout, stderr io.Writer) error {
+	cfg, err := config.LoadRestore()
+	if err != nil {
+		return err
+	}
+	m, err := backup.Restore(ctx, file, backup.Target{
+		OwnerDatabaseURL: cfg.OwnerDatabaseURL, DatabaseURL: cfg.DatabaseURL, SecretKey: cfg.SecretKey, DataDir: cfg.DataDir,
+		AcceptOtherKey: acceptOtherKey, Log: newLogger(stderr, cfg.LogLevel),
+	})
+	if errors.Is(err, backup.ErrOtherKey) {
+		return fmt.Errorf("%w. Set the old key, or continue without it by adding -accept-other-key. In that case, %s. Nothing was changed", err, backup.WithoutKey)
+	}
+	if err != nil {
+		return explainFailure(err)
+	}
+	fmt.Fprint(stdout, restoreSummary(m, cfg.SecretKey))
+	return nil
+}
+
+func explainFailure(err error) error {
+	if errors.Is(err, backup.ErrNotUndone) {
+		return err
+	}
+	return fmt.Errorf("%w. Nothing was restored", err)
+}
+
+func restoreSummary(m backup.Manifest, secretKey string) string {
+	text := fmt.Sprintf("Restored the backup from %s (Pacetion %s, schema %d, %d files). You can start Pacetion now.\n",
+		m.CreatedAt.Format(time.RFC3339), m.AppVersion, m.SchemaVersion, m.Files())
+	if !m.MadeWith(secretKey) {
+		text += "PACETION_SECRET_KEY is not the key from the time of the backup: " + backup.WithoutKey + ".\n"
+	}
+	return text
+}

@@ -18,39 +18,71 @@ import (
 	"github.com/Moccilabs/pacetion/migrations"
 )
 
-// migrateLockID keeps two `migrate` runs on the same database apart.
-const migrateLockID = 7_223_849_110
+// schemaLockID keeps commands apart that change the schema or need it to stand still.
+const schemaLockID = 7_223_849_110
+
+// ErrSchemaLocked says that another command holds the lock that TryLockSchema wants.
+var ErrSchemaLocked = errors.New("another migration, backup or restore is running")
 
 // Migrate brings the schema up to date as the owner role and prepares the limited
 // role that `serve` and `worker` use. Running it again is safe.
 func Migrate(ctx context.Context, ownerURL, appURL string, log *slog.Logger) error {
-	appConfig, err := pgx.ParseConfig(appURL)
+	app, err := ParseAppRole(appURL)
 	if err != nil {
-		return errors.New("PACETION_DATABASE_URL is not a valid PostgreSQL URL")
+		return err
 	}
-	if appConfig.User == "" || appConfig.Password == "" {
-		return errors.New("PACETION_DATABASE_URL must contain a user and a password")
-	}
-
-	pool, err := open(ctx, ownerURL)
+	pool, err := OpenOwner(ctx, ownerURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-
-	lock, err := pool.Acquire(ctx)
+	unlock, err := lockSchema(ctx, pool, "SELECT true FROM pg_advisory_lock($1)")
 	if err != nil {
 		return err
 	}
-	defer lock.Release()
-	if _, err := lock.Exec(ctx, "SELECT pg_advisory_lock($1)", migrateLockID); err != nil {
-		return fmt.Errorf("take the migration lock: %w", err)
-	}
-	defer func() {
-		// A closed connection releases the lock too, so a failure here is harmless.
-		_, _ = lock.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrateLockID)
-	}()
+	defer unlock()
+	return MigrateLocked(ctx, pool, app, log)
+}
 
+// OpenOwner connects as the role that owns the tables. Only `migrate`, `backup` and
+// `restore` may do this (AD-2).
+func OpenOwner(ctx context.Context, ownerURL string) (*pgxpool.Pool, error) {
+	return open(ctx, ownerURL)
+}
+
+// ShareSchema waits for a running migration or restore, and keeps the next one waiting
+// until unlock is called.
+func ShareSchema(ctx context.Context, pool *pgxpool.Pool) (unlock func(), err error) {
+	return lockSchema(ctx, pool, "SELECT true FROM pg_advisory_lock_shared($1)")
+}
+
+// TryLockSchema takes the lock of `migrate`, or returns ErrSchemaLocked.
+func TryLockSchema(ctx context.Context, pool *pgxpool.Pool) (unlock func(), err error) {
+	return lockSchema(ctx, pool, "SELECT pg_try_advisory_lock($1)")
+}
+
+func lockSchema(ctx context.Context, pool *pgxpool.Pool, query string) (func(), error) {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var locked bool
+	if err := conn.QueryRow(ctx, query, schemaLockID).Scan(&locked); err != nil {
+		conn.Release()
+		return nil, fmt.Errorf("take the migration lock: %w", err)
+	}
+	if !locked {
+		conn.Release()
+		return nil, ErrSchemaLocked
+	}
+	return func() {
+		// Closing the connection releases the lock, whatever state it is in.
+		_ = conn.Hijack().Close(context.WithoutCancel(ctx))
+	}, nil
+}
+
+// MigrateLocked is Migrate for a caller that already holds the lock.
+func MigrateLocked(ctx context.Context, pool *pgxpool.Pool, app AppRole, log *slog.Logger) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	if err := migrateSchema(ctx, sqlDB, log); err != nil {
@@ -59,10 +91,10 @@ func Migrate(ctx context.Context, ownerURL, appURL string, log *slog.Logger) err
 	if err := migrateRiver(ctx, pool, log); err != nil {
 		return err
 	}
-	if err := ensureAppRole(ctx, pool, appConfig.User, appConfig.Password); err != nil {
+	if err := ensureAppRole(ctx, pool, app); err != nil {
 		return err
 	}
-	log.InfoContext(ctx, "database is ready", "app_role", appConfig.User)
+	log.InfoContext(ctx, "database is ready", "app_role", app.Name)
 	return nil
 }
 
@@ -92,35 +124,59 @@ func migrateRiver(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) err
 	return nil
 }
 
-// ensureAppRole creates the limited role, or updates its password, and grants it
-// row access. The role never gets the right to change the schema.
-func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, role, password string) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		var isOwner, exists, tooPowerful bool
-		err := tx.QueryRow(ctx, `
-			SELECT $1 = current_user,
-			       EXISTS (SELECT FROM pg_roles WHERE rolname = $1),
-			       EXISTS (SELECT FROM pg_roles WHERE rolname = $1 AND (rolsuper OR rolbypassrls))`,
-			role).Scan(&isOwner, &exists, &tooPowerful)
-		if err != nil {
-			return fmt.Errorf("inspect role %s: %w", role, err)
-		}
-		if isOwner {
-			return fmt.Errorf("PACETION_DATABASE_URL and PACETION_OWNER_DATABASE_URL both use the role %q; the app needs its own limited role", role)
-		}
-		if tooPowerful {
-			return fmt.Errorf("role %q is a superuser or has BYPASSRLS; choose another role for PACETION_DATABASE_URL", role)
-		}
+// AppRole is the limited role that `serve` and `worker` use.
+type AppRole struct{ Name, Password string }
 
-		verb := "CREATE"
-		if exists {
-			verb = "ALTER"
-		}
-		var statement string
-		// CREATE ROLE takes no parameters, so let PostgreSQL do the quoting.
-		if err := tx.QueryRow(ctx, "SELECT format('%s ROLE %I LOGIN PASSWORD %L', $1::text, $2::text, $3::text)",
-			verb, role, password).Scan(&statement); err != nil {
-			return fmt.Errorf("quote role: %w", err)
+// ParseAppRole reads the limited role from PACETION_DATABASE_URL.
+func ParseAppRole(appURL string) (AppRole, error) {
+	cfg, err := pgx.ParseConfig(appURL)
+	if err != nil {
+		return AppRole{}, errors.New("PACETION_DATABASE_URL is not a valid PostgreSQL URL")
+	}
+	if cfg.User == "" || cfg.Password == "" {
+		return AppRole{}, errors.New("PACETION_DATABASE_URL must contain a user and a password")
+	}
+	return AppRole{Name: cfg.User, Password: cfg.Password}, nil
+}
+
+// Statement returns the SQL that creates the role, or updates its password if it exists.
+// It refuses a role that could get around Row-Level Security.
+func (r AppRole) Statement(ctx context.Context, tx pgx.Tx) (statement string, exists bool, err error) {
+	var isOwner, tooPowerful bool
+	err = tx.QueryRow(ctx, `
+		SELECT $1 = current_user,
+		       EXISTS (SELECT FROM pg_roles WHERE rolname = $1),
+		       EXISTS (SELECT FROM pg_roles WHERE rolname = $1 AND (rolsuper OR rolbypassrls))`,
+		r.Name).Scan(&isOwner, &exists, &tooPowerful)
+	if err != nil {
+		return "", false, fmt.Errorf("inspect role %s: %w", r.Name, err)
+	}
+	if isOwner {
+		return "", false, fmt.Errorf("PACETION_DATABASE_URL and PACETION_OWNER_DATABASE_URL both use the role %q; the app needs its own limited role", r.Name)
+	}
+	if tooPowerful {
+		return "", false, fmt.Errorf("role %q is a superuser or has BYPASSRLS; choose another role for PACETION_DATABASE_URL", r.Name)
+	}
+	verb := "CREATE"
+	if exists {
+		verb = "ALTER"
+	}
+	// CREATE ROLE takes no parameters, so let PostgreSQL do the quoting.
+	if err := tx.QueryRow(ctx, "SELECT format('%s ROLE %I LOGIN PASSWORD %L', $1::text, $2::text, $3::text)",
+		verb, r.Name, r.Password).Scan(&statement); err != nil {
+		return "", false, fmt.Errorf("quote role: %w", err)
+	}
+	return statement, exists, nil
+}
+
+// ensureAppRole prepares the limited role and grants it row access. The role never gets
+// the right to change the schema.
+func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, app AppRole) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		role := app.Name
+		statement, _, err := app.Statement(ctx, tx)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("prepare role %s: %w", role, err)

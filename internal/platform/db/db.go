@@ -113,7 +113,7 @@ func checkSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("read schema version: %w", err)
 	}
 
-	needed, err := latestMigration()
+	needed, err := LatestSchema()
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,22 @@ func checkSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func latestMigration() (int64, error) {
+// SchemaVersion returns the version of the last applied migration, or 0 when there is no
+// Pacetion schema.
+func SchemaVersion(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	var applied int64
+	err := pool.QueryRow(ctx, "SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied").Scan(&applied)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == undefinedTable {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read schema version: %w", err)
+	}
+	return applied, nil
+}
+
+// LatestSchema returns the schema version that this build needs.
+func LatestSchema() (int64, error) {
 	files, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
 		return 0, err

@@ -6,7 +6,7 @@ export PACETION_TEST_DATABASE_URL ?= postgres://postgres:postgres@127.0.0.1:$(TE
 
 SQLC := cd tools && go tool sqlc -f ../sqlc.yaml
 
-.PHONY: setup web build generate check check-go check-ee check-web check-generated check-licenses test test-db test-db-stop e2e
+.PHONY: setup web build generate check check-go check-ee check-web check-generated check-licenses test test-db test-db-stop e2e e2e-backup
 
 setup:
 	cd web && npm ci
@@ -65,3 +65,7 @@ test-db-stop:
 
 e2e:
 	e2e/run.sh
+
+# Backs up and restores a running installation. It also runs the tests that need pg_dump.
+e2e-backup:
+	e2e/backup.sh

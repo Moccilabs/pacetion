@@ -26,6 +26,10 @@ Commands:
   serve [-worker=false]  serve the web app and API, and run background jobs
   worker                 run background jobs only
   migrate                prepare the database, then exit
+  backup [-every 24h] [-keep 7]
+                         write one backup, or one per interval and keep the newest
+  restore [-accept-other-key] <file>
+                         put a backup into an empty installation
   openapi                print the API description, then exit
   version                print the version, then exit
 `
@@ -56,11 +60,36 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
 	withWorker := true
-	if args[0] == "serve" {
+	var backupOpts backupOptions
+	var restoreFile string
+	var acceptOtherKey bool
+	switch args[0] {
+	case "serve":
 		flags.BoolVar(&withWorker, "worker", true, "also run background jobs")
+	case "backup":
+		flags.DurationVar(&backupOpts.every, "every", 0, "repeat after this time")
+		flags.IntVar(&backupOpts.keep, "keep", 7, "number of repeated backups to keep")
+	case "restore":
+		flags.BoolVar(&acceptOtherKey, "accept-other-key", false, "continue with another PACETION_SECRET_KEY")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return errUsage
+	}
+	if args[0] == "restore" {
+		if restoreFile = flags.Arg(0); restoreFile == "" {
+			fmt.Fprintf(stderr, "restore needs the backup file\n\n%s", usage)
+			return errUsage
+		}
+		// Options may also come after the file.
+		if err := flags.Parse(flags.Args()[1:]); err != nil {
+			return errUsage
+		}
+	}
+	if args[0] == "backup" {
+		if err := backupOpts.check(flags); err != nil {
+			fmt.Fprintf(stderr, "%v\n\n%s", err, usage)
+			return errUsage
+		}
 	}
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "unexpected argument %q\n\n%s", flags.Arg(0), usage)
@@ -89,6 +118,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		return db.Migrate(ctx, cfg.OwnerDatabaseURL, cfg.DatabaseURL, newLogger(stdout, cfg.LogLevel))
+	case "backup":
+		return runBackup(ctx, backupOpts, stdout)
+	case "restore":
+		return runRestore(ctx, restoreFile, acceptOtherKey, stdout, stderr)
 	case "openapi":
 		return printOpenAPI(stdout)
 	case "version":

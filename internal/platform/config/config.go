@@ -31,6 +31,23 @@ type Migrate struct {
 	LogLevel    slog.Level
 }
 
+// Backup configures `backup`.
+type Backup struct {
+	OwnerDatabaseURL string
+	SecretKey        string
+	// DataDir holds the local files, BackupDir receives the backups.
+	DataDir   string
+	BackupDir string
+	LogLevel  slog.Level
+}
+
+// Restore configures `restore`.
+type Restore struct {
+	Migrate
+	SecretKey string
+	DataDir   string
+}
+
 // reader collects every problem, so an admin fixes the configuration in one round.
 type reader struct {
 	getenv   func(string) string
@@ -53,6 +70,15 @@ func (r *reader) secret(name string) string {
 	}
 	return v
 }
+
+func (r *reader) optional(name, fallback string) string {
+	if v := strings.TrimSpace(r.getenv(name)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func (r *reader) dataDir() string { return r.optional("PACETION_DATA_DIR", "/var/lib/pacetion") }
 
 func (r *reader) logLevel() slog.Level {
 	level := slog.LevelInfo
@@ -108,10 +134,38 @@ func LoadMigrate() (Migrate, error) { return loadMigrate(os.Getenv) }
 
 func loadMigrate(getenv func(string) string) (Migrate, error) {
 	r := &reader{getenv: getenv}
-	cfg := Migrate{
+	cfg := r.migrate()
+	return cfg, r.err()
+}
+
+func (r *reader) migrate() Migrate {
+	return Migrate{
 		OwnerDatabaseURL: r.required("PACETION_OWNER_DATABASE_URL"),
 		DatabaseURL:      r.required("PACETION_DATABASE_URL"),
 		LogLevel:         r.logLevel(),
 	}
+}
+
+// LoadBackup reads the configuration of `backup`.
+func LoadBackup() (Backup, error) { return loadBackup(os.Getenv) }
+
+func loadBackup(getenv func(string) string) (Backup, error) {
+	r := &reader{getenv: getenv}
+	cfg := Backup{
+		OwnerDatabaseURL: r.required("PACETION_OWNER_DATABASE_URL"),
+		SecretKey:        r.secret("PACETION_SECRET_KEY"),
+		DataDir:          r.dataDir(),
+		BackupDir:        r.optional("PACETION_BACKUP_DIR", "/backups"),
+		LogLevel:         r.logLevel(),
+	}
+	return cfg, r.err()
+}
+
+// LoadRestore reads the configuration of `restore`.
+func LoadRestore() (Restore, error) { return loadRestore(os.Getenv) }
+
+func loadRestore(getenv func(string) string) (Restore, error) {
+	r := &reader{getenv: getenv}
+	cfg := Restore{Migrate: r.migrate(), SecretKey: r.secret("PACETION_SECRET_KEY"), DataDir: r.dataDir()}
 	return cfg, r.err()
 }

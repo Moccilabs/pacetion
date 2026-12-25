@@ -9,6 +9,10 @@
 !.env.example
 /.design-export/
 
+# Backup
+/backups/*
+!/backups/.gitkeep
+
 # Hasil build
 /bin/
 /web/dist/*
