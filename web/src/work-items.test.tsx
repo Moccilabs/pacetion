@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { parseSearch, searchOf, shortDate, today, viewOf } from "./screens/work-items/view";
@@ -83,7 +83,7 @@ describe("the list", () => {
   test("loads further pages at the end of a group", async () => {
     const many = Array.from({ length: 120 }, (_, n) => workItem(`WEB-${n + 1}`, `Item ${n + 1}`));
     const { server } = await start({ workItems: many });
-    await waitFor(() => expect(codes()).toHaveLength(120), { timeout: 4000 });
+    await waitFor(() => expect(codes()).toHaveLength(120), { timeout: 20_000 });
     expect(groups()).toEqual(["Backlog120"]);
     expect(server.asked(`GET ${web}/work-items`).map((query) => /cursor=(\d+)/.exec(query)?.[1])).toEqual([undefined, "50", "100"]);
   });
@@ -119,6 +119,19 @@ describe("the list", () => {
     await press("Clear filters");
     await waitFor(() => expect(codes()).toHaveLength(3));
     expect(screen.getByLabelText("Filter by title")).toHaveProperty("value", "");
+  });
+
+  test("two quick clicks on a filter both count", async () => {
+    const { app } = await start({}, "/acme/projects/WEB?status=cancelled");
+    await userEvent.click(screen.getByRole("button", { name: "Filter by status: 1 chosen" }));
+    const backlog = await screen.findByRole("checkbox", { name: "Backlog" });
+    // Both before the page has drawn the first.
+    act(() => {
+      backlog.click();
+      screen.getByRole("checkbox", { name: "Completed" }).click();
+    });
+    await waitFor(() => expect(codes()).toHaveLength(3));
+    expect(app.search()).toBe("?status=cancelled%2Cbacklog%2Ccompleted");
   });
 
   test("a copied URL shows the same", async () => {

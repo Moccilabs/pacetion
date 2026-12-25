@@ -243,7 +243,7 @@ func TestForgotPassword(t *testing.T) {
 	i.wantStoredNowhere(t, token)
 
 	i.checkReset(t, token).want(t, http.StatusNoContent, "")
-	i.reset(t, token, newPassword).want(t, http.StatusNoContent, "")
+	i.reset(t, token, newPassword).want(t, http.StatusOK, "")
 	login(i.client(t), "rafi@company.com", newPassword).want(t, http.StatusOK, "")
 	i.wantStoredNowhere(t, token, newPassword)
 }
@@ -297,7 +297,7 @@ func TestResetPassword(t *testing.T) {
 
 	token := i.resetToken(t, "rafi@company.com")
 	i.reset(t, token, "short").want(t, http.StatusUnprocessableEntity, "validation_failed")
-	if r := i.reset(t, token, newPassword).want(t, http.StatusNoContent, ""); r.header.Get("Set-Cookie") != "" {
+	if r := i.reset(t, token, newPassword).want(t, http.StatusOK, ""); r.header.Get("Set-Cookie") != "" {
 		t.Error("the reset signs in")
 	}
 	rafi.wantSignedIn(false)
@@ -326,7 +326,7 @@ func TestResetPassword(t *testing.T) {
 	i.checkReset(t, rafi.joinToken()).want(t, http.StatusGone, "reset_invalid")
 
 	use := func(p string) func() response { return func() response { return i.reset(t, open, p) } }
-	if got := parallel(use("password one"), use("password two"), use("password three")); got[http.StatusNoContent] != 1 || got[http.StatusGone] != 2 {
+	if got := parallel(use("password one"), use("password two"), use("password three")); got[http.StatusOK] != 1 || got[http.StatusGone] != 2 {
 		t.Errorf("one link used three times at once: %v", got)
 	}
 }
@@ -336,12 +336,13 @@ func TestResetDuringAPasswordChange(t *testing.T) {
 	t.Parallel()
 	i, rafi := startWithAdmin(t)
 	token := i.resetToken(t, "rafi@company.com")
+	var reset response
 	got := parallel(
 		func() response { return rafi.changePassword(password, newPassword) },
-		func() response { return i.reset(t, token, "password from the link") },
+		func() response { reset = i.reset(t, token, "password from the link"); return reset },
 		func() response { return login(i.client(t), "rafi@company.com", password) },
 	)
-	if got[http.StatusInternalServerError] != 0 || got[http.StatusNoContent] == 0 {
+	if got[http.StatusInternalServerError] != 0 || reset.status != http.StatusOK {
 		t.Errorf("answers: %v", got)
 	}
 }
@@ -364,7 +365,7 @@ func TestResetWithoutEmail(t *testing.T) {
 		t.Error("the link is in the log")
 	}
 	i.wantStoredNowhere(t, token)
-	i.reset(t, token, newPassword).want(t, http.StatusNoContent, "")
+	i.reset(t, token, newPassword).want(t, http.StatusOK, "")
 	rafi.wantSignedIn(false)
 	login(i.client(t), "rafi@company.com", newPassword).want(t, http.StatusOK, "")
 

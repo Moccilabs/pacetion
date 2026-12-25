@@ -1974,6 +1974,15 @@ components:
         - token
         - password
       type: object
+    ResetPasswordResult:
+      additionalProperties: false
+      properties:
+        sso_required:
+          description: The person still has to sign in with SSO, and needs the password once to connect the account.
+          type: boolean
+      required:
+        - sso_required
+      type: object
     ResetTokenBody:
       additionalProperties: false
       properties:
@@ -2065,6 +2074,11 @@ components:
           description: Accurate to 5 minutes.
           format: date-time
           type: string
+        provider:
+          description: What proved who the user is. Empty for a password.
+          examples:
+            - saml
+          type: string
         user_agent:
           description: What the browser said about itself when the user signed in. Can be empty.
           type: string
@@ -2073,6 +2087,7 @@ components:
         - user_agent
         - created_at
         - last_used_at
+        - provider
         - current
       type: object
     SessionListBody:
@@ -2339,6 +2354,9 @@ components:
       properties:
         email:
           type: string
+        has_password:
+          description: False for a user who has only signed in with an identity provider.
+          type: boolean
         id:
           type: string
         is_instance_admin:
@@ -2373,6 +2391,7 @@ components:
         - timezone
         - theme
         - password_changed_at
+        - has_password
       type: object
     WorkItemBody:
       additionalProperties: false
@@ -2777,7 +2796,7 @@ openapi: 3.1.0
 paths:
   /api/v1/auth/forgot-password:
     post:
-      description: The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`.
+      description: The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`. Somebody who has to sign in with SSO and has a password already gets an email that says so, without a link.
       operationId: forgot-password
       requestBody:
         content:
@@ -2811,7 +2830,7 @@ paths:
         - Account
   /api/v1/auth/login:
     post:
-      description: Sets the session cookie. After 10 failed attempts for one email within 15 minutes, further attempts get 429 with a Retry-After header, even with the right password.
+      description: Sets the session cookie. After 10 failed attempts for one email within 15 minutes, further attempts get 429 with a Retry-After header, even with the right password. If the installation lists the feature `saml_required`, only owners of a workspace and admins of the installation may use a password. Others get 403 with the code `sso_required`.
       operationId: login
       requestBody:
         content:
@@ -2836,6 +2855,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
         "422":
           content:
             application/problem+json:
@@ -2881,7 +2906,7 @@ paths:
         - Account
   /api/v1/auth/register:
     post:
-      description: "The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead."
+      description: "The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead. If everyone has to sign in with SSO, the answer is 403 with the code `sso_required`."
       operationId: register
       requestBody:
         content:
@@ -2935,7 +2960,7 @@ paths:
         - Account
   /api/v1/auth/reset-password:
     post:
-      description: Ends all sessions of the account and clears its failed sign-ins. It does not sign in.
+      description: Ends all sessions of the account and clears its failed sign-ins. It does not sign in. The errors are those of check-reset-link.
       operationId: reset-password
       requestBody:
         content:
@@ -2944,8 +2969,18 @@ paths:
               $ref: "#/components/schemas/ResetPasswordBody"
         required: true
       responses:
-        "204":
-          description: No Content
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetPasswordResult"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
         "410":
           content:
             application/problem+json:
@@ -2969,7 +3004,7 @@ paths:
         - Account
   /api/v1/auth/reset-password/check:
     post:
-      description: An expired, used, replaced or unknown link gets 410, always with the same code.
+      description: An expired, used, replaced or unknown link gets 410, always with the same code. If the person has to sign in with SSO by now and has a password already, the answer to a link from an email is 403 with the code `sso_required`.
       operationId: check-reset-link
       requestBody:
         content:
@@ -2980,6 +3015,12 @@ paths:
       responses:
         "204":
           description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
         "410":
           content:
             application/problem+json:

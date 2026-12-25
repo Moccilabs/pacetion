@@ -48,6 +48,8 @@ type Invites interface {
 	InvitedTo(ctx context.Context, token string) (workspaceID uuid.UUID, email string, err error)
 	// Join uses the link for a new account. tx is inside the workspace from InvitedTo.
 	Join(ctx context.Context, tx pgx.Tx, token string, userID uuid.UUID, email string) error
+	// FindInvite returns the token of an open invite for the address, or "".
+	FindInvite(ctx context.Context, email string) (token string, err error)
 }
 
 // Service manages accounts, and signs users in and out.
@@ -56,6 +58,7 @@ type Service struct {
 	jobs    *river.Client[pgx.Tx]
 	hasher  *hasher
 	invites Invites
+	rule    *PasswordRule
 	links   *Links
 	// sendsEmail tells whether reset links go out by email. Without it, the admin of the
 	// installation makes them with a command.
@@ -63,12 +66,12 @@ type Service struct {
 }
 
 // New returns the service. jobs must know the jobs from AddJobs.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], invites Invites, links *Links, sendsEmail bool) (*Service, error) {
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], invites Invites, rule *PasswordRule, links *Links, sendsEmail bool) (*Service, error) {
 	h, err := newHasher()
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, jobs: jobs, hasher: h, invites: invites, links: links, sendsEmail: sendsEmail}, nil
+	return &Service{db: db, jobs: jobs, hasher: h, invites: invites, rule: rule, links: links, sendsEmail: sendsEmail}, nil
 }
 
 // User is an account.
@@ -81,6 +84,8 @@ type User struct {
 	Timezone          string // an IANA name, or empty while the user has not chosen one
 	Theme             string
 	PasswordChangedAt time.Time
+	// HasPassword is false for somebody who has only signed in with a Provider.
+	HasPassword bool
 }
 
 // NewSession is a session that was just created. The token exists only here and
@@ -178,7 +183,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 		if err := event.RecordFirst(ctx, tx, event.FirstAccountCreated, user.ID); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, user.ID, in.UserAgent, shortSession)
+		session, err = createSession(ctx, q, user.ID, withPassword, in.UserAgent, shortSession)
 		return err
 	})
 	return session, err
@@ -228,6 +233,9 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 		}
 		in.Email = invited
 	}
+	if err := s.db.InGlobal(ctx, func(tx pgx.Tx) error { return s.rule.checkNewAccount(ctx, tx) }); err != nil {
+		return NewSession{}, err
+	}
 	user, err := s.newUser(ctx, in.Name, in.Email, in.Password)
 	if err != nil {
 		return NewSession{}, err
@@ -236,6 +244,9 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 	var session NewSession
 	err = s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
+		if err := s.rule.checkNewAccount(ctx, tx); err != nil {
+			return err
+		}
 		if err := q.CreateUser(ctx, user); err != nil {
 			return err
 		}
@@ -244,7 +255,7 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 		if err := s.invites.Join(ctx, tx, in.Token, user.ID, user.Email); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, user.ID, in.UserAgent, shortSession)
+		session, err = createSession(ctx, q, user.ID, withPassword, in.UserAgent, shortSession)
 		return err
 	})
 	var pgErr *pgconn.PgError
@@ -297,6 +308,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) 
 		lifetime = rememberedSession
 	}
 	var session NewSession
+	refused := false
 	err = s.db.InGlobal(ctx, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		// A new password ends every session. Without this check, a sign-in that started
@@ -311,9 +323,16 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) 
 		if err := q.DeleteLoginAttempt(ctx, checked.attemptID); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, checked.userID, in.UserAgent, lifetime)
+		// Only somebody with the right password learns this. It is not a failed attempt.
+		if refused, err = s.rule.refuses(ctx, tx, checked.userID); err != nil || refused {
+			return err
+		}
+		session, err = createSession(ctx, q, checked.userID, withPassword, in.UserAgent, lifetime)
 		return err
 	})
+	if err == nil && refused {
+		err = errSSORequired
+	}
 	return session, err
 }
 
@@ -367,6 +386,9 @@ func (s *Service) checkPassword(ctx context.Context, email, password string) (ch
 	}
 
 	hash := user.PasswordHash
+	if hash == "" { // no password fits an account without one
+		found = false
+	}
 	if !found {
 		hash = s.hasher.dummy
 	}
@@ -423,14 +445,17 @@ func (s *Service) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	return User(row), err
 }
 
-func createSession(ctx context.Context, q *store.Queries, userID uuid.UUID, userAgent string, lifetime time.Duration) (NewSession, error) {
+// withPassword stands in sessions for the name of a Provider.
+const withPassword = ""
+
+func createSession(ctx context.Context, q *store.Queries, userID uuid.UUID, provider, userAgent string, lifetime time.Duration) (NewSession, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return NewSession{}, err
 	}
 	token := newToken()
 	if err := q.CreateSession(ctx, store.CreateSessionParams{
-		ID: id, UserID: userID, TokenHash: hashToken(token), UserAgent: cleanUserAgent(userAgent), Lifetime: lifetime,
+		ID: id, UserID: userID, TokenHash: hashToken(token), UserAgent: cleanUserAgent(userAgent), Provider: provider, Lifetime: lifetime,
 	}); err != nil {
 		return NewSession{}, err
 	}
@@ -444,16 +469,26 @@ func (cleanupArgs) Kind() string { return "identity.cleanup" }
 
 type cleanupWorker struct {
 	river.WorkerDefaults[cleanupArgs]
-	db *tenancy.DB
+	db   *tenancy.DB
+	rule *PasswordRule
 }
 
 func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[cleanupArgs]) error {
 	return w.db.InGlobal(ctx, func(tx pgx.Tx) error {
+		// This finds people who were an owner when they signed in, and are not any more. It comes
+		// first, because it locks the rule before any session, like Set. In another order, the two
+		// could wait for each other.
+		if err := w.rule.endPasswordSessions(ctx, tx); err != nil {
+			return err
+		}
 		q := store.New(tx)
 		if _, err := q.DeleteExpiredSessions(ctx); err != nil {
 			return err
 		}
 		if _, err := q.DeleteExpiredPasswordResets(ctx); err != nil {
+			return err
+		}
+		if _, err := q.DeleteExpiredPendingIdentities(ctx); err != nil {
 			return err
 		}
 		_, err := q.DeleteOldLoginAttempts(ctx, loginWindow)
@@ -462,15 +497,15 @@ func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[cleanupArgs]) err
 }
 
 // AddJobs registers the job that sends reset links, and the hourly removal of expired
-// sessions, reset links and old sign-in attempts. mailer is nil when the installation
+// sessions, reset links, old sign-in attempts, and sessions that go against the rule. mailer is nil when the installation
 // sends no email.
-func AddJobs(cfg *river.Config, db *tenancy.DB, links *Links, mailer Mailer) error {
+func AddJobs(cfg *river.Config, db *tenancy.DB, rule *PasswordRule, links *Links, mailer Mailer) error {
 	cfg.PeriodicJobs = append(cfg.PeriodicJobs, river.NewPeriodicJob(river.PeriodicInterval(time.Hour),
 		func() (river.JobArgs, *river.InsertOpts) { return cleanupArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: true}))
 	return errors.Join(
-		river.AddWorkerSafely(cfg.Workers, &cleanupWorker{db: db}),
-		river.AddWorkerSafely(cfg.Workers, &resetEmailWorker{db: db, links: links, mailer: mailer}),
+		river.AddWorkerSafely(cfg.Workers, &cleanupWorker{db: db, rule: rule}),
+		river.AddWorkerSafely(cfg.Workers, &resetEmailWorker{db: db, rule: rule, links: links, mailer: mailer}),
 	)
 }
 

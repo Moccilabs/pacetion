@@ -129,17 +129,18 @@ export const sessionsQuery = infiniteQueryOptions({
   getNextPageParam: (page) => page.next_cursor,
 });
 
-/** Whether a link for a new password still works. */
+/** Whether a link for a new password still works, or its owner has to sign in with SSO by now. */
 export const resetLinkQuery = (token: string) =>
   queryOptions({
     queryKey: ["reset-link", token],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<boolean | "sso_required"> => {
       try {
         await api.POST("/api/v1/auth/reset-password/check", { body: { token }, signal });
         return true;
       } catch (error) {
         // 422: longer than any token.
         if (error instanceof ApiError && (error.status === 410 || error.status === 422)) return false;
+        if (error instanceof ApiError && error.code === "sso_required") return "sso_required";
         throw error;
       }
     },

@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { api, ApiError, type Session, type User, type Workspace } from "../../api/client";
-import { sessionsQuery } from "../../api/queries";
+import { sessionsQuery, useSendsEmail } from "../../api/queries";
 import { Badge } from "../../components/badge";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
@@ -27,20 +27,24 @@ export function SecurityScreen({ user, workspace }: { user: User; workspace: Wor
       description="Protect your account with a strong password and keep an eye on where you're signed in."
     >
       <Card title="Password" description="Used together with your email to sign in.">
-        <div className="pt-1.5">
-          <DeviceRow icon={Key01Icon} title="Password" meta={`Last changed ${timeAgo(user.password_changed_at)}`}>
-            <Button
-              variant="outline"
-              size="small"
-              onClick={() => {
-                setChanged(false);
-                setChanging(true);
-              }}
-            >
-              Change password
-            </Button>
-          </DeviceRow>
-        </div>
+        {user.has_password ? (
+          <div className="pt-1.5">
+            <DeviceRow icon={Key01Icon} title="Password" meta={`Last changed ${timeAgo(user.password_changed_at)}`}>
+              <Button
+                variant="outline"
+                size="small"
+                onClick={() => {
+                  setChanged(false);
+                  setChanging(true);
+                }}
+              >
+                Change password
+              </Button>
+            </DeviceRow>
+          </div>
+        ) : (
+          <NoPassword email={user.email} />
+        )}
         <p aria-live="polite" className="px-4 pb-3 text-[13px] text-success empty:hidden sm:px-6">
           {changed && "Password changed. All other devices are signed out."}
         </p>
@@ -57,6 +61,35 @@ export function SecurityScreen({ user, workspace }: { user: User; workspace: Wor
         />
       )}
     </SettingsPage>
+  );
+}
+
+/** For somebody who joined with SSO. The link proves that the address is theirs, like for a forgotten password. */
+function NoPassword({ email }: { email: string }) {
+  const sendsEmail = useSendsEmail();
+  const request = useMutation({ mutationFn: () => api.POST("/api/v1/auth/forgot-password", { body: { email } }) });
+  return (
+    <div className="pt-1.5">
+      <DeviceRow
+        icon={Key01Icon}
+        title="Password"
+        meta={`Not set. You sign in with SSO.${sendsEmail ? "" : " To set one, ask the person who manages this server for a link."}`}
+      >
+        {sendsEmail && !request.isSuccess && (
+          <Button variant="outline" size="small" loading={request.isPending} onClick={() => request.mutate()}>
+            Set a password
+          </Button>
+        )}
+      </DeviceRow>
+      <p aria-live="polite" className="px-4 pb-3 text-[13px] text-success empty:hidden sm:px-6">
+        {request.isSuccess && `An email with a link is on its way to ${email}.`}
+      </p>
+      {request.isError && (
+        <div className="px-4 pb-4 sm:px-6">
+          <Alert title="Couldn't send the link">{request.error.message}</Alert>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -118,7 +151,7 @@ function Sessions() {
               <DeviceRow
                 icon={device.phone ? SmartPhone01Icon : LaptopIcon}
                 title={device.name}
-                meta={session.current || isOnline(session.last_used_at) ? "Active now" : `Last used ${timeAgo(session.last_used_at)}`}
+                meta={`${session.provider ? "SSO · " : ""}${session.current || isOnline(session.last_used_at) ? "Active now" : `Last used ${timeAgo(session.last_used_at)}`}`}
               >
                 {session.current ? (
                   <Badge tone="success" dot>

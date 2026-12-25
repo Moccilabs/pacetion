@@ -191,6 +191,28 @@ Everything that this file describes is free, for any number of users. Paid featu
 
 Admins of the installation see a reminder 30 days before a license ends, and get one email if the installation sends email. After the end, paid features that are set up keep running, but their settings are locked. Your data stays and can be exported.
 
+### Sign in with SSO
+
+With a license, people can sign in with the company account that they already have, through an identity provider that supports SAML 2.0. This needs [HTTPS](#https).
+
+When you turn off somebody's account there, they can no longer sign in here with SSO. They can still use a password, or set one by email, until you turn on **Require SSO**. Admins of the installation and some owners can do so even then, as described below.
+
+1. Open **Settings > SAML** as an admin of the installation, and give the two addresses there to the identity provider.
+2. Let it send a persistent NameID, which never changes for a person, and an attribute `email`. It has to sign the assertion with RSA and SHA-256 or better, and must not encrypt it.
+3. Paste the address of its metadata, or the XML. Choose how long people stay signed in, and select **Save and test**.
+4. After the test has passed, turn it on.
+
+**Require SSO** ends the use of passwords. Only admins of the installation, and owners of workspaces that exist when you turn this on, can still sign in with their password, for example when the identity provider is down. So before you turn it on:
+
+- Check who owns each workspace. Everyone can create one.
+- Owners and admins who joined with SSO have no password yet. They should set one under **Settings > Security**.
+
+Somebody new needs an invite to a workspace the first time. Somebody with an account enters its password once to connect the two. Sessions that are open when an account is turned off end after the time that you have chosen, at most 12 hours. To end all sessions of a person at once, make a link with `pacetion reset-password` and use it.
+
+If the identity provider is in your own network, set `PACETION_ALLOWED_PRIVATE_ADDRESSES` or paste the XML. Pacetion loads the metadata again every day, so it learns of new certificates by itself. With pasted XML, you have to do that.
+
+After a change to another identity provider or another attribute for the ID of a person, everyone connects their account again with their password. Whoever has none sets one with **Forgot password?** first.
+
 ### Configuration
 
 | Variable | Used by | Meaning |
@@ -204,6 +226,7 @@ Admins of the installation see a reminder 30 days before a license ends, and get
 | `PACETION_BACKUP_DIR` | migrate, backup | Optional, default `/backups`. In `.env`: the folder on the server, default `./backups` |
 | `PACETION_SMTP_URL` | app, worker | Optional mail server, for example `smtp://user:password@smtp.example.com:587` |
 | `PACETION_MAIL_FROM` | app, worker | Sender of all email, for example `Pacetion <pacetion@example.com>`. Required with `PACETION_SMTP_URL` |
+| `PACETION_ALLOWED_PRIVATE_ADDRESSES` | app, worker | Optional: addresses in your own network that Pacetion may load the metadata of an identity provider from, for example `10.0.0.5,192.168.1.0/24` |
 | `PACETION_LISTEN_ADDR` | app | Optional, default `:8080` |
 | `PACETION_LOG_LEVEL` | all | Optional: `debug`, `info`, `warn` or `error` |
 
@@ -244,7 +267,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except the three below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one. Needs `openssl` |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, and a third one signs people in with a fake identity provider. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make generate` | Updates the SQL code, `openapi.yaml`, `ee/openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
@@ -256,7 +279,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 | Path | Content |
 |---|---|
 | `cmd/pacetion` | Commands, and the wiring between modules |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), HTTP, email |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), HTTP, email, requests to addresses that a user has entered (`outbound`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |

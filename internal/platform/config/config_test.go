@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,8 @@ func TestLoadAppRejectsBadValues(t *testing.T) {
 		"bad log level": {"PACETION_LOG_LEVEL", "loud"},
 		"SMTP alone":    {"PACETION_SMTP_URL", "smtp://mail.example.com"},
 		"sender alone":  {"PACETION_MAIL_FROM", "pacetion@example.com"},
+		"host name":     {"PACETION_ALLOWED_PRIVATE_ADDRESSES", "10.0.0.5, idp.internal"},
+		"bad network":   {"PACETION_ALLOWED_PRIVATE_ADDRESSES", "10.0.0.0/33"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := validApp()
@@ -139,5 +142,18 @@ func TestLoadAppReadsSMTP(t *testing.T) {
 				t.Errorf("the error shows the password: %v", err)
 			}
 		})
+	}
+}
+
+func TestAllowedPrivateAddresses(t *testing.T) {
+	for value, want := range map[string]string{
+		"": "[]", " 10.0.0.5 ,192.168.3.4/16,fd00::1 ": "[10.0.0.5/32 192.168.0.0/16 fd00::1/128]",
+	} {
+		m := validApp()
+		m["PACETION_ALLOWED_PRIVATE_ADDRESSES"] = value
+		cfg, err := loadApp(env(m))
+		if got := fmt.Sprint(cfg.PrivateAddresses); err != nil || got != want {
+			t.Errorf("%q is read as %s (%v), want %s", value, got, err, want)
+		}
 	}
 }

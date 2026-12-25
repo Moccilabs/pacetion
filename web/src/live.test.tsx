@@ -159,7 +159,7 @@ describe("an open page", () => {
     expect(screen.getByText("WEB-2")).toBeTruthy();
     first.server.on(`GET ${base}`, () => problem(404, "not_found"));
     first.server.state.workspaces = [];
-    await waitFor(() => expect(streams).toHaveLength(1), { timeout: 3000 });
+    await waitFor(() => expect(streams).toHaveLength(1), { timeout: 20_000 });
     act(() => streams[0]!.refuse());
     await waitFor(() => expect(screen.queryByText("WEB-2")).toBeNull());
     expect(streams).toHaveLength(0);

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds the image, starts it with empty volumes under its own project name and
 # without internet, and runs the browser test. This image also accepts the test license
-# keys. A second installation, whose project name ends in -seller, sells licenses. Extra
-# arguments go to Playwright. It deletes the volumes of both projects, so it ignores
+# keys. A second installation, whose project name ends in -seller, sells licenses, and a third
+# one, -sso, has an https address and signs people in with a fake identity provider. Extra
+# arguments go to Playwright. It deletes the volumes of all three projects, so it ignores
 # COMPOSE_PROJECT_NAME: use E2E_PROJECT, E2E_IMAGE and E2E_PORT.
 set -eu
 cd "$(dirname "$0")/.."
@@ -18,13 +19,17 @@ export PACETION_INTERNAL_SECRET=e2e-internal-secret-e2e-internal
 export PACETION_DB_OWNER_PASSWORD=e2eowner
 export PACETION_DB_APP_PASSWORD=e2eapp
 
-# e2e/helpers.ts has the same.
+# e2e/helpers.ts has the same two.
 seller() {
   COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-seller" COMPOSE_FILE="$COMPOSE_FILE:e2e/sales.yaml" PACETION_PORT=127.0.0.1:0 docker compose "$@"
+}
+sso() {
+  COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-sso" PACETION_BASE_URL=https://pacetion.example PACETION_PORT=127.0.0.1:0 docker compose "$@"
 }
 remove_all() {
   docker compose down --volumes --timeout 5 >/dev/null 2>&1
   seller down --volumes --timeout 5 >/dev/null 2>&1
+  sso down --volumes --timeout 5 >/dev/null 2>&1
 }
 
 E2E_CERTIFICATES=$(mktemp -d)
@@ -32,7 +37,7 @@ export E2E_CERTIFICATES
 cleanup() {
   status=$?
   trap - EXIT INT TERM
-  [ "$status" -eq 0 ] || { docker compose logs --no-color --tail 100; seller logs --no-color --tail 100; } || true
+  [ "$status" -eq 0 ] || { docker compose logs --no-color --tail 100; seller logs --no-color --tail 100; sso logs --no-color --tail 100; } || true
   remove_all || true
   rm -rf "$E2E_CERTIFICATES"
   exit "$status"
@@ -44,10 +49,15 @@ trap 'exit 130' INT TERM
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=mailbox -addext subjectAltName=DNS:mailbox \
   -keyout "$E2E_CERTIFICATES/mailbox.key" -out "$E2E_CERTIFICATES/mailbox.pem" 2>/dev/null
 
+# For https at the installation with SSO and at its identity provider, which also signs with it.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=idp.example -addext subjectAltName=DNS:idp.example,DNS:pacetion.example \
+  -keyout "$E2E_CERTIFICATES/sso.key" -out "$E2E_CERTIFICATES/sso.pem" 2>/dev/null
+
 remove_all || true
 docker compose build --build-arg GO_TAGS="ee devkeys"
 docker compose up --detach --wait --wait-timeout 120
 seller run --rm --no-deps -T --user root --entrypoint sh app -c 'umask 077 && cat >/keys/private.pem && chown pacetion /keys/private.pem' <ee/license/testdata/test-private-key.pem
 seller up --detach --wait --wait-timeout 120
+sso up --detach --wait --wait-timeout 120
 cd e2e
 npx playwright test "$@"

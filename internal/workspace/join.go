@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -172,4 +173,36 @@ func (s *Service) Join(ctx context.Context, tx pgx.Tx, token string, userID uuid
 		return errInviteInvalid
 	}
 	return s.join(ctx, tx, target, userID, email)
+}
+
+// FindInvite returns the token of the newest open invite for an address, or "" if there is none.
+// It looks into one workspace after the other, because invites are only visible inside theirs.
+func (s *Service) FindInvite(ctx context.Context, email string) (string, error) {
+	var workspaces []uuid.UUID
+	if err := s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
+		workspaces, err = store.New(tx).ListWorkspaceIDs(ctx)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	var newest linkTarget
+	for _, workspaceID := range workspaces {
+		err := s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) error {
+			id, err := store.New(tx).FindInvite(ctx, store.FindInviteParams{WorkspaceID: workspaceID, Email: email})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err == nil && bytes.Compare(id[:], newest.id[:]) > 0 { // the IDs begin with the time
+				newest = linkTarget{kind: inviteLink, workspaceID: workspaceID, id: id}
+			}
+			return err
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	if newest.id == uuid.Nil {
+		return "", nil
+	}
+	return s.links.token(newest), nil
 }

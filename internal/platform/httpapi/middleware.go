@@ -70,7 +70,7 @@ func logRequests(log *slog.Logger) func(http.Handler) http.Handler {
 				if r.URL.Path == HealthPath {
 					level = slog.LevelDebug
 				}
-				log.Log(r.Context(), level, "request", "method", r.Method, "path", loggedPath(r.URL.Path),
+				log.Log(r.Context(), level, "request", "method", r.Method, "path", HideToken(r.URL.Path),
 					"status", ww.Status(), "duration_ms", time.Since(start).Milliseconds())
 			}()
 			next.ServeHTTP(ww, r)
@@ -78,9 +78,9 @@ func logRequests(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// loggedPath hides the token in the address of an invite, a join link or a reset link:
+// HideToken hides the token in the address of an invite, a join link or a reset link:
 // whoever has it can join the workspace or take over the account.
-func loggedPath(path string) string {
+func HideToken(path string) string {
 	for _, prefix := range []string{"/invite/", "/join/", "/reset-password/"} {
 		if strings.HasPrefix(path, prefix) {
 			return prefix + "[hidden]"
@@ -104,12 +104,16 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// rejectCrossOrigin refuses writes that another site triggers in a user's browser (AD-10).
-func rejectCrossOrigin(baseURL *url.URL) func(http.Handler) http.Handler {
+// rejectCrossOrigin refuses writes that another site triggers in a user's browser (AD-10), except
+// for one path below Prefix if there is one.
+func rejectCrossOrigin(baseURL *url.URL, except string) func(http.Handler) http.Handler {
 	protection := http.NewCrossOriginProtection()
 	// A proxy may change the Host header, so the public address is always accepted.
 	if err := protection.AddTrustedOrigin(baseURL.String()); err != nil {
 		panic(err) // config accepts only scheme://host
+	}
+	if except != "" {
+		protection.AddInsecureBypassPattern(http.MethodPost + " " + Prefix + except)
 	}
 	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		NewProblem(http.StatusForbidden, CodeCrossOrigin,

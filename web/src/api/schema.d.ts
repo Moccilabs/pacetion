@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Email a link for a new password
-         * @description The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`.
+         * @description The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`. Somebody who has to sign in with SSO and has a password already gets an email that says so, without a link.
          */
         post: operations["forgot-password"];
         delete?: never;
@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in
-         * @description Sets the session cookie. After 10 failed attempts for one email within 15 minutes, further attempts get 429 with a Retry-After header, even with the right password.
+         * @description Sets the session cookie. After 10 failed attempts for one email within 15 minutes, further attempts get 429 with a Retry-After header, even with the right password. If the installation lists the feature `saml_required`, only owners of a workspace and admins of the installation may use a password. Others get 403 with the code `sso_required`.
          */
         post: operations["login"];
         delete?: never;
@@ -75,7 +75,7 @@ export interface paths {
         put?: never;
         /**
          * Create an account with an invite
-         * @description The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead.
+         * @description The account joins the workspace of the invite and is signed in. An address that already has an account gets 409: sign in and call accept-invite instead. If everyone has to sign in with SSO, the answer is 403 with the code `sso_required`.
          */
         post: operations["register"];
         delete?: never;
@@ -95,7 +95,7 @@ export interface paths {
         put?: never;
         /**
          * Choose a new password with a reset link
-         * @description Ends all sessions of the account and clears its failed sign-ins. It does not sign in.
+         * @description Ends all sessions of the account and clears its failed sign-ins. It does not sign in. The errors are those of check-reset-link.
          */
         post: operations["reset-password"];
         delete?: never;
@@ -115,7 +115,7 @@ export interface paths {
         put?: never;
         /**
          * Check whether a reset link still works
-         * @description An expired, used, replaced or unknown link gets 410, always with the same code.
+         * @description An expired, used, replaced or unknown link gets 410, always with the same code. If the person has to sign in with SSO by now and has a password already, the answer to a link from an email is 403 with the code `sso_required`.
          */
         post: operations["check-reset-link"];
         delete?: never;
@@ -2371,6 +2371,10 @@ export interface components {
             /** @description The last part of a reset link. */
             token: string;
         };
+        ResetPasswordResult: {
+            /** @description The person still has to sign in with SSO, and needs the password once to connect the account. */
+            sso_required: boolean;
+        };
         ResetTokenBody: {
             /** @description The last part of a reset link. */
             token: string;
@@ -2416,6 +2420,11 @@ export interface components {
              * @description Accurate to 5 minutes.
              */
             last_used_at: string;
+            /**
+             * @description What proved who the user is. Empty for a password.
+             * @example saml
+             */
+            provider: string;
             /** @description What the browser said about itself when the user signed in. Can be empty. */
             user_agent: string;
         };
@@ -2545,6 +2554,8 @@ export interface components {
         };
         UserBody: {
             email: string;
+            /** @description False for a user who has only signed in with an identity provider. */
+            has_password: boolean;
             id: string;
             /** @description Whether the user manages this installation. */
             is_instance_admin: boolean;
@@ -2842,6 +2853,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {
@@ -2982,12 +3002,23 @@ export interface operations {
             };
         };
         responses: {
-            /** @description No Content */
-            204: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ResetPasswordResult"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Gone */
             410: {
@@ -3037,6 +3068,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Gone */
             410: {

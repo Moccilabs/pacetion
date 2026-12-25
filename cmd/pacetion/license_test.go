@@ -414,7 +414,9 @@ func TestReminder(t *testing.T) {
 // ends up behind a license by accident. The probe is hidden, because it is only in test builds.
 func TestOperationsThatNeedALicense(t *testing.T) {
 	t.Parallel()
-	want := map[string]entitlement.Feature{}
+	want := map[string]entitlement.Feature{
+		"get-saml": entitlement.SAML, "save-saml": entitlement.SAML, "test-saml": entitlement.SAML, "switch-saml": entitlement.SAML,
+	}
 	i := start(t)
 	all := httpapi.NewAPI(chi.NewRouter(), i.app.register).OpenAPI()
 	for id, feature := range entitlement.PaidOperations(all) {

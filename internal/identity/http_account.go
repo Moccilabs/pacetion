@@ -41,6 +41,7 @@ type sessionBody struct {
 	UserAgent  string    `json:"user_agent" doc:"What the browser said about itself when the user signed in. Can be empty."`
 	CreatedAt  time.Time `json:"created_at"`
 	LastUsedAt time.Time `json:"last_used_at" doc:"Accurate to 5 minutes."`
+	Provider   string    `json:"provider" example:"saml" doc:"What proved who the user is. Empty for a password."`
 	Current    bool      `json:"current" doc:"Whether this request used the session."`
 }
 
@@ -97,7 +98,7 @@ func (s *Service) registerAccount(authed huma.API) {
 		out := &sessionListOutput{Body: sessionListBody{Items: make([]sessionBody, len(items)), NextCursor: next}}
 		for i, item := range items {
 			out.Body.Items[i] = sessionBody{
-				ID: item.ID, UserAgent: item.UserAgent, CreatedAt: item.CreatedAt.UTC(), LastUsedAt: item.LastUsedAt.UTC(),
+				ID: item.ID, UserAgent: item.UserAgent, CreatedAt: item.CreatedAt.UTC(), LastUsedAt: item.LastUsedAt.UTC(), Provider: item.Provider,
 				Current: item.ID == user.SessionID,
 			}
 		}
@@ -147,6 +148,14 @@ type resetPasswordBody struct {
 	Password string `json:"password" minLength:"10" maxLength:"200"`
 }
 
+type resetPasswordOutput struct {
+	Body resetPasswordResult
+}
+
+type resetPasswordResult struct {
+	SSORequired bool `json:"sso_required" doc:"The person still has to sign in with SSO, and needs the password once to connect the account."`
+}
+
 // registerReset adds what people do who cannot sign in.
 func (s *Service) registerReset(api huma.API) {
 	tags := []string{"Account"}
@@ -155,7 +164,7 @@ func (s *Service) registerReset(api huma.API) {
 		Summary: "Email a link for a new password",
 		Description: "The answer is the same whether the address has an account or not, and when it already got 3 emails within " +
 			"15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature " +
-			"`email`, the answer is 409 with the code `email_disabled`.",
+			"`email`, the answer is 409 with the code `email_disabled`. Somebody who has to sign in with SSO and has a password already gets an email that says so, without a link.",
 		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusConflict, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *forgotPasswordInput) (*struct{}, error) {
 		return nil, s.RequestReset(ctx, in.Body.Email)
@@ -163,19 +172,24 @@ func (s *Service) registerReset(api huma.API) {
 
 	huma.Register(api, huma.Operation{
 		OperationID: "check-reset-link", Method: http.MethodPost, Path: "/auth/reset-password/check", Tags: tags,
-		Summary:       "Check whether a reset link still works",
-		Description:   "An expired, used, replaced or unknown link gets 410, always with the same code.",
-		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusGone, http.StatusUnprocessableEntity},
+		Summary: "Check whether a reset link still works",
+		Description: "An expired, used, replaced or unknown link gets 410, always with the same code. If the person has to sign in with SSO by now and has a password already, " +
+			"the answer to a link from an email is 403 with the code `sso_required`.",
+		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusForbidden, http.StatusGone, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *resetTokenInput) (*struct{}, error) {
 		return nil, s.checkReset(ctx, in.Body.Token)
 	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "reset-password", Method: http.MethodPost, Path: "/auth/reset-password", Tags: tags,
-		Summary:       "Choose a new password with a reset link",
-		Description:   "Ends all sessions of the account and clears its failed sign-ins. It does not sign in.",
-		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusGone, http.StatusUnprocessableEntity},
-	}, func(ctx context.Context, in *resetPasswordInput) (*struct{}, error) {
-		return nil, s.ResetPassword(ctx, in.Body.Token, in.Body.Password)
+		Summary:     "Choose a new password with a reset link",
+		Description: "Ends all sessions of the account and clears its failed sign-ins. It does not sign in. The errors are those of check-reset-link.",
+		Errors:      []int{http.StatusForbidden, http.StatusGone, http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *resetPasswordInput) (*resetPasswordOutput, error) {
+		ssoRequired, err := s.ResetPassword(ctx, in.Body.Token, in.Body.Password)
+		if err != nil {
+			return nil, err
+		}
+		return &resetPasswordOutput{Body: resetPasswordResult{SSORequired: ssoRequired}}, nil
 	})
 }

@@ -20,7 +20,8 @@ INSERT INTO users (id, name, email, password_hash, is_instance_admin)
 VALUES (@id, @name, @email, @password_hash, @is_instance_admin);
 
 -- name: GetUser :one
-SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at FROM users WHERE id = @id;
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, (password_hash <> '')::boolean AS has_password
+FROM users WHERE id = @id;
 
 -- name: UpdateUser :execrows
 -- Leaves out what is NULL.
@@ -52,8 +53,8 @@ SELECT id, email FROM users WHERE is_instance_admin ORDER BY id;
 SELECT id, password_hash FROM users WHERE email = @email;
 
 -- name: CreateSession :exec
-INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at)
-VALUES (@id, @user_id, @token_hash, @user_agent, now() + sqlc.arg(lifetime)::interval);
+INSERT INTO sessions (id, user_id, token_hash, user_agent, provider, expires_at)
+VALUES (@id, @user_id, @token_hash, @user_agent, @provider, now() + sqlc.arg(lifetime)::interval);
 
 -- name: GetSessionUser :one
 SELECT u.id, u.is_instance_admin, s.id AS session_id,
@@ -76,7 +77,7 @@ WHERE id = @id AND last_used_at <= now() - sqlc.arg(activity_interval)::interval
 
 -- name: ListSessions :many
 -- The first page starts with the current session, and the later ones leave it out.
-SELECT id, user_agent, created_at, last_used_at FROM sessions
+SELECT id, user_agent, created_at, last_used_at, provider FROM sessions
 WHERE user_id = @user_id AND expires_at > now()
   AND (sqlc.arg(before)::uuid = '00000000-0000-0000-0000-000000000000'
        OR id < sqlc.arg(before)::uuid AND id <> sqlc.arg(current)::uuid)
@@ -134,8 +135,9 @@ INSERT INTO password_resets (id, email, user_id, emailed, expires_at)
 VALUES (@id, @email, sqlc.narg(user_id), @emailed, now() + sqlc.arg(lifetime)::interval);
 
 -- name: GetOpenPasswordReset :one
-SELECT email FROM password_resets
-WHERE id = @id AND user_id IS NOT NULL AND closed_at IS NULL AND expires_at > now();
+SELECT u.id AS user_id, r.email, r.emailed, (u.password_hash <> '')::boolean AS has_password
+FROM password_resets r JOIN users u ON u.id = r.user_id
+WHERE r.id = @id AND r.closed_at IS NULL AND r.expires_at > now();
 
 -- name: TakePasswordReset :one
 -- Of several people with the same link, only the first one gets a row.
@@ -145,3 +147,55 @@ RETURNING user_id, email;
 
 -- name: DeleteExpiredPasswordResets :execrows
 DELETE FROM password_resets WHERE expires_at <= now();
+
+-- name: LockSignInRule :exec
+-- For a change of the rule. It waits for the sign-ins that have read the old one, and the next
+-- ones wait for it.
+SELECT pg_advisory_xact_lock(hashtext('pacetion.sign_in_rule'));
+
+-- name: HoldSignInRule :exec
+-- Keeps the rule as it is until the transaction ends. Many can do this at once.
+SELECT pg_advisory_xact_lock_shared(hashtext('pacetion.sign_in_rule'));
+
+-- name: GetSignInRule :one
+SELECT provider, since FROM sign_in_rule;
+
+-- name: SetSignInRule :exec
+-- A rule that is there already keeps its time.
+INSERT INTO sign_in_rule (provider) VALUES (@provider) ON CONFLICT (singleton) DO UPDATE SET provider = excluded.provider;
+
+-- name: DeleteSignInRule :exec
+DELETE FROM sign_in_rule WHERE provider = @provider;
+
+-- name: EndPasswordSessions :many
+-- Admins of the installation may always use a password, and so may the owners.
+DELETE FROM sessions s USING users u
+WHERE u.id = s.user_id AND s.provider = '' AND NOT u.is_instance_admin AND s.user_id <> ALL (sqlc.arg(owners)::uuid[])
+RETURNING s.user_id;
+
+-- name: GetIdentityUser :one
+SELECT user_id FROM external_identities WHERE issuer = @issuer AND subject = @subject;
+
+-- name: SaveIdentity :exec
+-- An account has one identity per issuer: the one that was connected last.
+INSERT INTO external_identities (id, user_id, provider, issuer, subject)
+VALUES (@id, @user_id, @provider, @issuer, @subject)
+ON CONFLICT (user_id, issuer) DO UPDATE SET provider = excluded.provider, subject = excluded.subject, created_at = now();
+
+-- name: CountIdentityUsers :one
+SELECT count(DISTINCT user_id) FROM external_identities WHERE provider = @provider;
+
+-- name: CreatePendingIdentity :exec
+INSERT INTO pending_identities (token_hash, user_id, provider, issuer, subject, lifetime, target, expires_at)
+VALUES (@token_hash, @user_id, @provider, @issuer, @subject, @lifetime, @target, now() + sqlc.arg(valid_for)::interval);
+
+-- name: GetPendingIdentity :one
+SELECT u.email FROM pending_identities p JOIN users u ON u.id = p.user_id
+WHERE p.token_hash = @token_hash AND p.provider = @provider AND p.expires_at > now();
+
+-- name: TakePendingIdentity :one
+DELETE FROM pending_identities WHERE token_hash = @token_hash AND provider = @provider AND expires_at > now()
+RETURNING user_id, issuer, subject, lifetime, target;
+
+-- name: DeleteExpiredPendingIdentities :execrows
+DELETE FROM pending_identities WHERE expires_at <= now();

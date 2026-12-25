@@ -181,7 +181,7 @@ func printPaidOpenAPI(w io.Writer) error {
 	}
 	return printAPI(w, func(api huma.API) {
 		authed := httpapi.RequireUser(api, httpapi.SessionCookie{}, nil)
-		parts.Register(api, authed, (*workspace.Service)(nil).MemberGroup(authed))
+		parts.Register(paidRoutes{public: api, authed: authed, members: (*workspace.Service)(nil).MemberGroup(authed)})
 	})
 }
 

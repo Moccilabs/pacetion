@@ -7,6 +7,7 @@ Everything here and in `web/src/ee/` has a [commercial license](LICENSE). The re
 | `license` | License keys: their format, the check on the server, the reminder and the command that makes them |
 | `billing` | The boundary to the payment provider, with a fake one for tests |
 | `sales` | The sales mode, which turns a payment into a license key and an email |
+| `saml` | Sign-in with SAML 2.0. It only proves who somebody is; accounts, sessions and roles stay in `internal/identity`. `samltest` is a fake identity provider for tests |
 | `openapi.yaml` | The operations that only builds with this code have. `make generate` writes it |
 
 ## License keys

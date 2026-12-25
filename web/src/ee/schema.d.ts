@@ -4,6 +4,46 @@
  */
 
 export interface paths {
+    "/api/v1/auth/saml/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect an existing account
+         * @description Finishes the first sign-in of somebody who already has an account, with the password of that account. A wrong one gets 403 with the code `wrong_password` and counts as a failed sign-in: after 10 of those within 15 minutes, the answer is 429 with a Retry-After header. After 10 minutes, or without such a sign-in, the answer is 410 with the code `connect_expired`.
+         */
+        post: operations["connect-saml"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/saml/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start signing in with SAML
+         * @description Works while the installation lists the feature `saml`. Open the address in the same browser. The identity provider sends the browser back, signed in or to a page that says what is missing.
+         */
+        post: operations["start-saml"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instance/license": {
         parameters: {
             query?: never;
@@ -28,10 +68,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instance/saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the settings for signing in with SAML
+         * @description For admins of the installation.
+         */
+        get: operations["get-saml"];
+        /**
+         * Save the details of the identity provider
+         * @description For admins of the installation. Metadata without a valid certificate gets 422, and so does an address in a private network unless the installation allows it. Another identity provider has to pass a test before people sign in with it; until then they use the present one. An outdated version gets 409 with the code `version_conflict`.
+         */
+        put: operations["save-saml"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instance/saml/switches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn signing in with SAML on or off
+         * @description For admins of the installation. Turning on needs an active license, https and a test that passed; otherwise the answer is 403, or 409 with the code `saml_needs_https` or `saml_test_required`. Turning off always works. `required` ends the sessions that were started with a password, except those of admins of the installation and of owners of workspaces that exist at that moment.
+         */
+        put: operations["switch-saml"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instance/saml/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a test sign-in
+         * @description Uses the settings that were saved last. Open the address in a new window; get-saml has the result afterwards. Without https, the answer is 409 with the code `saml_needs_https`.
+         */
+        post: operations["test-saml"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ChangeBody: {
+            /** @description An attribute with an ID that never moves to another person. Without it, the identity provider has to send a NameID in the format persistent. */
+            id_attribute?: string;
+            /** @description An https address. Send this or metadata_xml. */
+            metadata_url?: string;
+            /** @description Up to 1 MB. */
+            metadata_xml?: string;
+            /**
+             * Format: int32
+             * @enum {integer}
+             */
+            session_hours: 1 | 4 | 8 | 12;
+            /**
+             * Format: int32
+             * @description The version of the settings that the user saw. If they have changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        ConnectBody: {
+            password: string;
+        };
+        ConnectedBody: {
+            /** @description The page to open now. */
+            target: string;
+        };
         FieldProblem: {
             /** @example body.email */
             location: string;
@@ -118,6 +247,97 @@ export interface components {
              */
             type: string;
         };
+        SettingsBody: {
+            /** @description The address that the identity provider sends its answers to. */
+            acs_url: string;
+            /** @description Whether the sign-in page offers SSO. */
+            enabled: boolean;
+            /** @description The name of this installation, for the identity provider. */
+            entity_id: string;
+            /** @description Whether people open Pacetion with https. SAML does not work without it. */
+            https: boolean;
+            /** @description The attribute that identifies a person, or empty for the NameID. */
+            id_attribute: string;
+            /**
+             * @description ended: people can still sign in and SSO can be turned off, but nothing else can be changed.
+             * @enum {string}
+             */
+            license: "active" | "ended";
+            /** @description Empty if the metadata was pasted. */
+            metadata_url: string;
+            /** @description Empty if the metadata comes from an address. */
+            metadata_xml: string;
+            /**
+             * Format: int64
+             * @description How many accounts are connected to an identity.
+             */
+            people: number;
+            /** @description Whether everyone has to use SSO, except admins of the installation and owners of workspaces that existed when this was turned on. */
+            required: boolean;
+            /**
+             * Format: int32
+             * @description How long a session lasts, used or not.
+             */
+            session_hours: number;
+            test: components["schemas"]["TestBody"];
+            /** @description Whether the settings can be turned on: the last test of exactly these passed. */
+            tested: boolean;
+            /**
+             * Format: int32
+             * @description Send it along with a change. 0 before the first one.
+             */
+            version: number;
+        };
+        StartBody: {
+            /**
+             * @description The page of Pacetion to open after the sign-in.
+             * @example /acme/work
+             */
+            target?: string;
+        };
+        StartedBody: {
+            /** @description The address at the identity provider to open now. */
+            url: string;
+        };
+        SwitchesBody: {
+            enabled: boolean;
+            /** @description Only together with enabled. */
+            required: boolean;
+            /**
+             * Format: int32
+             * @description The version of the settings that the user saw.
+             */
+            version: number;
+        };
+        TestBody: {
+            /** Format: date-time */
+            at?: string;
+            email?: string;
+            /** @description What the identity provider sent, as far as it was signed. */
+            id?: string;
+            name?: string;
+            /**
+             * @description Why it failed, for programs. Clients show text for codes that they do not know.
+             * @example wrong_audience
+             */
+            problem?: string;
+            /** @enum {string} */
+            state: "none" | "passed" | "failed";
+            /** @description Why it failed, for people. */
+            text?: string;
+        };
+        TestStartBody: {
+            /**
+             * @description The page of Pacetion to open after the test.
+             * @example /acme/settings/saml
+             */
+            target: string;
+            /**
+             * Format: int32
+             * @description The version of the settings that the user saw.
+             */
+            version: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -127,6 +347,128 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "connect-saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "start-saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "get-license": {
         parameters: {
             query?: never;
@@ -185,6 +527,261 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LicenseBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "save-saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "switch-saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchesBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "test-saml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestStartBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not Found */

@@ -34,7 +34,7 @@ function Field(props: FieldProps & { children: (control: { id: string; "aria-des
 
 type InputProps = FieldProps & { prefix?: string } & Omit<ComponentProps<"input">, "id" | "prefix">;
 
-const inputClass = "h-full min-w-0 flex-1 bg-transparent px-3 text-[14px] outline-none placeholder:text-muted-foreground";
+const inputClass = "h-full min-w-0 flex-1 text-ellipsis bg-transparent px-3 text-[14px] outline-none placeholder:text-muted-foreground";
 
 export function TextField(props: InputProps) {
   const { label, hideLabel = false, error, help, helpTone, prefix, ...input } = props;

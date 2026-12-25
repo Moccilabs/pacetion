@@ -10,14 +10,16 @@ import (
 	"os"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/riverqueue/river"
 
 	"github.com/Moccilabs/pacetion/ee"
 	"github.com/Moccilabs/pacetion/ee/license"
 	"github.com/Moccilabs/pacetion/ee/sales"
+	"github.com/Moccilabs/pacetion/ee/saml"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
+	"github.com/Moccilabs/pacetion/internal/platform/outbound"
+	"github.com/Moccilabs/pacetion/internal/workspace"
 )
 
 // Files with the ee build tag are the only place in the core that may import ee. Paid modules
@@ -36,9 +38,14 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return eeParts{license.New(d.db, license.Keys()), seller}, nil
+		licenses := license.New(d.db, license.Keys())
+		return eeParts{licenses, seller, saml.New(saml.Options{
+			DB: d.db, BaseURL: d.cfg.BaseURL, License: licenses, Owners: workspace.Directory{},
+			Web: outbound.New(d.cfg.PrivateAddresses, nil),
+		})}, nil
 	}
 	paidUsage = license.Usage
+	paidCrossOrigin = saml.ACSPath
 	paidCommands["license"] = func(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		command, isSales, err := sales.ParseCommand(args, stderr)
 		switch {
@@ -71,13 +78,17 @@ func runSales(ctx context.Context, command sales.Command, stdout, stderr io.Writ
 type eeParts struct {
 	*license.Service
 	sales *sales.Service
+	saml  *saml.Service
 }
 
-func (p eeParts) Register(public, authed, members huma.API) {
-	p.Service.Register(authed, members)
-	p.sales.Register(public)
+func (p eeParts) SignIn() identity.Provider { return p.saml }
+
+func (p eeParts) Register(r paidRoutes) {
+	p.Service.Register(r.authed, r.members)
+	p.sales.Register(r.public)
+	p.saml.Register(r.public, r.authed, r.cookie, r.accounts)
 }
 
 func (p eeParts) AddJobs(cfg *river.Config, baseURL *url.URL, mailer emailSender) error {
-	return errors.Join(p.Service.AddJobs(cfg, identity.Directory{}, baseURL, mailer), p.sales.AddJobs(cfg, mailer))
+	return errors.Join(p.Service.AddJobs(cfg, identity.Directory{}, baseURL, mailer), p.sales.AddJobs(cfg, mailer), p.saml.AddJobs(cfg))
 }

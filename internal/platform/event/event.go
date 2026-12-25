@@ -123,6 +123,9 @@ const (
 	// LicenseInstalled is recorded for every license key that an admin saves.
 	LicenseInstalled InstanceType = "instance.license_installed"
 
+	// SAMLSettingsChanged lists the settings of the sign-in with SAML that changed.
+	SAMLSettingsChanged InstanceType = "instance.saml_settings_changed"
+
 	// PaymentReceived, PaymentRefunded and LicenseKeyMade are recorded where licenses are sold.
 	// They have no actor: the payment provider or a job caused them.
 	PaymentReceived InstanceType = "instance.payment_received"
@@ -284,11 +287,21 @@ func RecordFirst(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UU
 
 // Record stores a fact about the installation that can happen again and again.
 func Record(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UUID) error {
+	return RecordChanges(ctx, tx, t, actorID, map[string]Change{})
+}
+
+// RecordChanges is Record for settings of the installation. A setting whose value is a secret, or
+// says how the installation is protected, has an empty Change: its name is enough.
+func RecordChanges(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.UUID, changes map[string]Change) error {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO instance_events (id, type, actor_id) VALUES ($1, $2, $3)", id, t, nullable(actorID)); err != nil {
+	encoded, err := json.Marshal(changes)
+	if err != nil {
+		return fmt.Errorf("encode changes of %s: %w", t, err)
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO instance_events (id, type, actor_id, changes) VALUES ($1, $2, $3, $4)", id, t, nullable(actorID), encoded); err != nil {
 		return fmt.Errorf("record %s: %w", t, err)
 	}
 	return nil

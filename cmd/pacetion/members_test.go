@@ -72,7 +72,8 @@ func (c *client) invite(email, role string) map[string]any {
 func tokenOf(t *testing.T, link any) string {
 	t.Helper()
 	s, _ := link.(string)
-	_, token, ok := strings.Cut(strings.TrimPrefix(s, "http://"), "/")
+	_, address, _ := strings.Cut(s, "://")
+	_, token, ok := strings.Cut(address, "/")
 	if _, token, ok = strings.Cut(token, "/"); !ok {
 		t.Fatalf("%v is not a link", link)
 	}
@@ -356,7 +357,7 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, integration.Queue: {MaxWorkers: 1}, integration.ExportQueue: {MaxWorkers: 1}},
 	}
 	if err := errors.Join(
-		identity.AddJobs(cfg, i.app.db, identity.NewLinks(signer, i.app.cfg.BaseURL), mailer),
+		identity.AddJobs(cfg, i.app.db, i.app.passwordRule(), identity.NewLinks(signer, i.app.cfg.BaseURL), mailer),
 		workspace.AddJobs(cfg, i.app.db, identity.Directory{}, workspace.NewLinks(signer, i.app.cfg.BaseURL), mailer),
 		integration.AddJobs(cfg, func() *integration.Service { return i.app.imports }),
 		event.AddWorkers(cfg.Workers, i.app.db, nil),
