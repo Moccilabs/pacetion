@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, see how far a project is, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, find them by words or codes from everywhere, attach files to them, see how far a project is, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -171,7 +171,7 @@ If the restore is refused or fails, it says why and leaves the installation as i
 - With `-replace`, run the same command again. Never delete the volumes: they have the local files, and a file from before an upgrade only fits the database that is there.
 - Without `-replace`, the installation was empty before. Start again with empty volumes.
 
-With your own PostgreSQL instead of the one in `compose.yaml`, the owner role needs `BYPASSRLS` to read all workspaces, and the limited role needs the same name on both servers.
+With your own PostgreSQL instead of the one in `compose.yaml`, the owner role needs `BYPASSRLS` to read all workspaces, the server needs the extension `btree_gin` that comes with PostgreSQL (some systems put it into a package named `postgresql-contrib`), the owner role needs the privilege `CREATE` on the database to add it (`GRANT CREATE ON DATABASE <database> TO <owner role>;`, which the owner of the database has already), and the limited role needs the same name on both servers.
 
 ### HTTPS
 
@@ -300,7 +300,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 
 `make load` builds the image and starts it with empty volumes on port 18492. The app and PostgreSQL share the first two cores and have 1 GB and 3 GB of memory. It fills the database with 100,000 work items in 20 projects, with comments and history, which takes about two minutes. Then 50 people read for one minute: each opens a page with the requests that the web app sends for it, waits about a second, and opens the next one.
 
-It prints the p95 of each kind of read and of all together, and deletes the volumes. The exit code is 1 if a p95 is above 500 ms or a request failed. The result only means something on a machine with at least 4 cores that does nothing else, so note the load average that it prints. It does not run in CI. `LOAD_PROJECT`, `LOAD_IMAGE` and `LOAD_PORT` change the names and the port, and `e2e/load.sh -people 20 -duration 5m` changes the load.
+It prints the p95 of each kind of read and of all together, and deletes the volumes. The exit code is 1 if a p95 is above 500 ms, a request failed or the search reads a table without its index. The result only means something on a machine with at least 4 cores that does nothing else, so note the load average that it prints. It does not run in CI. `LOAD_PROJECT`, `LOAD_IMAGE` and `LOAD_PORT` change the names and the port, and `e2e/load.sh -people 20 -duration 5m` changes the load.
 
 ### Where things are
 

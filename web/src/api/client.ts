@@ -22,6 +22,8 @@ export type SavedWorkItem = components["schemas"]["WorkItemBody"];
 export type WorkItemDetails = components["schemas"]["WorkItemDetailsBody"];
 /** Another work item, where a page mentions it. */
 export type WorkItemRef = components["schemas"]["WorkItemRefBody"];
+/** One that a search found, with the words that it was found by. */
+export type FoundWorkItem = components["schemas"]["FoundWorkItemBody"];
 export type Activity = components["schemas"]["ActivityBody"];
 export type FieldChange = components["schemas"]["FieldChangeBody"];
 export type Comment = components["schemas"]["ActivityCommentBody"];

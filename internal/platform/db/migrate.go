@@ -232,6 +232,16 @@ func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, app AppRole) error {
 				return fmt.Errorf("grant access to role %s: %w", role, err)
 			}
 		}
+		// Nobody else may call it. Schemas from before the search do not have it.
+		var search *string
+		if err := tx.QueryRow(ctx, "SELECT to_regprocedure('public.search_work_items(text, boolean, uuid[], int)')::text").Scan(&search); err != nil {
+			return fmt.Errorf("look for the search function: %w", err)
+		}
+		if search != nil {
+			if _, err := tx.Exec(ctx, fmt.Sprintf("GRANT EXECUTE ON FUNCTION %s TO %s", *search, quoted)); err != nil {
+				return fmt.Errorf("grant the search to role %s: %w", role, err)
+			}
+		}
 		// In the same transaction that lets the app in: the upgrade is over (MarkUpgrade).
 		if _, err := tx.Exec(ctx, "COMMENT ON TABLE goose_db_version IS NULL"); err != nil {
 			return fmt.Errorf("note the end of the upgrade: %w", err)

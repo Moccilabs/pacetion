@@ -93,6 +93,63 @@ func tablesWithoutIsolation(t *testing.T, pool *pgxpool.Pool) ([]string, error) 
 	return problems, rows.Err()
 }
 
+// CI gate for AD-2: these functions get around Row-Level Security, and nothing else may.
+func TestOnlyKnownFunctionsRunWithTheRightsOfTheOwner(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	pool := dbtest.Pool(t, d.OwnerURL())
+	known := []string{"forget_events(uuid[])", "forget_project_events(uuid,integer)", "search_work_items(text,boolean,uuid[],integer)"}
+	if got := powerfulFunctions(t, pool); !slices.Equal(got, known) {
+		t.Errorf("functions with SECURITY DEFINER and a fixed search_path: %q, want %q", got, known)
+	}
+	var app, everyone bool
+	if err := pool.QueryRow(t.Context(), `
+		SELECT has_function_privilege($1, oid, 'EXECUTE'), EXISTS (SELECT FROM aclexplode(COALESCE(proacl, acldefault('f', proowner))) WHERE grantee = 0)
+		FROM pg_proc WHERE proname = 'search_work_items'`, appRole(t, d)).Scan(&app, &everyone); err != nil {
+		t.Fatal(err)
+	}
+	if !app || everyone {
+		t.Errorf("the app role may search: %v, and everybody: %v", app, everyone)
+	}
+
+	// Prove that the check itself catches a new function, wherever it is, and one that names could trick.
+	for name, ddl := range map[string]string{
+		"new_one()":        "CREATE FUNCTION new_one() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS 'SELECT 1'",
+		"hidden.one()":     "CREATE SCHEMA hidden; CREATE PROCEDURE hidden.one() LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS 'SELECT 1'",
+		"no_path() UNSAFE": "CREATE FUNCTION no_path() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",
+	} {
+		if _, err := pool.Exec(t.Context(), ddl); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(powerfulFunctions(t, pool), name) {
+			t.Errorf("the check overlooks %s", name)
+		}
+	}
+}
+
+// powerfulFunctions lists the functions with SECURITY DEFINER, and marks those that look for tables
+// in other places than the schema of the app.
+func powerfulFunctions(t *testing.T, pool *pgxpool.Pool) []string {
+	t.Helper()
+	rows, _ := pool.Query(t.Context(), `
+		SELECT oid::regprocedure::text || CASE WHEN 'search_path=pg_catalog, public, pg_temp' = ANY (proconfig) THEN '' ELSE ' UNSAFE' END
+		FROM pg_proc WHERE prosecdef ORDER BY 1`)
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+func appRole(t *testing.T, d dbtest.Database) string {
+	t.Helper()
+	app, err := db.ParseAppRole(d.AppURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app.Name
+}
+
 // Foreign keys between workspace tables must include workspace_id, otherwise a row
 // could point into another workspace.
 func TestForeignKeysBetweenWorkspaceTablesIncludeTheWorkspace(t *testing.T) {

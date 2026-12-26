@@ -1367,6 +1367,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/refs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the names of some work items
+         * @description In the order of the IDs. Those that are archived, and those that the signed-in user may not see, are missing.
+         */
+        get: operations["list-work-item-refs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/work-items/restore": {
         parameters: {
             query?: never;
@@ -1396,7 +1416,7 @@ export interface paths {
         };
         /**
          * Find work items in all projects
-         * @description In the projects that the signed-in user may see. One with exactly this code comes first, then the ones that changed last.
+         * @description In the projects that the signed-in user may see, without what is archived. A code, or a code that the work item had before, comes first; so does a number. Then come the work items that have all the words in their title, description or comments, and the title counts most. The end of a word may be missing. A single character only finds numbers. Of a very long text, only the first 200,000 characters are searched. If every word is in a great many places, in about 1,000 or more, only some of them are looked at: then work items with all the words can be missing, also better ones than those in the answer.
          */
         get: operations["search-work-items"];
         put?: never;
@@ -1787,6 +1807,12 @@ export interface components {
             name: string;
             user_id: string;
         };
+        ExcerptBody: {
+            /** @description The words that were searched for. */
+            matches: components["schemas"]["MatchBody"][];
+            /** @description Plain text, with an ellipsis where something was cut off. */
+            text: string;
+        };
         ExportBody: {
             /** Format: date-time */
             created_at: string;
@@ -1850,8 +1876,30 @@ export interface components {
         ForgotPasswordBody: {
             email: string;
         };
-        FoundWorkItemsOutputBody: {
-            items: components["schemas"]["WorkItemRefBody"][];
+        FoundWorkItemBody: {
+            /** @example API-3 */
+            code: string;
+            /** @description The part of the description or the comment with the words. */
+            excerpt?: components["schemas"]["ExcerptBody"];
+            /**
+             * @description What the search is about: the code, the title with all words, or else where the other words are.
+             * @enum {string}
+             */
+            found_in: "code" | "title" | "description" | "comment";
+            id: string;
+            /** @enum {string} */
+            status_category: "open" | "in_progress" | "done";
+            /** @enum {string} */
+            status_color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            status_name: string;
+            title: string;
+            /** @description The words in the title that were searched for. */
+            title_matches: components["schemas"]["MatchBody"][];
+        };
+        FoundWorkItemsBody: {
+            /** @description Whether there are more hits than the limit. */
+            has_more: boolean;
+            items: components["schemas"]["FoundWorkItemBody"][];
         };
         HeartbeatBody: Record<string, never>;
         ImportAssigneeBody: {
@@ -2303,6 +2351,18 @@ export interface components {
             password: string;
             /** @description Stay signed in for 30 days, also after the browser closes. */
             remember?: boolean;
+        };
+        MatchBody: {
+            /**
+             * Format: int64
+             * @description Where it ends.
+             */
+            end: number;
+            /**
+             * Format: int64
+             * @description Where it begins, in UTF-16 code units.
+             */
+            start: number;
         };
         MemberBody: {
             email: string;
@@ -7856,6 +7916,50 @@ export interface operations {
             };
         };
     };
+    "list-work-item-refs": {
+        parameters: {
+            query: {
+                /** @description The IDs of work items. */
+                id: string[];
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemRefsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "restore-work-items": {
         parameters: {
             query?: never;
@@ -7911,7 +8015,7 @@ export interface operations {
     "search-work-items": {
         parameters: {
             query: {
-                /** @description Part of a title, or the beginning of a code. */
+                /** @description Words, a code, the beginning of a code, or a number. */
                 search: string;
                 /** @description The ID of a project, for only its work items. */
                 project?: string;
@@ -7932,7 +8036,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FoundWorkItemsOutputBody"];
+                    "application/json": components["schemas"]["FoundWorkItemsBody"];
                 };
             };
             /** @description Unprocessable Entity */
