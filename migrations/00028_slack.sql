@@ -49,7 +49,7 @@ ALTER TABLE notifications
     -- The job that is sending it.
     ADD COLUMN slack_job bigint,
     ADD CONSTRAINT notifications_slack_check CHECK ((slack_state IS NULL) = (slack_reason IS NULL) AND (slack_state IS NOT DISTINCT FROM 'sending') = (slack_job IS NOT NULL));
-CREATE INDEX notifications_slack_idx ON notifications (workspace_id) WHERE slack_state = 'waiting';
+CREATE INDEX notifications_slack_idx ON notifications (workspace_id) WHERE slack_state IN ('waiting', 'sending');
 
 -- +goose Down
 DROP INDEX notifications_slack_idx;

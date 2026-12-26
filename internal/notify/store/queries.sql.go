@@ -118,9 +118,11 @@ func (q *Queries) DeleteOldNotifications(ctx context.Context, arg DeleteOldNotif
 }
 
 const dropSlack = `-- name: DropSlack :exec
-UPDATE notifications SET slack_state = 'dropped' WHERE workspace_id = $1 AND slack_state = 'waiting'
+UPDATE notifications SET slack_state = 'dropped', slack_job = NULL WHERE workspace_id = $1 AND slack_state IN ('waiting', 'sending')
 `
 
+// Also one that is going out: if that fails, it does not wait again, and if it arrives, nobody needs
+// to know.
 func (q *Queries) DropSlack(ctx context.Context, workspaceID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, dropSlack, workspaceID)
 	return err
