@@ -217,6 +217,12 @@ func (e Event) CausedBy(cause Event) Event {
 	return e
 }
 
+type quietKey struct{}
+
+// Quietly returns a context in which Publish notifies nobody of what happens, for data that nobody
+// has been waiting for, such as the examples of a demo. Consumers are asked as for an import.
+func Quietly(ctx context.Context) context.Context { return context.WithValue(ctx, quietKey{}, true) }
+
 // Publisher writes events.
 type Publisher struct {
 	jobs *river.Client[pgx.Tx]
@@ -235,6 +241,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 		importID, projectID uuid.UUID
 		kind                Type
 	}
+	quiet := ctx.Value(quietKey{}) != nil
 	told := map[topic]bool{}
 	var rows pgx.Batch
 	jobs := make([]river.InsertManyParams, len(events))
@@ -242,6 +249,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 		if e.Depth > MaxDepth {
 			return ErrTooDeep
 		}
+		imported := quiet || e.ImportID != uuid.Nil
 		id := e.ID
 		if id == uuid.Nil {
 			var err error
@@ -262,7 +270,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID), nullable(e.CycleID))
 		// A page loads the same again, however many work items an import has added to it.
-		if about := (topic{e.ImportID, e.ProjectID, e.Type}); e.ImportID == uuid.Nil || !told[about] {
+		if about := (topic{e.ImportID, e.ProjectID, e.Type}); !quiet && (e.ImportID == uuid.Nil || !told[about]) {
 			told[about] = true
 			signal, err := json.Marshal(Signal{ID: id, WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, OtherProjectID: e.OtherProjectID, Type: e.Type, SubjectID: e.SubjectID})
 			if err != nil {
@@ -270,8 +278,8 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			}
 			rows.Queue(notify, string(signal))
 		}
-		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id, Type: e.Type, Imported: e.ImportID != uuid.Nil, Fields: slices.Sorted(maps.Keys(e.Changes))}
-		if e.ImportID != uuid.Nil {
+		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id, Type: e.Type, Imported: imported, Fields: slices.Sorted(maps.Keys(e.Changes))}
+		if imported {
 			// Thousands at once: what people do meanwhile goes first.
 			jobs[n].InsertOpts = &river.InsertOpts{Priority: 4}
 		}

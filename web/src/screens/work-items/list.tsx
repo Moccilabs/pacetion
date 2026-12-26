@@ -15,6 +15,7 @@ import { Popover } from "../../components/popover";
 import { SearchField, useSearch } from "../../components/search-field";
 import { Switch } from "../../components/switch";
 import { type Column, Table } from "../../components/table";
+import { useDemo } from "../../demo";
 import { canManageProject } from "../../roles";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
@@ -81,6 +82,7 @@ export function WorkItemsScreen({ user, workspace, project, search }: ScreenProp
 }
 
 function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search"> & { view: View }) {
+  const demo = useDemo();
   const { slug } = workspace;
   const place = useMemo(() => ({ slug, project: project.id }), [slug, project.id]);
   const list = useListOf(view);
@@ -212,7 +214,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
                   <Button icon={Add01Icon} onClick={() => openNew?.()}>
                     New work item
                   </Button>
-                  {canManageProject(project) && (
+                  {canManageProject(project) && !demo && (
                     <Link to="/$slug/settings/import-export/csv" params={{ slug }} search={{ project: project.identifier }} className={buttonClass({ variant: "outline" })}>
                       Import a CSV
                     </Link>

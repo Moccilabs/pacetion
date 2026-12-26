@@ -127,7 +127,7 @@ func state(t *testing.T, d dbtest.Database, dataDir, appURL string) string {
 		UNION ALL SELECT format('column %s.%s %s', table_name, column_name, data_type) FROM information_schema.columns WHERE table_schema = 'public'
 		UNION ALL SELECT format('policy %s %s %s', tablename, policyname, qual) FROM pg_policies
 		UNION ALL SELECT format('constraint %s %s', conname, pg_get_constraintdef(oid)) FROM pg_constraint WHERE connamespace = 'public'::regnamespace
-		UNION ALL SELECT format('function %s', oid::regprocedure) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+		UNION ALL SELECT format('function %s %s %s %s %s', oid::regprocedure, proowner::regrole, prosecdef, proconfig, proacl) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
 		UNION ALL SELECT format('index %s', indexdef) FROM pg_indexes WHERE schemaname = 'public'
 		UNION ALL SELECT format('sequence %s %s', sequencename, last_value) FROM pg_sequences WHERE schemaname = 'public'
 		UNION ALL SELECT format('comment %s %s', relname, obj_description(oid, 'pg_class')) FROM pg_class

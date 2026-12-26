@@ -11,6 +11,7 @@ import { Icon } from "../../components/icon";
 import { Menu, MenuItem } from "../../components/menu";
 import { Modal, ModalActions } from "../../components/modal";
 import { useToast } from "../../components/toast";
+import { useDemo } from "../../demo";
 import { count, shortTimeAgo, timeAgo } from "../../time";
 import { dayOf, plainDate, today } from "../work-items/view";
 import { CommentForm } from "./comment-form";
@@ -64,6 +65,7 @@ export function Activity({ place, id, timezone, readOnly, thread }: Props) {
   const [edited, setEdited] = useState<Edited>();
   const changed = useCommentsChanged(place);
   const files = useUploads({ slug: place.slug, item: id, draft: true });
+  const canAttach = !useDemo() && !readOnly;
   useUnsaved(files.uploads.length > 0, "files");
   useUnsaved(draft.text.trim() !== "" || (edited !== undefined && toBody(edited.draft) !== edited.comment.body));
 
@@ -88,7 +90,7 @@ export function Activity({ place, id, timezone, readOnly, thread }: Props) {
   };
   const input = useRef<HTMLInputElement>(null);
   const attach = useRef<HTMLButtonElement>(null);
-  const { over, handlers } = useDrop(files, !readOnly && !send.isPending);
+  const { over, handlers } = useDrop(files, canAttach && !send.isPending);
   const entries = query.data?.pages.flatMap((page) => page.items).toReversed();
 
   // The comment in question may be among the earlier ones.
@@ -208,7 +210,7 @@ export function Activity({ place, id, timezone, readOnly, thread }: Props) {
               )
             }
             tools={
-              !readOnly && (
+              canAttach && (
                 <>
                   <FileInput input={input} onChoose={files.add} />
                   <Button ref={attach} variant="ghost" size="small" disabled={send.isPending} onClick={() => input.current?.click()}>

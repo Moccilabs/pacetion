@@ -314,28 +314,40 @@ WHERE w.archived_at IS NULL AND p.archived_at IS NULL AND w.id > sqlc.arg(after)
 ORDER BY w.id
 LIMIT sqlc.arg(max_rows)::int;
 
--- name: SearchWorkItems :many
--- By a part of the title or of the code, the one that has or had exactly this code first.
-WITH coded AS (
-    -- The projects that the search names: all of their codes begin with it, or it goes on with
-    -- the first digits of a number. This way no code has to be put together and compared.
-    SELECT i.project_id, bool_or(starts_with(i.identifier || '-', upper(sqlc.arg(search)::text))) AS everything,
-        max(substr(upper(sqlc.arg(search)::text), char_length(i.identifier) + 2)) FILTER (WHERE starts_with(upper(sqlc.arg(search)::text), i.identifier || '-')) AS digits
-    FROM project_identifiers i
-    WHERE i.workspace_id = @workspace_id AND i.project_id IS NOT NULL
-    GROUP BY i.project_id
-)
+-- name: FindCodes :many
+-- The work items whose code begins with this identifier and these digits, or without an identifier
+-- those with exactly this number. The one with exactly this number comes first. A project is found
+-- by all identifiers that it has or had.
 SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category
-FROM work_items w
+FROM (
+    -- In two parts, so that both can use the index on projects and numbers.
+    SELECT n.id FROM projects a JOIN work_items n ON n.workspace_id = a.workspace_id AND n.project_id = a.id
+    WHERE a.workspace_id = @workspace_id AND sqlc.arg(identifier)::text = '' AND n.number = sqlc.arg(number)::int
+    UNION ALL
+    SELECT c.id FROM project_identifiers i JOIN work_items c ON c.workspace_id = i.workspace_id AND c.project_id = i.project_id
+    WHERE i.workspace_id = @workspace_id AND i.identifier = upper(sqlc.arg(identifier)::text) AND starts_with(c.number::text, sqlc.arg(digits)::text)) f
+JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = f.id
 JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
 JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-LEFT JOIN coded c ON c.project_id = p.id
-WHERE w.workspace_id = @workspace_id AND w.archived_at IS NULL AND p.archived_at IS NULL
+WHERE w.archived_at IS NULL AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (sqlc.narg(only_project)::uuid IS NULL OR p.id = sqlc.narg(only_project)::uuid)
-  AND (c.everything OR c.digits IS NOT NULL AND starts_with(w.number::text, c.digits) OR strpos(lower(w.title), lower(sqlc.arg(search)::text)) > 0)
-ORDER BY COALESCE(w.number::text = c.digits, false) DESC, w.updated_at DESC, w.id
+ORDER BY w.number = sqlc.arg(number)::int DESC, w.updated_at DESC, w.id
 LIMIT sqlc.arg(max_rows)::int;
+
+-- name: FindWords :many
+-- The work items with all these words, the best first, and the text that has them.
+SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category,
+    f.found_in::text AS found_in,
+    (CASE WHEN f.found_in = 'description' THEN COALESCE(d.plain_text, '') ELSE '' END)::text AS description,
+    c.id AS comment_id, COALESCE(c.body, '') AS comment
+FROM search_work_items(sqlc.arg(words)::text, sqlc.arg(all_projects)::boolean, sqlc.arg(projects)::uuid[], sqlc.arg(max_rows)::int) WITH ORDINALITY AS f (work_item_id, found_in, comment_id, place)
+JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = f.work_item_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN documents d ON d.workspace_id = w.workspace_id AND d.id = w.document_id
+LEFT JOIN work_item_comments c ON c.workspace_id = w.workspace_id AND c.id = f.comment_id
+WHERE sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[])
+ORDER BY f.place;
 
 -- name: PlaceWorkItem :one
 -- Where a work item is in a list with groups, and which ones are next to it. The filters are the

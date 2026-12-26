@@ -121,10 +121,6 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 		return Workspace{}, huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
 	}
 
-	membershipID, err := uuid.NewV7()
-	if err != nil {
-		return Workspace{}, err
-	}
 	id, err := uuid.NewV7()
 	if err != nil {
 		return Workspace{}, err
@@ -140,28 +136,33 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 
 	var row store.Workspace
 	err = s.db.InWorkspace(ctx, id, func(tx pgx.Tx) (err error) {
-		q := store.New(tx)
-		row, err = q.CreateWorkspace(ctx, store.CreateWorkspaceParams{
+		if row, err = s.add(ctx, tx, userID, store.CreateWorkspaceParams{
 			ID: id, Name: name, Slug: in.Slug, TeamSize: teamSize, UseCases: useCases, Timezone: in.Timezone,
-		})
-		if err != nil {
-			return err
-		}
-		if err := q.CreateMembership(ctx, store.CreateMembershipParams{
-			ID: membershipID, WorkspaceID: id, UserID: userID, Role: string(authz.Owner),
 		}); err != nil {
 			return err
 		}
-		if err := event.RecordFirst(ctx, tx, event.FirstWorkspaceCreated, userID); err != nil {
-			return err
-		}
-		return s.events.Publish(ctx, tx, event.Event{
-			WorkspaceID: id, Type: event.WorkspaceCreated, ActorID: userID,
-			SubjectType: "workspace", SubjectID: id, SubjectName: name,
-			Changes: map[string]event.Change{"name": {New: name}, "slug": {New: in.Slug}},
-		})
+		return event.RecordFirst(ctx, tx, event.FirstWorkspaceCreated, userID)
 	})
 	return fromRow(row, authz.Owner), explainSlugTaken(err)
+}
+
+// add stores a new workspace with its owner. tx is inside the workspace.
+func (s *Service) add(ctx context.Context, tx pgx.Tx, ownerID uuid.UUID, in store.CreateWorkspaceParams) (row store.Workspace, err error) {
+	membershipID, err := uuid.NewV7()
+	if err != nil {
+		return row, err
+	}
+	q := store.New(tx)
+	if row, err = q.CreateWorkspace(ctx, in); err != nil {
+		return row, err
+	}
+	if err := q.CreateMembership(ctx, store.CreateMembershipParams{ID: membershipID, WorkspaceID: in.ID, UserID: ownerID, Role: string(authz.Owner)}); err != nil {
+		return row, err
+	}
+	return row, s.events.Publish(ctx, tx, event.Event{
+		WorkspaceID: in.ID, Type: event.WorkspaceCreated, ActorID: ownerID, SubjectType: "workspace", SubjectID: in.ID, SubjectName: in.Name,
+		Changes: map[string]event.Change{"name": {New: in.Name}, "slug": {New: in.Slug}},
+	})
 }
 
 // slugProblem returns what is wrong with a slug, as far as it can be known without the database.

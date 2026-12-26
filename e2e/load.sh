@@ -46,4 +46,6 @@ echo "Machine: $(uname -m), $cores cores. Load average before: $(cut -d' ' -f1-3
 result=0
 "$@" -url "$PACETION_BASE_URL" || result=$?
 echo "Load average after: $(cut -d' ' -f1-3 /proc/loadavg)"
+# The search has to begin with its indexes, and never read a whole table (REQ-05 of the search).
+docker compose exec -T postgres psql -U pacetion_owner -d pacetion -v ON_ERROR_STOP=1 -q < e2e/load-search.sql || result=1
 exit "$result"

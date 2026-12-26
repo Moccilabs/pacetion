@@ -14,6 +14,7 @@ import {
   Notification01Icon,
   PreferenceHorizontalIcon,
   RefreshIcon,
+  Search01Icon,
   SecurityCheckIcon,
   Settings01Icon,
   Tag01Icon,
@@ -25,12 +26,16 @@ import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
 import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
+import { useDemo } from "../demo";
+import { modifierKey } from "../device";
 import { installationParts, type PaidParts, type WorkspacePages, workspacePages } from "../paid";
 import { can } from "../roles";
+import { PaletteProvider, useOpenPalette } from "../screens/search/provider";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { useSignOut } from "../session";
 import { initials, Picture } from "./avatar";
 import { WorkspaceLogo } from "./brand";
+import { DemoNotice } from "./demo-notice";
 import { Icon, type IconSvgElement } from "./icon";
 import { usePicture } from "./pictures";
 
@@ -57,22 +62,26 @@ export function AppShell({ user, workspace, title, section = "home", project, pa
   const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
   const parts = installationParts(instance, user);
   const pages = workspacePages(instance, user, workspace);
+  const demo = useDemo();
   return (
     <NewWorkItemProvider user={user} workspace={workspace} project={project}>
-      <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
-        <IconRail user={user} workspace={workspace} section={section} />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
-          {parts && <parts.InstallationNotice workspace={workspace} />}
-          <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
-          <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
-          <div className="flex min-h-0 flex-1">
-            <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
-            <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+      <PaletteProvider user={user} workspace={workspace} project={project}>
+        <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
+          <IconRail user={user} workspace={workspace} section={section} />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
+            {demo && <DemoNotice />}
+            {parts && <parts.InstallationNotice workspace={workspace} />}
+            <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
+            <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
+            <div className="flex min-h-0 flex-1">
+              <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
+              <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+            </div>
           </div>
+          <TabBar workspace={workspace} section={section} />
+          <AccountMenu user={user} />
         </div>
-        <TabBar workspace={workspace} section={section} />
-        <AccountMenu user={user} />
-      </div>
+      </PaletteProvider>
     </NewWorkItemProvider>
   );
 }
@@ -150,14 +159,37 @@ function Bell({ workspace, size, className }: { workspace: Workspace; size: numb
 
 function Header({ workspace, title, section, parent, actions }: Pick<ShellProps, "workspace" | "title" | "parent" | "actions"> & { section: Section }) {
   return (
-    <header className="hidden h-[60px] shrink-0 items-center gap-1 border-b border-border px-4 text-[15px] md:flex">
-      <span className="truncate text-muted-foreground">{workspace.name}</span>
-      {section === "settings" && <span className="text-muted-foreground">/ Settings</span>}
-      {parent && <span className="flex shrink-0 gap-1 text-muted-foreground">/ {parent}</span>}
-      <span className="text-muted-foreground">/</span>
-      <span className="truncate font-medium">{title}</span>
-      {actions && <div className="ml-auto flex shrink-0 gap-2 pl-3">{actions}</div>}
+    <header className="hidden h-[60px] shrink-0 items-center gap-3 border-b border-border px-4 text-[15px] md:flex">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <span className="truncate text-muted-foreground">{workspace.name}</span>
+        {section === "settings" && <span className="text-muted-foreground">/ Settings</span>}
+        {parent && <span className="flex shrink-0 gap-1 text-muted-foreground">/ {parent}</span>}
+        <span className="text-muted-foreground">/</span>
+        <span className="truncate font-medium">{title}</span>
+      </div>
+      <SearchButton />
+      <div className="flex shrink-0 justify-end gap-2 lg:min-w-0 lg:flex-1 lg:shrink">{actions}</div>
     </header>
+  );
+}
+
+/** Looks like the field that it opens. */
+function SearchButton() {
+  return (
+    <button
+      type="button"
+      aria-label="Search work items"
+      aria-haspopup="dialog"
+      aria-keyshortcuts="Control+K Meta+K"
+      onClick={useOpenPalette()}
+      className="flex h-10 w-48 shrink-0 items-center gap-2 rounded-md bg-muted px-3 text-[14px] text-muted-foreground lg:w-[360px] xl:w-[500px]"
+    >
+      <Icon icon={Search01Icon} />
+      <span className="flex-1 truncate text-left">Search work items</span>
+      <span aria-hidden className="text-[11px] font-medium max-lg:hidden">
+        {modifierKey === "⌘" ? "⌘K" : "Ctrl K"}
+      </span>
+    </button>
   );
 }
 
@@ -270,7 +302,9 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
 
 /** For those who may import into every project, or into their own. */
 function ImportLink({ workspace }: { workspace: Workspace }) {
+  const demo = useDemo();
   const own = useInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
+  if (demo) return null;
   if (!can(workspace, "project.manage") && !own.data?.pages[0]?.items.length) return null;
   return (
     <SidebarLink to="/$slug/settings/import-export" workspace={workspace} icon={Download01Icon} withSubpages>
@@ -413,7 +447,10 @@ function MobileTopBar({ workspace, title, section, project, parts, pages }: Pick
       >
         <Icon icon={Menu01Icon} size={20} />
       </button>
-      <span className="mr-auto truncate text-[17px] font-semibold">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-[17px] font-semibold">{title}</span>
+      <button type="button" aria-label="Search" aria-haspopup="dialog" onClick={useOpenPalette()} className="flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-accent">
+        <Icon icon={Search01Icon} size={20} />
+      </button>
       <Bell workspace={workspace} size={20} className="size-9 rounded-full hover:bg-accent" />
       {/* A click on the dialog itself is a click on its backdrop; Escape closes it natively. */}
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
@@ -455,6 +492,10 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
         </span>
         Inbox
       </Link>
+      <button type="button" aria-haspopup="dialog" onClick={useOpenPalette()} className={`${item} text-muted-foreground`}>
+        <Icon icon={Search01Icon} size={22} />
+        Search
+      </button>
       <button type="button" popoverTarget={accountMenuId} className={`${item} ${section === "settings" || section === "archive" ? "" : "text-muted-foreground"}`}>
         <Icon icon={UserIcon} size={22} />
         Me

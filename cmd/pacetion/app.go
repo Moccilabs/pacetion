@@ -16,6 +16,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
@@ -68,7 +69,8 @@ type app struct {
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
 	live       *live.Hub
-	paid       paidParts // nil without the code in ee/
+	paid       paidParts     // nil without the code in ee/
+	demo       *demo.Service // nil unless this is a public demo
 	withWorker bool
 	softStop   time.Duration // shutdownTimeout, and less in tests
 
@@ -133,6 +135,11 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
 		ProjectItems: a.readmodel, Files: a.files.Disk, Data: exportedData(a.files),
 	})
+	if cfg.Demo != nil {
+		if a.demo, err = a.newDemo(ctx); err != nil {
+			return nil, err
+		}
+	}
 	a.live = live.New(a.pool.Config().ConnConfig, a.db, log)
 	if a.paid != nil {
 		a.live.On(event.LicenseChanged, a.paid.Forget)
@@ -231,8 +238,16 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 			return nil, err
 		}
 	}
+	if a.cfg.Demo != nil {
+		if err := demo.AddJobs(cfg, func() *demo.Service { return a.demo }); err != nil {
+			return nil, err
+		}
+	}
 	if a.withWorker {
 		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}}
+		if a.cfg.Demo != nil {
+			cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
+		}
 	} else {
 		cfg.PeriodicJobs = nil
 	}
@@ -245,8 +260,16 @@ func (a *app) register(api huma.API) {
 	if a.cfg.BaseURL != nil {
 		cookie = httpapi.NewSessionCookie(a.cfg.BaseURL)
 	}
+	if a.demo != nil {
+		api = demo.Restrict(api)
+	}
 	authed := httpapi.RequireUser(api, cookie, a.identity.Authenticate)
 	a.registerInstance(api)
+	// Without the mode, these addresses do not exist. The description of the API has them anyway: it
+	// is made without a database, and says when they are there.
+	if a.demo != nil || a.db == nil {
+		a.demo.Register(api, authed, cookie, a.identity.Authenticate)
+	}
 	a.identity.Register(api, authed, cookie)
 	a.workspaces.Register(api, authed)
 	members := a.workspaces.MemberGroup(authed)
@@ -293,6 +316,10 @@ func (a *app) registerInstance(api huma.API) {
 			return nil, err
 		}
 		features := []string{}
+		if a.demo != nil {
+			setupRequired = false // nobody ever sets up a demo
+			features = append(features, featureDemo)
+		}
 		if a.cfg.SMTP != nil {
 			features = append(features, featureEmail)
 		}
@@ -323,9 +350,12 @@ func (a *app) handler() http.Handler {
 
 // serve answers HTTP requests until ctx ends, then lets running requests and jobs finish.
 func (a *app) serve(ctx context.Context) error {
-	token, err := a.identity.IssueSetupToken(ctx)
-	if err != nil {
-		return err
+	var token string
+	if a.demo == nil {
+		var err error
+		if token, err = a.identity.IssueSetupToken(ctx); err != nil {
+			return err
+		}
 	}
 	if a.cfg.BaseURL.Scheme != "https" {
 		a.log.WarnContext(ctx, "PACETION_BASE_URL is not https: passwords and sessions travel unencrypted unless this is a local test")
@@ -352,6 +382,7 @@ func (a *app) serve(ctx context.Context) error {
 			"setup_token", token, "setup_url", a.cfg.BaseURL.JoinPath("setup").String())
 	}
 
+	var err error
 	select {
 	case err = <-failed:
 		err = fmt.Errorf("serve http: %w", err)

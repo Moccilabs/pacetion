@@ -319,6 +319,83 @@ func (q *Queries) CountWorkItems(ctx context.Context, arg CountWorkItemsParams) 
 	return count, err
 }
 
+const findCodes = `-- name: FindCodes :many
+SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category
+FROM (
+    -- In two parts, so that both can use the index on projects and numbers.
+    SELECT n.id FROM projects a JOIN work_items n ON n.workspace_id = a.workspace_id AND n.project_id = a.id
+    WHERE a.workspace_id = $1 AND $2::text = '' AND n.number = $3::int
+    UNION ALL
+    SELECT c.id FROM project_identifiers i JOIN work_items c ON c.workspace_id = i.workspace_id AND c.project_id = i.project_id
+    WHERE i.workspace_id = $1 AND i.identifier = upper($2::text) AND starts_with(c.number::text, $4::text)) f
+JOIN work_items w ON w.workspace_id = $1 AND w.id = f.id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+WHERE w.archived_at IS NULL AND p.archived_at IS NULL
+  AND ($5::boolean OR p.id = ANY ($6::uuid[]))
+ORDER BY w.number = $3::int DESC, w.updated_at DESC, w.id
+LIMIT $7::int
+`
+
+type FindCodesParams struct {
+	WorkspaceID uuid.UUID
+	Identifier  string
+	Number      int32
+	Digits      string
+	AllProjects bool
+	Projects    []uuid.UUID
+	MaxRows     int32
+}
+
+type FindCodesRow struct {
+	ID             uuid.UUID
+	Identifier     string
+	Number         int32
+	Title          string
+	StatusName     string
+	StatusColor    string
+	StatusCategory string
+}
+
+// The work items whose code begins with this identifier and these digits, or without an identifier
+// those with exactly this number. The one with exactly this number comes first. A project is found
+// by all identifiers that it has or had.
+func (q *Queries) FindCodes(ctx context.Context, arg FindCodesParams) ([]FindCodesRow, error) {
+	rows, err := q.db.Query(ctx, findCodes,
+		arg.WorkspaceID,
+		arg.Identifier,
+		arg.Number,
+		arg.Digits,
+		arg.AllProjects,
+		arg.Projects,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindCodesRow
+	for rows.Next() {
+		var i FindCodesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Identifier,
+			&i.Number,
+			&i.Title,
+			&i.StatusName,
+			&i.StatusColor,
+			&i.StatusCategory,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findProject = `-- name: FindProject :one
 SELECT p.id, p.identifier FROM projects p
 WHERE p.workspace_id = $1 AND p.archived_at IS NULL
@@ -351,6 +428,82 @@ func (q *Queries) FindProject(ctx context.Context, arg FindProjectParams) (FindP
 	var i FindProjectRow
 	err := row.Scan(&i.ID, &i.Identifier)
 	return i, err
+}
+
+const findWords = `-- name: FindWords :many
+SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category,
+    f.found_in::text AS found_in,
+    (CASE WHEN f.found_in = 'description' THEN COALESCE(d.plain_text, '') ELSE '' END)::text AS description,
+    c.id AS comment_id, COALESCE(c.body, '') AS comment
+FROM search_work_items($1::text, $2::boolean, $3::uuid[], $4::int) WITH ORDINALITY AS f (work_item_id, found_in, comment_id, place)
+JOIN work_items w ON w.workspace_id = $5 AND w.id = f.work_item_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN documents d ON d.workspace_id = w.workspace_id AND d.id = w.document_id
+LEFT JOIN work_item_comments c ON c.workspace_id = w.workspace_id AND c.id = f.comment_id
+WHERE $2::boolean OR p.id = ANY ($3::uuid[])
+ORDER BY f.place
+`
+
+type FindWordsParams struct {
+	Words       string
+	AllProjects bool
+	Projects    []uuid.UUID
+	MaxRows     int32
+	WorkspaceID uuid.UUID
+}
+
+type FindWordsRow struct {
+	ID             uuid.UUID
+	Identifier     string
+	Number         int32
+	Title          string
+	StatusName     string
+	StatusColor    string
+	StatusCategory string
+	FoundIn        string
+	Description    string
+	CommentID      *uuid.UUID
+	Comment        string
+}
+
+// The work items with all these words, the best first, and the text that has them.
+func (q *Queries) FindWords(ctx context.Context, arg FindWordsParams) ([]FindWordsRow, error) {
+	rows, err := q.db.Query(ctx, findWords,
+		arg.Words,
+		arg.AllProjects,
+		arg.Projects,
+		arg.MaxRows,
+		arg.WorkspaceID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindWordsRow
+	for rows.Next() {
+		var i FindWordsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Identifier,
+			&i.Number,
+			&i.Title,
+			&i.StatusName,
+			&i.StatusColor,
+			&i.StatusCategory,
+			&i.FoundIn,
+			&i.Description,
+			&i.CommentID,
+			&i.Comment,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const findWorkItem = `-- name: FindWorkItem :one
@@ -3144,82 +3297,4 @@ func (q *Queries) PlaceWorkItem(ctx context.Context, arg PlaceWorkItemParams) (P
 		&i.Total,
 	)
 	return i, err
-}
-
-const searchWorkItems = `-- name: SearchWorkItems :many
-WITH coded AS (
-    -- The projects that the search names: all of their codes begin with it, or it goes on with
-    -- the first digits of a number. This way no code has to be put together and compared.
-    SELECT i.project_id, bool_or(starts_with(i.identifier || '-', upper($1::text))) AS everything,
-        max(substr(upper($1::text), char_length(i.identifier) + 2)) FILTER (WHERE starts_with(upper($1::text), i.identifier || '-')) AS digits
-    FROM project_identifiers i
-    WHERE i.workspace_id = $2 AND i.project_id IS NOT NULL
-    GROUP BY i.project_id
-)
-SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category
-FROM work_items w
-JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
-JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-LEFT JOIN coded c ON c.project_id = p.id
-WHERE w.workspace_id = $2 AND w.archived_at IS NULL AND p.archived_at IS NULL
-  AND ($3::boolean OR p.id = ANY ($4::uuid[]))
-  AND ($5::uuid IS NULL OR p.id = $5::uuid)
-  AND (c.everything OR c.digits IS NOT NULL AND starts_with(w.number::text, c.digits) OR strpos(lower(w.title), lower($1::text)) > 0)
-ORDER BY COALESCE(w.number::text = c.digits, false) DESC, w.updated_at DESC, w.id
-LIMIT $6::int
-`
-
-type SearchWorkItemsParams struct {
-	Search      string
-	WorkspaceID uuid.UUID
-	AllProjects bool
-	Projects    []uuid.UUID
-	OnlyProject *uuid.UUID
-	MaxRows     int32
-}
-
-type SearchWorkItemsRow struct {
-	ID             uuid.UUID
-	Identifier     string
-	Number         int32
-	Title          string
-	StatusName     string
-	StatusColor    string
-	StatusCategory string
-}
-
-// By a part of the title or of the code, the one that has or had exactly this code first.
-func (q *Queries) SearchWorkItems(ctx context.Context, arg SearchWorkItemsParams) ([]SearchWorkItemsRow, error) {
-	rows, err := q.db.Query(ctx, searchWorkItems,
-		arg.Search,
-		arg.WorkspaceID,
-		arg.AllProjects,
-		arg.Projects,
-		arg.OnlyProject,
-		arg.MaxRows,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SearchWorkItemsRow
-	for rows.Next() {
-		var i SearchWorkItemsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Identifier,
-			&i.Number,
-			&i.Title,
-			&i.StatusName,
-			&i.StatusColor,
-			&i.StatusCategory,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

@@ -10,6 +10,7 @@ import { Alert } from "../../components/feedback";
 import { PasswordField } from "../../components/field";
 import { Icon, type IconSvgElement } from "../../components/icon";
 import { Modal, ModalActions } from "../../components/modal";
+import { useDemo } from "../../demo";
 import { deviceOf } from "../../device";
 import { checkNewPassword, minPasswordLength, required, useFieldErrors } from "../../form";
 import { isOnline, timeAgo } from "../../time";
@@ -17,6 +18,7 @@ import { LoadMore } from "../members/table-parts";
 import { Card, SettingsPage } from "./settings-page";
 
 export function SecurityScreen({ user, workspace }: { user: User; workspace: Workspace }) {
+  const demo = useDemo();
   const [changing, setChanging] = useState(false);
   const [changed, setChanged] = useState(false);
   return (
@@ -24,31 +26,33 @@ export function SecurityScreen({ user, workspace }: { user: User; workspace: Wor
       user={user}
       workspace={workspace}
       title="Security"
-      description="Protect your account with a strong password and keep an eye on where you're signed in."
+      description={demo ? "Keep an eye on where you're signed in." : "Protect your account with a strong password and keep an eye on where you're signed in."}
     >
-      <Card title="Password" description="Used together with your email to sign in.">
-        {user.has_password ? (
-          <div className="pt-1.5">
-            <DeviceRow icon={Key01Icon} title="Password" meta={`Last changed ${timeAgo(user.password_changed_at)}`}>
-              <Button
-                variant="outline"
-                size="small"
-                onClick={() => {
-                  setChanged(false);
-                  setChanging(true);
-                }}
-              >
-                Change password
-              </Button>
-            </DeviceRow>
-          </div>
-        ) : (
-          <NoPassword email={user.email} />
-        )}
-        <p aria-live="polite" className="px-4 pb-3 text-[13px] text-success empty:hidden sm:px-6">
-          {changed && "Password changed. All other devices are signed out."}
-        </p>
-      </Card>
+      {!demo && (
+        <Card title="Password" description="Used together with your email to sign in.">
+          {user.has_password ? (
+            <div className="pt-1.5">
+              <DeviceRow icon={Key01Icon} title="Password" meta={`Last changed ${timeAgo(user.password_changed_at)}`}>
+                <Button
+                  variant="outline"
+                  size="small"
+                  onClick={() => {
+                    setChanged(false);
+                    setChanging(true);
+                  }}
+                >
+                  Change password
+                </Button>
+              </DeviceRow>
+            </div>
+          ) : (
+            <NoPassword email={user.email} />
+          )}
+          <p aria-live="polite" className="px-4 pb-3 text-[13px] text-success empty:hidden sm:px-6">
+            {changed && "Password changed. All other devices are signed out."}
+          </p>
+        </Card>
+      )}
       <Sessions />
       {changing && (
         <PasswordModal
@@ -110,6 +114,7 @@ function DeviceRow({ icon, title, meta, children }: { icon: IconSvgElement; titl
 
 function Sessions() {
   const queryClient = useQueryClient();
+  const demo = useDemo();
   const query = useInfiniteQuery(sessionsQuery);
   const sessions = query.data?.pages.flatMap((page) => page.items) ?? [];
   const end = useMutation({
@@ -151,7 +156,7 @@ function Sessions() {
               <DeviceRow
                 icon={device.phone ? SmartPhone01Icon : LaptopIcon}
                 title={device.name}
-                meta={`${session.provider ? "SSO · " : ""}${session.current || isOnline(session.last_used_at) ? "Active now" : `Last used ${timeAgo(session.last_used_at)}`}`}
+                meta={`${session.provider && !demo ? "SSO · " : ""}${session.current || isOnline(session.last_used_at) ? "Active now" : `Last used ${timeAgo(session.last_used_at)}`}`}
               >
                 {session.current ? (
                   <Badge tone="success" dot>

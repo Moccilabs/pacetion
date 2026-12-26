@@ -124,6 +124,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the demo of the signed-in visitor */
+        get: operations["get-demo"];
+        put?: never;
+        /**
+         * Open a demo
+         * @description Creates a workspace with examples, and signs in its visitor. Both are gone after 24 hours. With the session of a demo that is still valid, the answer is that demo, and nothing changes. Only an installation that lists the feature `demo` has this operation; others answer 404. After too many demos from one address within an hour the answer is 429, and 503 while all demos are in use. Both have a Retry-After header. In a demo, operations that need a real account answer 403 with the code `demo_disabled`.
+         */
+        post: operations["open-demo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instance": {
         parameters: {
             query?: never;
@@ -1601,6 +1622,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/refs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the names of some work items
+         * @description In the order of the IDs. Those that are archived, and those that the signed-in user may not see, are missing.
+         */
+        get: operations["list-work-item-refs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/work-items/restore": {
         parameters: {
             query?: never;
@@ -1630,7 +1671,7 @@ export interface paths {
         };
         /**
          * Find work items in all projects
-         * @description In the projects that the signed-in user may see. One with exactly this code comes first, then the ones that changed last.
+         * @description In the projects that the signed-in user may see, without what is archived. A code, or a code that the work item had before, comes first; so does a number. Then come the work items that have all the words in their title, description or comments, and the title counts most. The end of a word may be missing. A single character only finds numbers. Of a very long text, only the first 200,000 characters are searched. If every word is in a great many places, in about 1,000 or more, only some of them are looked at: then work items with all the words can be missing, also better ones than those in the answer.
          */
         get: operations["search-work-items"];
         put?: never;
@@ -2198,6 +2239,13 @@ export interface components {
             id: string;
             name: string;
         };
+        DemoBody: {
+            /**
+             * Format: date-time
+             * @description When the workspace is deleted, with everything in it.
+             */
+            expires_at: string;
+        };
         DocumentBody: {
             /** @description BlockNote blocks, as packages/editor-schema/schema.json describes them. */
             content: unknown[];
@@ -2228,6 +2276,12 @@ export interface components {
             address: string;
             /** @description Without it, no email is sent, whatever the choices for each kind are. */
             enabled: boolean;
+        };
+        ExcerptBody: {
+            /** @description The words that were searched for. */
+            matches: components["schemas"]["MatchBody"][];
+            /** @description Plain text, with an ellipsis where something was cut off. */
+            text: string;
         };
         ExportBody: {
             /** Format: date-time */
@@ -2292,8 +2346,30 @@ export interface components {
         ForgotPasswordBody: {
             email: string;
         };
-        FoundWorkItemsOutputBody: {
-            items: components["schemas"]["WorkItemRefBody"][];
+        FoundWorkItemBody: {
+            /** @example API-3 */
+            code: string;
+            /** @description The part of the description or the comment with the words. */
+            excerpt?: components["schemas"]["ExcerptBody"];
+            /**
+             * @description What the search is about: the code, the title with all words, or else where the other words are.
+             * @enum {string}
+             */
+            found_in: "code" | "title" | "description" | "comment";
+            id: string;
+            /** @enum {string} */
+            status_category: "open" | "in_progress" | "done";
+            /** @enum {string} */
+            status_color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            status_name: string;
+            title: string;
+            /** @description The words in the title that were searched for. */
+            title_matches: components["schemas"]["MatchBody"][];
+        };
+        FoundWorkItemsBody: {
+            /** @description Whether there are more hits than the limit. */
+            has_more: boolean;
+            items: components["schemas"]["FoundWorkItemBody"][];
         };
         HeartbeatBody: Record<string, never>;
         ImportAssigneeBody: {
@@ -2854,6 +2930,18 @@ export interface components {
             /** @description Stay signed in for 30 days, also after the browser closes. */
             remember?: boolean;
         };
+        MatchBody: {
+            /**
+             * Format: int64
+             * @description Where it ends.
+             */
+            end: number;
+            /**
+             * Format: int64
+             * @description Where it begins, in UTF-16 code units.
+             */
+            start: number;
+        };
         MemberBody: {
             email: string;
             /** Format: date-time */
@@ -3144,6 +3232,27 @@ export interface components {
             from: string;
             /** @description The name of the status after. The same as before when somebody changed it back. */
             to: string;
+        };
+        OpenBody: {
+            /**
+             * @description Where the visitor is, as an IANA name. The examples are dated for it.
+             * @example Asia/Jakarta
+             */
+            timezone?: string;
+        };
+        OpenedBody: {
+            /**
+             * Format: date-time
+             * @description When the workspace is deleted, with everything in it.
+             */
+            expires_at: string;
+            /**
+             * @description The identifier of the project to look at first.
+             * @example WEB
+             */
+            project: string;
+            /** @example acme-k3v7q2mzp4xw6tya */
+            workspace_slug: string;
         };
         PasswordChangeBody: {
             current_password: string;
@@ -4170,6 +4279,114 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "open-demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenedBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9410,6 +9627,50 @@ export interface operations {
             };
         };
     };
+    "list-work-item-refs": {
+        parameters: {
+            query: {
+                /** @description The IDs of work items. */
+                id: string[];
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemRefsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "restore-work-items": {
         parameters: {
             query?: never;
@@ -9465,7 +9726,7 @@ export interface operations {
     "search-work-items": {
         parameters: {
             query: {
-                /** @description Part of a title, or the beginning of a code. */
+                /** @description Words, a code, the beginning of a code, or a number. */
                 search: string;
                 /** @description The ID of a project, for only its work items. */
                 project?: string;
@@ -9486,7 +9747,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FoundWorkItemsOutputBody"];
+                    "application/json": components["schemas"]["FoundWorkItemsBody"];
                 };
             };
             /** @description Unprocessable Entity */
