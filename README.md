@@ -1,8 +1,8 @@
 # Pacetion
 
-Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
+Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. It needs PostgreSQL, and a small service in the same image with which people [write pages together](#pages).
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, find them by words or codes from everywhere, attach files to them, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see on the home page what is yours in all projects, see how far a project is, plan work in cycles with a burndown, complete them and move what is left, edit work items in a table and save or share its filters and columns as views, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, find them by words or codes from everywhere, attach files to them, write pages together at the same time, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see on the home page what is yours in all projects, see how far a project is, plan work in cycles with a burndown, complete them and move what is left, edit work items in a table and save or share its filters and columns as views, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -48,7 +48,7 @@ Copy the file to another server or disk, and keep it private: it is not encrypte
 
 **Not in the backup:**
 
-- `PACETION_SECRET_KEY`. Keep a copy of it in another safe place, such as a password manager. Without this key, stored credentials in the backup cannot be read.
+- `PACETION_SECRET_KEY`. Keep a copy of it in another safe place, such as a password manager. Without this key, stored credentials in the backup cannot be read, and [GitHub](#github) and [Slack](#slack) have to be connected again.
 - The rest of `.env`, and your reverse proxy with its certificates.
 - Exports of workspaces. After a restore on another server, make them again.
 - Files in [S3](#files), if you use it. The command says how many there are. Back up the bucket at its provider, for example with versioning.
@@ -164,7 +164,7 @@ If the restore is refused or fails, it says why and leaves the installation as i
 | Has only the database | The file is from before an upgrade. Use one from [Back up](#back-up) |
 | Damaged | Use another copy of the file |
 | The backup is newer | Install at least the version that the message names |
-| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again, and open invites, join links and reset links end |
+| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials, such as those for [GitHub](#github) and [Slack](#slack), have to be entered again, and open invites, join links and reset links end |
 
 **If the server loses power, the restore is killed, or it cannot put the database back:**
 
@@ -178,6 +178,18 @@ With your own PostgreSQL instead of the one in `compose.yaml`, the owner role ne
 Put a reverse proxy with a certificate in front of the port, such as Caddy, nginx or Traefik, and set `PACETION_BASE_URL` to the `https://` address. Without HTTPS, passwords travel unencrypted. Use plain `http://` only to try Pacetion on your own machine.
 
 Open pages keep one connection to `/api/v1/workspaces/…/events` to learn of changes. It sends something every 25 seconds. The proxy must pass that on at once and must not end the connection earlier. Caddy, nginx and Traefik do so with their defaults.
+
+### Pages
+
+Several people can write a page at the same time. The service `collab` joins what they type. It is in the same image, `docker compose up` starts it, and it needs no internet and no configuration.
+
+- Without it, pages can be read but not written, and everything else works. `docker compose logs collab` says why it does not run.
+- What the page calls "Saved" is in the database, and so in every backup. What somebody types without a connection stays in their browser until it is back.
+- The app and `collab` know each other by `PACETION_INTERNAL_SECRET`. If it is empty, `migrate` makes one and keeps it in a volume of its own. The app answers `collab` on port 8090: never publish that port.
+- Run one `collab` only. Two of them would not know of each other's changes.
+- After a restore with `-replace`, a page that is still open in a browser can bring its newer text back. Ask people to close their pages first.
+
+Browsers reach it through the app, with a WebSocket at `/api/v1/collaboration`. Caddy and Traefik pass that on with their defaults. nginx needs `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection "upgrade"` for this address.
 
 ### Email
 
@@ -199,6 +211,51 @@ To keep them in S3 instead, set the `PACETION_S3_…` variables in `.env` and ru
 - The key needs `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` for the objects, and `s3:ListBucket` and `s3:ListBucketMultipartUploads` for the bucket.
 - If the bucket cannot be reached, files cannot be opened or uploaded, and everything else works. The log says at the start whether the bucket can be used.
 - Do not remove the variables again while files are in the bucket: nobody could open those files any more.
+
+### GitHub
+
+A workspace can show the pull requests of its repositories on work items, and a merge can complete them. Each workspace uses its own GitHub App, which you create, so no data passes through anybody else. GitHub has to reach `PACETION_BASE_URL` from the internet, and Pacetion has to reach `api.github.com`. GitHub Enterprise Server is not supported. Until somebody connects GitHub, Pacetion sends nothing there.
+
+1. As an owner or admin of the workspace, open **Settings > Integrations** and select **Connect**. Keep this page open: it has the two addresses for the next step.
+2. On GitHub, open the settings of your organization, or of your account, and select **Developer settings > GitHub Apps > New GitHub App**.
+   - **GitHub App name** and **Homepage URL**: what you like, for example the address of Pacetion.
+   - **Setup URL**: paste the one from Pacetion, and turn on **Redirect on update**.
+   - **Webhook**: leave it active, and paste the webhook URL from Pacetion. Think of a long random secret, for example with `openssl rand -hex 32`, and enter it.
+   - **Repository permissions**: set **Pull requests** to **Read-only**. **Metadata** gets the same by itself. Pacetion needs nothing else.
+   - **Subscribe to events**: turn on **Pull request**.
+   - Let it be installed **only on this account**.
+3. Create the app. Its page shows the **App ID**. Further down, select **Generate a private key**, which downloads a `.pem` file.
+4. In Pacetion, enter the App ID, the webhook secret and the content of the `.pem` file, and select **Save and install**. GitHub then asks which repositories to share, and sends you back.
+5. Choose the project of each repository. Its pull requests can name only the work items of this project.
+
+A pull request appears on every work item whose code, such as `WEB-41`, is in its title, its text or the name of its branch. With `Fixes WEB-41`, `Closes WEB-41` or `Resolves WEB-41` in its title or text, merging it into the main branch also completes the work item. Under **Status changes** you decide what else happens when it is opened or closed. A work item that is done stays done. Pull requests from before you connected GitHub appear with their next change.
+
+**Webhook deliveries** shows for 30 days what GitHub has sent and what became of it. After a failure, select **Process again**.
+
+Pacetion encrypts the private key and the webhook secret with a key that it makes from `PACETION_SECRET_KEY`, and never shows them again. That key is not in the database and not in a [backup](#back-up), so keep a copy of it. If it is lost or changed, everything else works, and the page of GitHub asks you to connect again: enter the webhook secret and the private key, or new ones, and links and projects stay.
+
+When you disconnect GitHub, Pacetion deletes both secrets and refuses further webhooks. Pull requests that are linked already stay on their work items. The app itself remains on GitHub until you delete it there.
+
+### Slack
+
+People can get their notifications as direct messages in Slack, besides the inbox. Each workspace uses its own Slack app, which you create, so no data passes through anybody else. Pacetion has to reach `slack.com`. Slack does not have to reach Pacetion. Until somebody connects Slack, Pacetion sends nothing there.
+
+1. Open [api.slack.com/apps](https://api.slack.com/apps), select **Create New App > From scratch**, and choose a name, such as Pacetion, and your Slack workspace. Messages come from this name.
+2. Under **OAuth & Permissions > Scopes > Bot Token Scopes**, add these four. Pacetion needs nothing else.
+   - `chat:write` sends the messages.
+   - `im:write` opens the conversation with a person.
+   - `users:read` and `users:read.email` find people by their email address.
+3. On the same page, select **Install to Workspace**. An admin of Slack may have to allow it. Then copy the **Bot User OAuth Token**, which starts with `xoxb-`.
+4. In Pacetion, as an owner or admin of the workspace, open **Settings > Integrations**, select **Connect** at Slack, and paste the token. Pacetion checks it and its permissions before it saves it.
+5. Select **Send a test message**, and look into your direct messages in Slack.
+
+Under **People** you see who is in Slack with the same email address as in Pacetion. Everyone else gets nothing in Slack. New members are looked up at once, and everyone again once a day. If somebody has just joined Slack or changed their address there, select **Match again** instead of waiting.
+
+Under **Settings > Notifications**, each person chooses what arrives in Slack. Until they do, these are mentions and new assignments. A message says who did what, and has the code and the title of the work item with a link. It has nothing of a description or a comment, but the title of a private project's work item is then in Slack, too. Pacetion checks right before it sends whether the person may still see the work item.
+
+While Slack is down, Pacetion tries for up to a day. When Slack does not say whether a message has arrived, Pacetion does not send it again, so a message can be lost, but does not come twice. The inbox has everything in any case.
+
+Pacetion encrypts the token with a key that it makes from `PACETION_SECRET_KEY`, and never shows it again. If the token is revoked or the key is lost, the page of Slack asks for a new token. What happened in the meantime is not sent later. When you disconnect Slack, Pacetion deletes the token and the matches. The app itself remains in Slack until you delete it there.
 
 ### License
 
@@ -263,8 +320,13 @@ The background jobs delete demos one after the other, so visitors do not notice 
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PACETION_BASE_URL` | app | Public address, for example `https://pacetion.example.com` |
-| `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs links, at least 32 characters. Back it up separately. Changing it ends all open invites, join links and reset links |
-| `PACETION_INTERNAL_SECRET` | app | Authenticates internal services, at least 32 characters |
+| `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs links, at least 32 characters. Back it up separately. Changing it ends all open invites, join links and reset links, and [GitHub](#github) and [Slack](#slack) have to be connected again |
+| `PACETION_INTERNAL_SECRET` | migrate, app, collab | Optional: with it the app and `collab` know each other, at least 32 characters. Without it, `migrate` makes one |
+| `PACETION_INTERNAL_SECRET_FILE` | migrate, app, collab | Optional, default `/run/pacetion/internal-secret`: where the secret is that `migrate` makes |
+| `PACETION_COLLAB_URL` | app | Address of the service for [pages](#pages), in Compose `http://collab:8081`. Without it, pages can only be read |
+| `PACETION_INTERNAL_LISTEN_ADDR` | app | Optional, default `:8090`: where the app answers `collab`, and nobody else |
+| `PACETION_APP_INTERNAL_URL` | collab | Optional, default `http://app:8090` |
+| `PACETION_COLLAB_LISTEN_ADDR` | collab | Optional, default `:8081` |
 | `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
 | `PACETION_OWNER_DATABASE_URL` | migrate, backup, restore | PostgreSQL URL of the role that owns the tables |
 | `PACETION_DATA_DIR` | app, worker, backup, restore | Optional, default `/var/lib/pacetion`: local files. With several servers, all of them need the same folder |
@@ -308,13 +370,13 @@ docker compose exec app pacetion reset-password someone@example.com
 
 A deleted workspace keeps its URL and its data for 90 days. After that, a daily job deletes it for good.
 
-The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along, so the burndown of a cycle that is not completed no longer counts them. A completed cycle keeps its numbers. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
+The same goes for archived projects, work items and pages. A page takes the pages below it along. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along, so the burndown of a cycle that is not completed no longer counts them. A completed cycle keeps its numbers. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
 
 A notification that somebody has read, or that they only get by email, is deleted after 180 days.
 
 ## Take your data out
 
-An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files, the notifications of each person and what they chose about them, and the email addresses of members, but no passwords, sessions or invite links. If the installation has an audit log, its entries are in the file too. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
+An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets, JSON for programs, and every page that is not archived as Markdown and JSON, with its images, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files, the notifications of each person and what they chose about them, and the email addresses of members, but no passwords, sessions or invite links. If the installation has an audit log, its entries are in the file too. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
 
 Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. A cycle is found by its name among those of the project that are not completed. If there is none, the preview says so, and the work item is imported without a cycle. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 
@@ -326,7 +388,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except those of the five commands below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk. Needs `openssl` |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk. A fake GitHub sends webhooks, and a fake Slack takes messages. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
@@ -337,7 +399,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 
 ### Load test
 
-`make load` builds the image and starts it with empty volumes on port 18492. The app and PostgreSQL share the first two cores and have 1 GB and 3 GB of memory. It fills the database with 100,000 work items in 20 projects, with comments and history, which takes about two minutes. Then 50 people read for one minute: each opens a page with the requests that the web app sends for it, waits about a second, and opens the next one.
+`make load` builds the image and starts it with empty volumes on port 18492. The app and PostgreSQL share the first two cores and have 1 GB and 2.5 GB of memory, next to 512 MB for `collab`. It fills the database with 100,000 work items in 20 projects, with comments and history, which takes about two minutes. Then 50 people read for one minute: each opens a page with the requests that the web app sends for it, waits about a second, and opens the next one.
 
 It prints the p95 of each kind of read and of all together, and deletes the volumes. The exit code is 1 if a p95 is above 500 ms, a request failed or the search reads a table without its index. The result only means something on a machine with at least 4 cores that does nothing else, so note the load average that it prints. It does not run in CI. `LOAD_PROJECT`, `LOAD_IMAGE` and `LOAD_PORT` change the names and the port, and `e2e/load.sh -people 20 -duration 5m` changes the load.
 
@@ -347,14 +409,17 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 |---|---|
 | `cmd/pacetion` | Commands, and the wiring between modules |
 | `cmd/loadtest` | The people of the [load test](#load-test) |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to addresses that a user has entered (`outbound`) |
+| `cmd/fake-github`, `cmd/fake-slack` | Act as GitHub and Slack in `make e2e` |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/identity/clerk` | [Cloud mode](docs/cloud.md): proofs and reports of Clerk, what is turned off. `cmd/fake-clerk` takes the place of Clerk in the tests |
+| `internal/integration` | Import, export and connections with other services: `connection` keeps them and their secrets, `github` and `slack` use it |
 | `internal/demo` | The [public demo](#public-demo): examples, limits, what is turned off, deletion |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |
-| `packages/editor-schema` | The blocks that a formatted text can have, for the server and the web app |
+| `packages/editor-schema` | The blocks that a formatted text can have, for the server, `collab` and the web app |
+| `collab` | The service that joins what people type into a [page](#pages). It has no access to the database |
 | `web` | React app |
 | `ee`, `web/src/ee` | [Paid features](ee/README.md). The core never imports them, except in `cmd/pacetion/ee.go` and `web/src/paid.ts` |
 

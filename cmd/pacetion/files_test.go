@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -286,11 +287,11 @@ func TestFilesInComments(t *testing.T) {
 // unsized hides the size of a content, so that it is sent without a Content-Length.
 type unsized struct{ io.Reader }
 
-// endless counts how much of it was read.
-type endless struct{ read int64 }
+// endless counts how much of it was read. The client may still be reading when it has its answer.
+type endless struct{ read atomic.Int64 }
 
 func (e *endless) Read(p []byte) (int, error) {
-	e.read += int64(len(p))
+	e.read.Add(int64(len(p)))
 	return len(p), nil
 }
 
@@ -327,8 +328,8 @@ func TestTooLargeFiles(t *testing.T) {
 				t.Errorf("answered %d %s", res.StatusCode, raw)
 			}
 		} // Otherwise the server closed the connection while the client was still sending.
-		if body.read > 20*maxFileBytes {
-			t.Errorf("read %d bytes", body.read)
+		if read := body.read.Load(); read > 20*maxFileBytes {
+			t.Errorf("read %d bytes", read)
 		}
 		wantText(t, "files", tm.rafi.files(item), "exact sized")
 		wantStored(t, stored, 2)

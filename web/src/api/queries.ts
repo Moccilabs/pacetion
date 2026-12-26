@@ -1,4 +1,4 @@
-import { type InfiniteData, infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { type InfiniteData, infiniteQueryOptions, keepPreviousData, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Role } from "../roles";
 import { api, ApiError, type Cycle, type Label } from "./client";
@@ -223,6 +223,65 @@ export const overviewQuery = (slug: string, project: string) =>
     },
   });
 
+/** Everything about the pages of a workspace, except their texts. */
+export const pagesKey = (slug: string) => ["workspaces", "pages", slug];
+
+/** The pages of a project, also of an archived one, in the order in which they were made. */
+export const pagesQuery = (slug: string, project: string) =>
+  infiniteQueryOptions({
+    queryKey: [...pagesKey(slug), "list", project],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/pages", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All pages of a project. The first page of the list says how new the tree is. */
+export function useAllProjectPages(slug: string, project: string) {
+  const query = useInfiniteQuery(pagesQuery(slug, project));
+  return { query, ...useAllPages(query) };
+}
+
+export const pageQuery = (slug: string, page: string) =>
+  queryOptions({
+    queryKey: [...pagesKey(slug), "detail", page],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/pages/{page}", { params: { path: { slug, page } }, signal })).data!,
+  });
+
+/** The copy of a page's text for reading, which is there even when nobody can write. */
+export const pageTextQuery = (slug: string, page: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "documents", slug, "page", page],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}", { params: { path: { slug, owner_type: "page", owner_id: page } }, signal })).data!,
+  });
+
+export const docsKey = (slug: string) => ["workspaces", "docs", slug];
+
+/** The pages of all projects, the latest change first. The first part also has what the user opened last. */
+export const docsQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: docsKey(slug),
+    queryFn: async ({ signal, pageParam }) => (await api.GET("/api/v1/workspaces/{slug}/docs", { params: { path: { slug }, query: pageParam ? { cursor: pageParam } : {} }, signal })).data!,
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** What a formatted text belongs to. */
+export type TextOwner = { type: "page" | "work_item"; id: string };
+
+export const referencesKey = (slug: string) => ["workspaces", "references", slug];
+
+/** The names of people and work items that a text only has the IDs of: at most 100 of each. */
+export const referencesQuery = (slug: string, { type, id }: TextOwner, user: string[], item: string[]) =>
+  queryOptions({
+    queryKey: [...referencesKey(slug), type, id, user, item],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}/references", { params: { path: { slug, owner_type: type, owner_id: id }, query: { user, item } }, signal })).data!,
+  });
+
 /** Everything about the cycles of a workspace, or of one project. */
 export const cyclesKey = (slug: string, ...project: [] | [string]) => ["workspaces", "cycles", slug, ...project];
 
@@ -275,7 +334,7 @@ export const viewQuery = (slug: string, project: string, view: string) =>
     queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/views/{view}", { params: { path: { slug, project, view } }, signal })).data!.view,
   });
 
-export type ArchiveTab = "all" | "projects" | "work-items";
+export type ArchiveTab = "all" | "projects" | "work-items" | "pages";
 
 export const archiveKey = (slug: string) => ["workspaces", "archive", slug];
 
@@ -283,7 +342,7 @@ export const archiveQuery = (slug: string, tab: ArchiveTab) =>
   infiniteQueryOptions({
     queryKey: [...archiveKey(slug), tab],
     queryFn: async ({ signal, pageParam }) => {
-      const type = { all: undefined, projects: "project" as const, "work-items": "work_item" as const }[tab];
+      const type = { all: undefined, projects: "project" as const, "work-items": "work_item" as const, pages: "page" as const }[tab];
       const query = { ...(type && { type }), ...(pageParam && { cursor: pageParam }) };
       return (await api.GET("/api/v1/workspaces/{slug}/archive", { params: { path: { slug }, query }, signal })).data!;
     },
@@ -535,6 +594,20 @@ const attachmentsQuery = (slug: string, id: string) =>
 /** All files of a work item, without those in its comments. */
 export const useAttachments = (slug: string, id: string) => useAllPages(useInfiniteQuery(attachmentsQuery(slug, id)));
 
+const pullRequestsQuery = (slug: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: [...workItemKey(slug, id), "pull-requests"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/pull-requests", { params: { path: { slug, item: id }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All pull requests that name a work item, the latest first. */
+export const usePullRequests = (slug: string, id: string) => useAllPages(useInfiniteQuery(pullRequestsQuery(slug, id)));
+
 type NeighborQuery = NonNullable<operations["get-work-item-neighbors"]["parameters"]["query"]>;
 
 /** The place of a work item in a list, and the ones before and after it. */
@@ -642,4 +715,86 @@ export const importProblemsQuery = (slug: string, id: string, version: number) =
     },
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_after,
+  });
+
+export const integrationsKey = (slug: string, ...part: string[]) => ["workspaces", "integrations", slug, ...part];
+
+/** What can be connected, and whether it works. */
+export const integrationsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "all"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/integrations", { params: { path: { slug } }, signal })).data!.items,
+  });
+
+/** The connection with GitHub. The first look makes a draft, which has the address for webhooks. */
+export const gitHubQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "github"),
+    queryFn: async ({ signal }) => {
+      const request = { params: { path: { slug } }, signal };
+      try {
+        return (await api.GET("/api/v1/workspaces/{slug}/integrations/github", request)).data!;
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+        return (await api.PUT("/api/v1/workspaces/{slug}/integrations/github", request)).data!;
+      }
+    },
+    // The repositories come a moment after the connection.
+    refetchInterval: ({ state }) => (state.data?.state === "connected" && !state.data.is_loaded ? 2_000 : false),
+  });
+
+/** The connection with Slack. Without one it is a draft. */
+export const slackQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "slack"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/integrations/slack", { params: { path: { slug } }, signal })).data!,
+    // The members are looked up a moment after the connection.
+    refetchInterval: ({ state }) => (state.data?.state === "connected" && !state.data.is_matched ? 2_000 : false),
+  });
+
+/** Who is in Slack, by name. The list is another one once everybody was looked up. */
+export const slackPeopleQuery = (slug: string, isMatched: boolean) =>
+  infiniteQueryOptions({
+    queryKey: integrationsKey(slug, "slack", "people", isMatched ? "matched" : "waiting"),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 50, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/integrations/slack/people", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+    placeholderData: keepPreviousData,
+  });
+
+const repositoriesQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: integrationsKey(slug, "github", "repositories"),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/integrations/github/repositories", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All repositories that GitHub shares or that have a project, by name. Before the first ones are there, it waits. */
+export const useRepositories = (slug: string, isReady: boolean) => useAllPages(useInfiniteQuery({ ...repositoriesQuery(slug), enabled: isReady }));
+
+/** What pull requests do to work items, for every project that has a repository. */
+export const statusChangesQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "github", "status-changes"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/integrations/github/status-changes", { params: { path: { slug } }, signal })).data!.items,
+  });
+
+/** The webhooks of the last 30 days, the latest first. No event tells of them, so an open page asks. */
+export const deliveriesQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: integrationsKey(slug, "github", "deliveries"),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 20, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/integrations/github/deliveries", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+    refetchInterval: 5_000,
   });

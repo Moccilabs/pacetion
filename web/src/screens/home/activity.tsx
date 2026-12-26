@@ -1,4 +1,4 @@
-import { ArrowRight02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
+import { ArrowRight02Icon, GithubIcon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -9,6 +9,7 @@ import { Badge } from "../../components/badge";
 import { Button, buttonClass } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
+import { actorName } from "../../integrations";
 import { timeAgo } from "../../time";
 import { LoadMore } from "../members/table-parts";
 import { ItemLink } from "../work-item/item-link";
@@ -105,13 +106,17 @@ export function Entries({ slug, userId, show, limit, complete = false }: Entries
 function Entry({ slug, userId, entry, complete }: { slug: string; userId: string; entry: LatestActivity; complete: boolean }) {
   const said = sentenceOf(entry, slug, userId);
   if (!said) return null; // from a newer version
-  const { actor, project } = entry;
+  const { actor, integration, project } = entry;
   return (
     <li className="flex items-center gap-3 border-border py-3.5 not-first:border-t">
-      {actor ? <Avatar id={actor.user_id} name={actor.name} size={32} /> : <span className="size-8 shrink-0 rounded-full bg-muted" />}
+      {actor ? (
+        <Avatar id={actor.user_id} name={actor.name} size={32} />
+      ) : (
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">{integration === "github" && <Icon icon={GithubIcon} />}</span>
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className="text-[14px] leading-[17px] font-medium break-words">
-          {actor ? (actor.user_id === userId ? "You" : actor.name) : "Pacetion"} {said.text}
+          {actor?.user_id === userId ? "You" : actor || integration ? actorName(entry) : "Pacetion"} {said.text}
         </p>
         {complete && entry.excerpt && <p className="line-clamp-2 text-[13px] leading-normal break-words">{entry.excerpt}</p>}
         <p className="truncate text-[12px] text-muted-foreground">

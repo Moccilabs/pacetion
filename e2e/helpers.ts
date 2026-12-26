@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { type AddressInfo, connect } from "node:net";
 import { createServer as createTLSServer } from "node:tls";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 export const password = "correct horse battery";
+/** What the server knows about texts. It refuses to store those of an older editor. */
+export const schemaVersion = (JSON.parse(readFileSync("../packages/editor-schema/schema.json", "utf8")) as { "x-schema-version": number })["x-schema-version"];
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
 
 /** Runs docker compose for the installation under test. In a full run, the log of the app has several megabytes. */

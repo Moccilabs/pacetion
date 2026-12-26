@@ -109,10 +109,10 @@ func TestScope(t *testing.T) {
 	if s := Scope(member, ProjectManage); s.All || !s.Includes(led) || s.Includes(shared) {
 		t.Errorf("scope of a lead = %+v", s)
 	}
-	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: led}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, AttachmentCreate, CycleManage, ViewShare, ProjectManage, WorkItemArchive, AttachmentDelete, ViewManage}) {
+	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: led}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, PageCreate, PageEdit, CommentCreate, AttachmentCreate, CycleManage, ViewShare, ProjectManage, WorkItemArchive, AttachmentDelete, ViewManage}) {
 		t.Errorf("a lead has %v", got)
 	}
-	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: shared}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, AttachmentCreate, CycleManage, ViewShare}) {
+	if got := GrantsIn(member, Resource{WorkspaceID: home, ProjectID: shared}); !slices.Equal(got, []Permission{ProjectView, WorkItemCreate, WorkItemEdit, PageCreate, PageEdit, CommentCreate, AttachmentCreate, CycleManage, ViewShare}) {
 		t.Errorf("a member has %v", got)
 	}
 	for _, actor := range []Actor{{}, {Role: Owner}, {WorkspaceID: home, Role: "root", Projects: []uuid.UUID{shared}}} {

@@ -24,6 +24,7 @@ const start = async (path = "/acme/projects/WEB/work-items") => {
   await waitFor(() => expect(streams).toHaveLength(1));
   return { server, app, stream: streams[0]! };
 };
+const person = (id: string, name: string) => ({ ...member(rafi, "member"), user_id: id, name, email: `${id}@acme.test` });
 const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
 afterEach(() => vi.useRealTimers());
@@ -83,6 +84,38 @@ describe("an open page", () => {
     answer!();
     await screen.findByText("Write the new docs");
     expect(loads).toBe(2);
+  });
+
+  // The click would be lost if the pages that are there were loaded again meanwhile.
+  test("lets the next page of a list arrive first", async () => {
+    const { server, stream } = await start("/acme/settings/members");
+    let answer: (() => void) | undefined;
+    let name = "First";
+    server.on(`GET ${base}/members`, async ({ url }) => {
+      if (!url.searchParams.get("cursor")) return { body: { items: [person("u1", name)], total: 2, next_cursor: "next" } };
+      if (!answer) await new Promise<void>((resolve) => (answer = resolve));
+      return { body: { items: [person("u2", "Second")], total: 2 } };
+    });
+    act(() => stream.send("reset"));
+    const more = await screen.findByRole("button", { name: "Show more" });
+    // Everything is loaded again. The click comes while the page looks whether it may still be here.
+    let checked: (() => void) | undefined;
+    server.on("GET /api/v1/me", async () => {
+      if (!checked) await new Promise<void>((resolve) => (checked = resolve));
+      return { body: server.state.user };
+    });
+    name = "First, renamed";
+    act(() => stream.send("reset"));
+    await waitFor(() => expect(checked).toBeTruthy());
+    await userEvent.click(more);
+    await waitFor(() => expect(answer).toBeTruthy());
+    checked!();
+    await pause(500);
+    expect(screen.queryByText("First, renamed")).toBeNull();
+    answer!();
+    await screen.findByText("Second");
+    await screen.findByText("First, renamed");
+    expect(screen.getByText("Second")).toBeTruthy();
   });
 
   // E02-REQ-24

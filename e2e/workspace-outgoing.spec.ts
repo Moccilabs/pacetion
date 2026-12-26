@@ -5,8 +5,8 @@ runInOrder();
 
 /** What the app asked of other servers since it was created: e2e/outgoing.yaml. */
 const outgoing = () => [...serverLog().matchAll(/^outgoing (?:name|address) (.+)$/gm)].map((match) => match[1]!);
-/** The other container of the installation. Its name also gets here while it restarts. */
-const isOwn = (name: string) => name === "postgres";
+/** The other containers of the installation. Their names also get here while they restart. */
+const isOwn = (name: string) => ["postgres", "collab", "github", "slack"].includes(name);
 
 // E17-REQ-01, INV-3. By its name this is the last file, so it covers what all the others did.
 test("an installation of one's own asks nothing of any other server", async ({ page }) => {

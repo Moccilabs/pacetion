@@ -47,8 +47,25 @@ type documentOutput struct {
 // Path says which text a request is about.
 type Path struct {
 	Slug      string    `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
-	OwnerType string    `path:"owner_type" enum:"work_item" doc:"What the text belongs to. For a work item it is the description."`
-	OwnerID   uuid.UUID `path:"owner_id" doc:"The ID of the work item."`
+	OwnerType string    `path:"owner_type" enum:"work_item,page" doc:"What the text belongs to. For a work item it is the description."`
+	OwnerID   uuid.UUID `path:"owner_id" doc:"The ID of the work item or the page."`
+}
+
+type openDocumentInput struct {
+	Path
+	Body struct {
+		SchemaVersion int `json:"schema_version" minimum:"0" doc:"The version of packages/editor-schema that the editor has."`
+	}
+}
+
+type openDocumentOutput struct {
+	Body openDocumentBody
+}
+
+type openDocumentBody struct {
+	Token string `json:"token" doc:"Opens one connection. It is valid for 5 minutes, and a new connection needs a new one."`
+	Name  string `json:"name" doc:"What the document is called on the WebSocket at /api/v1/collaboration, which speaks the protocol of Hocuspocus."`
+	Mode  string `json:"mode" enum:"read,write" doc:"With read, nothing that the client changes is taken."`
 }
 
 type saveDocumentInput struct {
@@ -80,15 +97,35 @@ func (s *Service) Register(members huma.API) {
 		Summary: "Save a formatted text",
 		Description: "For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the " +
 			"answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` " +
-			"gets 409 with the code `editor_outdated`: load the page again.",
+			"gets 409 with the code `editor_outdated`: load the page again. Whoever has a page open sees the new text at once. While the service " +
+			"for editing together does not work, the text of a page cannot change, and the answer is 503.",
 		// More than the text may have, so that one that is too large gets an answer that says so.
 		MaxBodyBytes: 8 * maxBytes,
-		Errors:       []int{http.StatusForbidden, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity},
+		Errors:       []int{http.StatusForbidden, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
 	}, func(ctx context.Context, in *saveDocumentInput) (*documentOutput, error) {
 		d, err := s.save(ctx, httpapi.CurrentActor(ctx), in.OwnerType, in.OwnerID, input{Version: in.Body.Version, SchemaVersion: in.Body.SchemaVersion, Blocks: in.Body.Content})
 		if err != nil {
 			return nil, err
 		}
 		return &documentOutput{Body: toBody(d)}, nil
+	})
+
+	huma.Register(members, huma.Operation{
+		OperationID: "open-document", Method: http.MethodPost, Path: "/documents/{owner_type}/{owner_id}/open", Tags: tags,
+		Summary: "Open a text for editing it together",
+		Description: "For the text of a page. Work items have none of these. An editor with another `schema_version` than the server gets 409 with the code " +
+			"`editor_outdated`, and one that opens a text of a newer server `document_newer`. The answer is 503 with the code `collaboration_unavailable` while the service " +
+			"for editing together does not work, and with `collaboration_missing` in an installation without it. The text can be read all the same.",
+		Errors: []int{http.StatusConflict, http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
+	}, func(ctx context.Context, in *openDocumentInput) (*openDocumentOutput, error) {
+		opened, err := s.open(ctx, httpapi.CurrentUser(ctx), httpapi.CurrentActor(ctx), in.OwnerType, in.OwnerID, in.Body.SchemaVersion)
+		if err != nil {
+			return nil, err
+		}
+		mode := "read"
+		if opened.Write {
+			mode = "write"
+		}
+		return &openDocumentOutput{Body: openDocumentBody{Token: opened.Token, Name: opened.Name, Mode: mode}}, nil
 	})
 }

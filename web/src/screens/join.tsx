@@ -6,10 +6,11 @@ import { rememberDestination } from "../cloud";
 import { Button, buttonClass } from "../components/button";
 import { Alert } from "../components/feedback";
 import { TextField } from "../components/field";
+import { useSignOut } from "../components/sign-out";
 import { minPasswordLength, required, useFieldErrors } from "../form";
 import type { SSO } from "../paid";
 import { roles } from "../roles";
-import { useSignOut, useStartSession } from "../session";
+import { useStartSession } from "../session";
 import { AuthLayout } from "./auth-layout";
 import { Alternative } from "./sign-in";
 
@@ -218,16 +219,17 @@ function OtherAddress({ invited, user }: { invited: string; user: User }) {
 /** Logging out here stays on the invite, which then offers to create an account or sign in. */
 function OtherAccount({ user }: { user: User }) {
   const router = useRouter();
-  const signOut = useSignOut(() => router.invalidate());
+  const signOut = useSignOut(user, () => router.invalidate());
   return (
     <>
       <p className="text-center text-[13px] break-words text-muted-foreground">
         Signed in as {user.email}.{" "}
-        <button type="button" disabled={signOut.isPending} onClick={() => signOut.mutate()} className="rounded-sm font-medium text-foreground">
+        <button type="button" disabled={signOut.isPending} onClick={signOut.start} className="rounded-sm font-medium text-foreground">
           Log out
         </button>
       </p>
-      {signOut.isError && <Alert title="Couldn't log out">{signOut.error.message}</Alert>}
+      {signOut.error && <Alert title="Couldn't log out">{signOut.error.message}</Alert>}
+      {signOut.question}
     </>
   );
 }

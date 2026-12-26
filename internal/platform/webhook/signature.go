@@ -72,3 +72,27 @@ func checkTime(unix string, now time.Time) error {
 	}
 	return nil
 }
+
+// SignBody returns a signature in the other form that services use, such as GitHub: "sha256=<hex>",
+// the HMAC-SHA256 of the body alone.
+func SignBody(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// CheckBodySignature checks a signature from SignBody. It says nothing about when the report was
+// sent, so an old one can come again: its receiver has to find out what is newer. Errors wrap
+// ErrRefused.
+func CheckBodySignature(secret, signature string, body []byte) error {
+	if secret == "" {
+		return fmt.Errorf("%w: there is no secret to check it with", ErrRefused)
+	}
+	if signature == "" {
+		return fmt.Errorf("%w: it has no signature", ErrRefused)
+	}
+	if !hmac.Equal([]byte(signature), []byte(SignBody(secret, body))) {
+		return fmt.Errorf("%w: the signature is wrong", ErrRefused)
+	}
+	return nil
+}

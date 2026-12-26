@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -25,6 +27,9 @@ func TestLoadAppNamesEveryMissingVariable(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 	for name := range validApp() {
+		if name == "PACETION_INTERNAL_SECRET" {
+			continue // migrate makes one
+		}
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not name %s: %v", name, err)
 		}
@@ -34,6 +39,9 @@ func TestLoadAppNamesEveryMissingVariable(t *testing.T) {
 func TestLoadAppRejectsBadValues(t *testing.T) {
 	for name, tc := range map[string]struct{ key, value string }{
 		"short secret":  {"PACETION_SECRET_KEY", "short"},
+		"short, shared": {"PACETION_INTERNAL_SECRET", "short"},
+		"collab":        {"PACETION_COLLAB_URL", "collab:8081"},
+		"collab path":   {"PACETION_COLLAB_URL", "http://collab:8081/ws"},
 		"no scheme":     {"PACETION_BASE_URL", "pacetion.example.com"},
 		"with path":     {"PACETION_BASE_URL", "https://example.com/pacetion"},
 		"bad log level": {"PACETION_LOG_LEVEL", "loud"},
@@ -44,6 +52,8 @@ func TestLoadAppRejectsBadValues(t *testing.T) {
 		"unclear demo":  {"PACETION_DEMO", "maybe"},
 		"no demos":      {"PACETION_DEMO_MAX_ACTIVE", "0"},
 		"no openings":   {"PACETION_DEMO_PER_ADDRESS", "many"},
+		"bad GitHub":    {"PACETION_GITHUB_API_URL", "ftp://x"},
+		"bad Slack":     {"PACETION_SLACK_API_URL", "https://slack.example/api"},
 		"bad proxy":     {"PACETION_TRUSTED_PROXIES", "proxy"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -276,5 +286,38 @@ func TestLoadCloud(t *testing.T) {
 	m["PACETION_CLERK_API_URL"] = "https://api.clerk.com"
 	if _, err := loadApp(env(m)); err == nil || !strings.Contains(err.Error(), publishable) || !strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), webhook) {
 		t.Errorf("only the address of the API: %v", err)
+	}
+}
+
+// E10-REQ-15: an installation from before the collab service needs no new variable.
+func TestTheInternalSecretComesFromTheVariableOrTheFile(t *testing.T) {
+	m := validApp()
+	if cfg, err := loadApp(env(m)); err != nil || cfg.InternalSecret != m["PACETION_INTERNAL_SECRET"] || cfg.CollabURL != nil || cfg.InternalListenAddr != ":8090" {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+	file := filepath.Join(t.TempDir(), "secret")
+	m["PACETION_INTERNAL_SECRET"], m["PACETION_INTERNAL_SECRET_FILE"], m["PACETION_COLLAB_URL"] = "", file, "http://collab:8081/"
+	if cfg, err := loadApp(env(m)); err != nil || cfg.InternalSecret != "" || cfg.CollabURL.String() != "http://collab:8081" {
+		t.Errorf("without a file: %+v, %v", cfg, err)
+	}
+	secret := strings.Repeat("f", 40)
+	for content, bad := range map[string]bool{secret + "\n": false, "short": true, "": true} {
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := loadApp(env(m))
+		if bad != (err != nil) || !bad && cfg.InternalSecret != secret {
+			t.Errorf("with %q in the file: %q, %v", content, cfg.InternalSecret, err)
+		}
+	}
+
+	// migrate only makes one when the variable has none.
+	m["PACETION_OWNER_DATABASE_URL"] = "postgres://owner@db/pacetion"
+	if cfg, err := loadMigrate(env(m)); err != nil || cfg.SecretFile != file {
+		t.Errorf("migrate makes %q, %v", cfg.SecretFile, err)
+	}
+	m["PACETION_INTERNAL_SECRET"] = secret
+	if cfg, err := loadMigrate(env(m)); err != nil || cfg.SecretFile != "" {
+		t.Errorf("migrate makes %q although the variable is set, %v", cfg.SecretFile, err)
 	}
 }

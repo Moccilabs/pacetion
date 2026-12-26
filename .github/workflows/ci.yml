@@ -31,6 +31,16 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # Some tests run the service for editing together, and the part of the web app that talks to it.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - run: npm ci
+        working-directory: collab
+      - run: npm ci
+        working-directory: web
       - run: rm -rf ee web/src/ee
       - run: go build ./...
       - run: make check-go
@@ -57,6 +67,16 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # Some tests run the service for editing together, and the part of the web app that talks to it.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - run: npm ci
+        working-directory: collab
+      - run: npm ci
+        working-directory: web
       - run: go build -tags ee ./...
       - run: make check-ee
 
@@ -87,10 +107,25 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: "*/package-lock.json"
       - run: npm ci
         working-directory: web
       - run: make check-web check-web-core check-licenses
+
+  # With the Node.js of the image, which runs the service.
+  collab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - run: npm ci
+        working-directory: collab
+      - run: make collab check-collab
 
   # An image like the official one that also accepts test license keys and has a fake payment
   # provider, from empty volumes, in a browser. The two suites below use the official build.
@@ -99,6 +134,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-node@v7
         with:
           node-version: 22

@@ -2,16 +2,19 @@ import {
   Add01Icon,
   Archive01Icon,
   ArrowLeft01Icon,
+  BookOpen01Icon,
   CheckmarkCircle02Icon,
   CubeIcon,
   DashboardSquare01Icon,
   Download01Icon,
+  File02Icon,
   Folder01Icon,
   Home01Icon,
   InboxIcon,
   Logout01Icon,
   Menu01Icon,
   Notification01Icon,
+  Plug01Icon,
   PreferenceHorizontalIcon,
   RefreshIcon,
   Search01Icon,
@@ -34,16 +37,16 @@ import { installationParts, type PaidParts, type WorkspacePages, workspacePages 
 import { can } from "../roles";
 import { PaletteProvider, useOpenPalette } from "../screens/search/provider";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
-import { useSignOut } from "../session";
 import { initials, Picture } from "./avatar";
 import { WorkspaceLogo } from "./brand";
 import { DemoNotice } from "./demo-notice";
 import { Icon, type IconSvgElement } from "./icon";
 import { usePicture } from "./pictures";
+import { useSignOut } from "./sign-out";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "your-work" | "projects" | "inbox" | "archive" | "settings";
+type Section = "home" | "your-work" | "projects" | "inbox" | "archive" | "docs" | "settings";
 
 type ShellProps = {
   user: User;
@@ -56,11 +59,13 @@ type ShellProps = {
   parent?: ReactNode;
   /** Buttons at the right end of the header. */
   actions?: ReactNode;
+  /** Says something about the whole page, below the header. */
+  banner?: ReactNode;
   children: ReactNode;
 };
 
 /** The frame around every page of a workspace. Entries appear once their page exists. */
-export function AppShell({ user, workspace, title, section = "home", project, parent, actions, children }: ShellProps) {
+export function AppShell({ user, workspace, title, section = "home", project, parent, actions, banner, children }: ShellProps) {
   const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
   const parts = installationParts(instance, user);
   const pages = workspacePages(instance, user, workspace);
@@ -75,6 +80,7 @@ export function AppShell({ user, workspace, title, section = "home", project, pa
             {parts && <parts.InstallationNotice workspace={workspace} />}
             <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
             <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
+            {banner}
             <div className="flex min-h-0 flex-1">
               <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
               <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
@@ -128,6 +134,9 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
       </Link>
       <Link to="/$slug/archive" params={{ slug: workspace.slug }} aria-label="Archive" className={railItem(section === "archive")}>
         <Icon icon={Archive01Icon} size={18} />
+      </Link>
+      <Link to="/$slug/docs" params={{ slug: workspace.slug }} aria-label="Docs" className={railItem(section === "docs")}>
+        <Icon icon={BookOpen01Icon} size={18} />
       </Link>
       <Link to={firstSettingsPage(workspace)} params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
         <Icon icon={Settings01Icon} size={18} />
@@ -251,6 +260,7 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
               <SidebarLink to="/$slug/settings/labels" workspace={workspace} icon={Tag01Icon}>
                 Labels
               </SidebarLink>
+              <IntegrationsLink workspace={workspace} />
               <ImportLink workspace={workspace} />
               <PaidLinks workspace={workspace} pages={pages} />
             </div>
@@ -286,6 +296,11 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
             </SidebarLink>
           )}
           {withRail && (
+            <SidebarLink to="/$slug/docs" workspace={workspace} icon={BookOpen01Icon}>
+              Docs
+            </SidebarLink>
+          )}
+          {withRail && (
             <SidebarLink to={firstSettingsPage(workspace)} workspace={workspace} icon={Settings01Icon}>
               Settings
             </SidebarLink>
@@ -300,6 +315,16 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
         </>
       )}
     </nav>
+  );
+}
+
+function IntegrationsLink({ workspace }: { workspace: Workspace }) {
+  const demo = useDemo();
+  if (demo || !can(workspace, "workspace.manage")) return null;
+  return (
+    <SidebarLink to="/$slug/settings/integrations" workspace={workspace} icon={Plug01Icon} withSubpages>
+      Integrations
+    </SidebarLink>
   );
 }
 
@@ -383,7 +408,8 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
   const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
   // Every other page about a project belongs to its work items.
   const matches = useMatchRoute();
-  const inList = !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles", fuzzy: true }) && !matches({ to: "/$slug/projects/$project/views", fuzzy: true });
+  const inPages = matches({ to: "/$slug/projects/$project/pages" }) || matches({ to: "/$slug/pages/$page" });
+  const inList = !inPages && !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles", fuzzy: true }) && !matches({ to: "/$slug/projects/$project/views", fuzzy: true });
   if (projects.length === 0) return null;
   return (
     <div className="mt-3 flex flex-col gap-0.5">
@@ -418,6 +444,10 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
                 <Icon icon={ViewIcon} className="text-success" />
                 Views
               </Link>
+              <Link to="/$slug/projects/$project/pages" params={{ slug: workspace.slug, project: project.identifier }} className={`${projectPage} ${inPages ? "bg-muted font-medium" : ""}`}>
+                <Icon icon={File02Icon} className="text-destructive" />
+                Pages
+              </Link>
             </div>
           )}
         </Fragment>
@@ -435,7 +465,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
+  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | "/$slug/docs" | `/$slug/settings/${"general" | "members" | "labels" | "integrations" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */
@@ -498,7 +528,7 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
   const unread = useUnread(workspace);
   return (
     <nav aria-label="Main" className="flex h-[84px] shrink-0 border-t border-border bg-background px-2 pt-2 pb-7 md:hidden">
-      <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" ? "" : "text-muted-foreground"}`}>
+      <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" || section === "docs" ? "" : "text-muted-foreground"}`}>
         <Icon icon={Home01Icon} size={22} />
         Home
       </Link>
@@ -530,32 +560,35 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
 }
 
 function AccountMenu({ user }: { user: User }) {
-  const signOut = useSignOut();
+  const signOut = useSignOut(user);
   return (
-    <div
-      id={accountMenuId}
-      popover="auto"
-      className="open:animate-menu inset-auto right-2 bottom-[92px] m-0 w-58 rounded-md border border-border bg-card p-1 text-foreground shadow-menu md:top-[120px] md:right-auto md:bottom-auto md:left-[60px]"
-    >
-      <div className="px-2 py-1.5">
-        <p className="truncate text-[13px] font-medium">{user.name}</p>
-        <p className="truncate text-[12px] text-muted-foreground">{user.email}</p>
-      </div>
-      <hr className="-mx-1 my-1 border-border" />
-      <button
-        type="button"
-        disabled={signOut.isPending}
-        onClick={() => signOut.mutate()}
-        className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[13px] text-destructive hover:bg-destructive-muted focus-visible:outline-offset-[-2px]"
+    <>
+      <div
+        id={accountMenuId}
+        popover="auto"
+        className="open:animate-menu inset-auto right-2 bottom-[92px] m-0 w-58 rounded-md border border-border bg-card p-1 text-foreground shadow-menu md:top-[120px] md:right-auto md:bottom-auto md:left-[60px]"
       >
-        <Icon icon={Logout01Icon} />
-        Log out
-      </button>
-      {signOut.isError && (
-        <p role="alert" className="px-2 py-1.5 text-[12px] text-destructive">
-          {signOut.error.message}
-        </p>
-      )}
-    </div>
+        <div className="px-2 py-1.5">
+          <p className="truncate text-[13px] font-medium">{user.name}</p>
+          <p className="truncate text-[12px] text-muted-foreground">{user.email}</p>
+        </div>
+        <hr className="-mx-1 my-1 border-border" />
+        <button
+          type="button"
+          disabled={signOut.isPending}
+          onClick={signOut.start}
+          className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[13px] text-destructive hover:bg-destructive-muted focus-visible:outline-offset-[-2px]"
+        >
+          <Icon icon={Logout01Icon} />
+          Log out
+        </button>
+        {signOut.error && (
+          <p role="alert" className="px-2 py-1.5 text-[12px] text-destructive">
+            {signOut.error.message}
+          </p>
+        )}
+      </div>
+      {signOut.question}
+    </>
   );
 }

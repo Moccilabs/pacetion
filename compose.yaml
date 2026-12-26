@@ -27,11 +27,14 @@ services:
     user: root
     environment:
       PACETION_SECRET_KEY: ${PACETION_SECRET_KEY:-}
+      PACETION_INTERNAL_SECRET: ${PACETION_INTERNAL_SECRET:-}
       PACETION_OWNER_DATABASE_URL: &owner-database postgres://pacetion_owner:${PACETION_DB_OWNER_PASSWORD}@postgres:5432/pacetion?sslmode=disable
       PACETION_DATABASE_URL: &app-database postgres://pacetion_app:${PACETION_DB_APP_PASSWORD:?set it in .env, see README.md}@postgres:5432/pacetion?sslmode=disable
       PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
     volumes:
       - &backups ${PACETION_BACKUP_DIR:-./backups}:/backups
+      # It writes the internal secret there when .env has none.
+      - internal:/run/pacetion
     # Time to put the database back when someone stops an upgrade.
     stop_grace_period: 30m
     depends_on:
@@ -46,6 +49,7 @@ services:
       PACETION_BASE_URL: ${PACETION_BASE_URL:-}
       PACETION_SECRET_KEY: ${PACETION_SECRET_KEY:-}
       PACETION_INTERNAL_SECRET: ${PACETION_INTERNAL_SECRET:-}
+      PACETION_COLLAB_URL: http://collab:8081
       PACETION_DATABASE_URL: *app-database
       PACETION_SMTP_URL: ${PACETION_SMTP_URL:-}
       PACETION_MAIL_FROM: ${PACETION_MAIL_FROM:-}
@@ -66,6 +70,8 @@ services:
       PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
     volumes:
       - data:/var/lib/pacetion
+      - internal:/run/pacetion:ro
+    # Not 8090, where it answers the collab service: that is for nobody else.
     ports:
       - "${PACETION_PORT:-8080}:8080"
     stop_grace_period: 30s
@@ -77,6 +83,39 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  # Joins what people type into a page at the same time. Only the app talks to it, and it has no
+  # access to the database. Without it, everything works except writing pages.
+  collab:
+    image: *image
+    build: .
+    restart: unless-stopped
+    init: true
+    # A version from before pages does not have it. The second line keeps a way back to one.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        [ ! -e /usr/local/lib/pacetion/collab.mjs ] || exec node --max-old-space-size=400 /usr/local/lib/pacetion/collab.mjs
+        echo "this version of Pacetion has no collab service" && exec sleep 2147483647
+    command: []
+    environment:
+      PACETION_INTERNAL_SECRET: ${PACETION_INTERNAL_SECRET:-}
+      PACETION_APP_INTERNAL_URL: http://app:8090
+    volumes:
+      - internal:/run/pacetion:ro
+    mem_limit: 512m
+    # Time to store what people have just typed.
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD-SHELL", "[ ! -e /usr/local/lib/pacetion/collab.mjs ] || wget -q -O /dev/null http://127.0.0.1:8081/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # It stops before the app, which stores the last changes for it.
+    depends_on:
+      app:
+        condition: service_healthy
 
   # Off by default. It makes daily backups when COMPOSE_PROFILES in .env contains "backup".
   # `docker compose run --rm backup <command>` uses it for single backups and restores.
@@ -103,3 +142,5 @@ services:
 volumes:
   postgres:
   data:
+  # The secret of the app and the collab service, and nothing else. `migrate` makes a new one.
+  internal:

@@ -46,6 +46,7 @@ type Hub struct {
 	closed  bool
 
 	listeners map[event.Type][]func() // only written before the start
+	onAccess  []func()                // the same
 
 	stop context.CancelFunc
 	done chan struct{}
@@ -68,6 +69,9 @@ func New(database *pgx.ConnConfig, db *tenancy.DB, log *slog.Logger) *Hub {
 func (h *Hub) On(t event.Type, fn func()) {
 	h.listeners[t] = append(h.listeners[t], fn)
 }
+
+// OnAccess calls fn whenever somebody may have lost access to something, with the same rules as On.
+func (h *Hub) OnAccess(fn func()) { h.onAccess = append(h.onAccess, fn) }
 
 // Start connects in the background, and again whenever the connection breaks.
 func (h *Hub) Start() {
@@ -180,6 +184,12 @@ func (h *Hub) publish(signal event.Signal) {
 			for _, fn := range listeners {
 				fn()
 			}
+		}
+	}
+	// Nobody has other rights after a page was archived, but whoever has it open loses it.
+	if changesAccess(signal.Type) || signal.Type == event.PageArchived {
+		for _, fn := range h.onAccess {
+			fn()
 		}
 	}
 	h.mu.Lock()

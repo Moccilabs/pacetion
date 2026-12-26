@@ -123,9 +123,11 @@ func events(entries []entry) string {
 // E16-REQ-01, E16-REQ-02: one change of every audited kind, made with the API, has its entry with
 // the person, what it is about, and the old and the new value.
 func TestAuditLogHasEveryKind(t *testing.T) {
-	co := startCompany(t, withSMTP)
+	octo, withGitHub := newOcto(t)
+	co := startCompany(t, withSMTP, withGitHub)
 	rafi := co.rafi
 	tm := team{instance: co.instance, rafi: rafi}
+	octo.team = tm
 	rafi.post("/api/v1/workspaces", object{"name": "Beta", "slug": "beta"}).want(t, http.StatusCreated, "")
 	seen := map[string]bool{}
 	since := 0 // entries that an earlier step has looked at
@@ -229,6 +231,15 @@ func TestAuditLogHasEveryKind(t *testing.T) {
 	co.work(t, nil, "integration.export")
 	check("exports", acme, rafiDid+"export.started |  | ", rafiDid+"export.completed |  | project_count: <nil> > 0; work_item_count: <nil> > 0",
 		rafiDid+"export.started |  | ", rafiDid+"export.failed |  | failure: <nil> > internal")
+
+	state := octo.save(t, rafi)
+	rafi.post(gitHub+"/installation", object{"installation_id": installation, "state": state}).want(t, http.StatusOK, "")
+	rafi.put(gitHub+"/app", octo.credentials(rafi.get(gitHub).body["version"])).want(t, http.StatusOK, "")
+	rafi.delete(gitHub).want(t, http.StatusNoContent, "")
+	check("GitHub", acme,
+		rafiDid+"integration.connected | GitHub | provider: <nil> > github; account: <nil> > acme-labs; app_id: <nil> > 123456",
+		rafiDid+"integration.updated | GitHub | app_id: 123456 > 123456; private_key changed; webhook_secret changed",
+		rafiDid+"integration.disconnected | GitHub | provider: github > <nil>; account: acme-labs > <nil>")
 
 	co.connect(t)
 	co.rafi.switchSAML(true, false).want(t, http.StatusOK, "")

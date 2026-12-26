@@ -1,9 +1,10 @@
 import { vi } from "vitest";
-import type { Instance, Invite, Label, LatestActivity, Member, Notification, Session, User, Workspace } from "../api/client";
+import type { Instance, Invite, Label, LatestActivity, Member, Notification, References, Session, User, Workspace } from "../api/client";
 import { answerHome } from "./home";
 import { answerInbox, changed, settings } from "./inbox";
 import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
+import type { FakePage } from "./pages";
 import type { Page } from "./work-item-page";
 import type { FakeView } from "./views";
 import type { FakeWorkItem } from "./work-items";
@@ -80,7 +81,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. `pictures` are those of other people, by their ID. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; views?: FakeView[]; pages?: Record<string, Page>; inbox?: Notification[]; latest?: LatestActivity[]; pictures?: Record<string, string> } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; views?: FakeView[]; pages?: Record<string, Page>; written?: FakePage[]; references?: References; inbox?: Notification[]; latest?: LatestActivity[]; pictures?: Record<string, string> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -95,6 +96,8 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     cycles: initial.cycles ?? [],
     views: initial.views ?? [],
     pages: initial.pages ?? {},
+    written: initial.written ?? [],
+    references: initial.references ?? { people: [], items: [] },
     inbox: initial.inbox ?? [],
     following: {} as Record<string, boolean>,
     latest: initial.latest ?? [],
@@ -251,6 +254,8 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     state,
     calls,
     on: (operation: string, handler: Handler) => void (handlers[operation] = handler),
+    /** Answers as usual again. */
+    off: (operation: string) => void delete handlers[operation],
     /** The query parameters of all requests, as they were sent. */
     asked: (operation: string) => calls.filter((call) => call.operation === operation).map((call) => call.query),
     sent: (operation: string) => calls.filter((call) => call.operation === operation).map((call) => call.body),

@@ -62,7 +62,8 @@ func (quarterHours) Next(now time.Time) time.Time {
 	return now.Truncate(15 * time.Minute).Add(15 * time.Minute)
 }
 
-// Jobs is what the jobs need. Mailer is nil when the installation sends no email.
+// Jobs is what the jobs need. Mailer is nil when the installation sends no email. Slack is asked for
+// anything only once the jobs run.
 type Jobs struct {
 	DB       *tenancy.DB
 	Members  Members
@@ -71,10 +72,11 @@ type Jobs struct {
 	Reader   Reader
 	Links    *Links
 	Mailer   Mailer
+	Slack    Slack
 }
 
 // AddJobs registers the jobs that tell open pages about notifications whose time has come, remind
-// people of what is due, send emails and delete old notifications.
+// people of what is due, send emails and direct messages, and delete old notifications.
 func AddJobs(cfg *river.Config, j Jobs) error {
 	for task, schedule := range map[string]river.PeriodicSchedule{
 		wake: river.PeriodicInterval(wakeInterval), remind: quarterHours{}, cleanup: river.PeriodicInterval(24 * time.Hour),
@@ -86,9 +88,10 @@ func AddJobs(cfg *river.Config, j Jobs) error {
 	return errors.Join(
 		river.AddWorkerSafely(cfg.Workers, &allWorker{db: j.DB, members: j.Members}),
 		river.AddWorkerSafely(cfg.Workers, &upkeepWorker{db: j.DB, reminders: reminders{
-			db: j.DB, teller: teller{j.Members, j.Projects, j.Mailer != nil}, reader: j.Reader,
+			db: j.DB, teller: teller{j.Members, j.Projects, byEmail{j.Mailer != nil}, bySlack{j.Slack}}, reader: j.Reader,
 		}}),
 		river.AddWorkerSafely(cfg.Workers, &emailWorker{Jobs: j}),
+		river.AddWorkerSafely(cfg.Workers, &slackWorker{Jobs: j}),
 	)
 }
 

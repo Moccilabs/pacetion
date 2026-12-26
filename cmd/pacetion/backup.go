@@ -59,10 +59,13 @@ func runMigrate(ctx context.Context, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return backup.Upgrade(ctx, backup.Installation{
-		OwnerDatabaseURL: cfg.OwnerDatabaseURL, DatabaseURL: cfg.DatabaseURL, SecretKey: cfg.SecretKey, BackupDir: cfg.BackupDir,
-		Log: newLogger(stdout, cfg.LogLevel),
-	})
+	log := newLogger(stdout, cfg.LogLevel)
+	if err := backup.Upgrade(ctx, backup.Installation{
+		OwnerDatabaseURL: cfg.OwnerDatabaseURL, DatabaseURL: cfg.DatabaseURL, SecretKey: cfg.SecretKey, BackupDir: cfg.BackupDir, Log: log,
+	}); err != nil || cfg.SecretFile == "" {
+		return err
+	}
+	return makeInternalSecret(cfg.SecretFile, log)
 }
 
 type restoreOptions struct {

@@ -71,6 +71,14 @@ type Imports interface {
 	DeleteImports(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error
 }
 
+// Pages is what this module needs to know about pages.
+type Pages interface {
+	// DeletePages deletes some of the pages of a project for good, and says whether there may be more.
+	DeletePages(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (more bool, err error)
+	// DeleteExpired does the same for pages of any project that were archived long enough ago.
+	DeleteExpired(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) (more bool, err error)
+}
+
 // Service manages projects and labels.
 type Service struct {
 	db      *tenancy.DB
@@ -80,11 +88,12 @@ type Service struct {
 	items   Items
 	cycles  Cycles
 	imports Imports
+	pages   Pages
 }
 
 // New returns the service.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items, cycles Cycles, imports Imports) *Service {
-	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items, cycles: cycles, imports: imports}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items, cycles Cycles, imports Imports, pages Pages) *Service {
+	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items, cycles: cycles, imports: imports, pages: pages}
 }
 
 // Visibility says who sees a project besides the people in it, owners and admins.

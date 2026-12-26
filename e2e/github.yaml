@@ -1,0 +1,13 @@
+# A server that acts as GitHub, because the tests have no internet. e2e/run.sh builds it from
+# cmd/fake-github.
+services:
+  app:
+    environment:
+      PACETION_GITHUB_API_URL: http://github:8090
+  github:
+    image: ${PACETION_IMAGE}
+    dns: 127.0.0.1
+    entrypoint: /opt/tools/fake-github
+    command: []
+    volumes:
+      - ${E2E_TOOLS}:/opt/tools:ro

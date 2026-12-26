@@ -1,12 +1,21 @@
+import { BulbIcon } from "@hugeicons/core-free-icons";
 import { type Block, isLink, type Inline, type StyledText } from "@pacetion/editor-schema";
 import { Fragment, type ReactNode } from "react";
 import { Checkbox } from "../../components/field";
+import { Icon } from "../../components/icon";
+import { embedOf, EmbedNames, embedsIn, EmbedView, type TextPlace } from "../../editor/embeds";
 
 /**
  * A formatted text for reading. It is made of the blocks that this version knows, never of HTML,
  * and needs nothing of the editor.
  */
-export function Blocks({ blocks }: { blocks: Block[] }) {
+export const ReadableText = ({ place, blocks }: { place: TextPlace; blocks: Block[] }) => (
+  <EmbedNames place={place} embeds={embedsIn(blocks)}>
+    <Blocks blocks={blocks} />
+  </EmbedNames>
+);
+
+function Blocks({ blocks }: { blocks: Block[] }) {
   return runs(blocks).map((run) => <Run key={run[0]!.id} blocks={run} />);
 }
 
@@ -22,6 +31,8 @@ function runs(blocks: Block[]): Block[][] {
 }
 
 const isListItem = ({ type }: Block) => type === "bulletListItem" || type === "numberedListItem" || type === "checkListItem";
+
+const inlineOf = ({ content }: Block): Inline[] => (Array.isArray(content) ? content : []);
 
 const list = "flex flex-col gap-2.5 leading-[21px] text-muted-foreground";
 const inside = "mt-2.5 flex flex-col gap-2.5";
@@ -48,7 +59,7 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
           {blocks.map((item) => (
             <li key={item.id}>
               <Checkbox
-                label={<Text content={item.content} />}
+                label={<Text content={inlineOf(item)} />}
                 checked={item.type === "checkListItem" && item.props.checked}
                 disabled
                 className="items-start! text-[14px]! *:first:mt-[2.5px] [&_input]:opacity-100!"
@@ -92,11 +103,59 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
           {children}
         </>
       );
+    case "table": {
+      const { headerRows, headerCols, rows } = block.content;
+      return (
+        <>
+          <div className="overflow-x-auto">
+            <table className="border-collapse text-left">
+              <tbody>
+                {rows.map(({ cells }, row) => (
+                  <tr key={row}>
+                    {cells.map(({ content, props: { colspan, rowspan } }, column) => {
+                      const isHeader = (headerRows && row === 0) || (headerCols && column === 0);
+                      const Cell = isHeader ? "th" : "td";
+                      return (
+                        <Cell key={column} colSpan={colspan} rowSpan={rowspan} className={`h-9 min-w-24 border border-border px-2.5 py-1.5 align-top ${isHeader ? "bg-muted font-semibold" : ""}`}>
+                          <Text content={content} />
+                        </Cell>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {children}
+        </>
+      );
+    }
+    case "callout":
+      return (
+        <>
+          <div className="flex gap-3 rounded-lg border border-warning-border bg-warning-muted px-4 py-3.5 text-[14px] leading-[22px]">
+            <Icon icon={BulbIcon} size={18} className="mt-0.5 text-warning" />
+            <p className="min-w-0 flex-1 text-muted-foreground [&_strong]:text-foreground">
+              <Text content={block.content} />
+            </p>
+          </div>
+          {children}
+        </>
+      );
+    case "image":
+      return (
+        <>
+          <div>
+            <EmbedView embed={{ type: "image", ...block.props }} />
+          </div>
+          {children}
+        </>
+      );
     case "paragraph":
       return (
         <>
           <p className="min-h-[22px]">
-            <Text content={block.content} />
+            <Text content={block.content} isParagraph />
           </p>
           {children}
         </>
@@ -108,7 +167,7 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
 
 const listItem = (item: Block) => (
   <li key={item.id}>
-    <Text content={item.content} />
+    <Text content={inlineOf(item)} />
     {item.children.length > 0 && (
       <div className={inside}>
         <Blocks blocks={item.children} />
@@ -118,10 +177,11 @@ const listItem = (item: Block) => (
 );
 
 /** Parts of a text have nothing but their place. */
-const Text = ({ content }: { content: Inline[] }) => (
+const Text = ({ content, isParagraph = false }: { content: Inline[]; isParagraph?: boolean }) => (
   <span className="whitespace-pre-wrap">
     {content.map((part, n) => {
       if (part.type === "text") return <Fragment key={n}>{styled(part)}</Fragment>;
+      if (part.type !== "link") return <EmbedView key={n} embed={embedOf(part)} isAlone={isParagraph && content.length === 1} />;
       const texts = part.content.map((text, m) => <Fragment key={m}>{styled(text)}</Fragment>);
       return isLink(part.href) ? (
         <a key={n} href={part.href} target="_blank" rel="noopener noreferrer nofollow" className="rounded-[2px] text-info underline underline-offset-2">

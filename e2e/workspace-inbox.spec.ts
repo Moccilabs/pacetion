@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { capture, heading, pacetion, password, runInOrder, secondBrowser, signIn, sql } from "./helpers";
+import { capture, heading, pacetion, password, runInOrder, schemaVersion, secondBrowser, signIn, sql } from "./helpers";
 
 runInOrder();
 
@@ -70,7 +70,7 @@ test("somebody hears of a mention within two seconds, answers it and finishes it
   const empty = await create(writer, "Onboarding empty state", { priority: "medium", due_date: "2026-11-14" });
   await send(writer, "put", `${api}/documents/work_item/${empty.id}`, {
     version: 0,
-    schema_version: 1,
+    schema_version: schemaVersion,
     content: [
       {
         id: "p1",

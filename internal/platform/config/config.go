@@ -3,7 +3,9 @@ package config
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	netmail "net/mail"
 	"net/netip"
@@ -21,10 +23,16 @@ const minSecretLength = 32
 // App configures `serve` and `worker`. It deliberately has no owner database URL:
 // a running app never holds credentials that can change the schema.
 type App struct {
-	BaseURL        *url.URL
-	SecretKey      string
+	BaseURL     *url.URL
+	SecretKey   string
+	DatabaseURL string
+	// CollabURL is where the collab service is. It is nil in an installation without it.
+	CollabURL *url.URL
+	// InternalSecret is what the app and the collab service know. It is empty when neither the
+	// variable nor the file has one, and then the two do not talk to each other.
 	InternalSecret string
-	DatabaseURL    string
+	// InternalListenAddr is where the app answers the collab service. It must not be reachable from outside.
+	InternalListenAddr string
 	// DataDir holds the local files, such as exports of workspaces.
 	DataDir string
 	// MaxFileBytes is the size of the largest file that people can upload.
@@ -37,6 +45,10 @@ type App struct {
 	SMTP *SMTP
 	// PrivateAddresses are the ones that a web address typed in by an admin may lead to.
 	PrivateAddresses []netip.Prefix
+	// GitHubAPI is nil for GitHub itself. Only tests set it, to a server that acts as GitHub.
+	GitHubAPI *url.URL
+	// SlackAPI is the same for Slack.
+	SlackAPI *url.URL
 	// Demo is nil unless this installation is a public demo.
 	Demo *Demo
 	// Cloud is nil unless this is the cloud, where people sign up by themselves with Clerk.
@@ -87,7 +99,10 @@ type Migrate struct {
 	// SecretKey marks the backup before an upgrade, and BackupDir receives it.
 	SecretKey string
 	BackupDir string
-	LogLevel  slog.Level
+	// SecretFile receives the internal secret unless the installation has one already. It is empty
+	// when the variable has it.
+	SecretFile string
+	LogLevel   slog.Level
 }
 
 // Backup configures `backup`.
@@ -137,6 +152,46 @@ func (r *reader) optional(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// internalSecret returns the secret that the app shares with the collab service: from the variable,
+// or from the file that `migrate` has made.
+func (r *reader) internalSecret() string {
+	const name = "PACETION_INTERNAL_SECRET"
+	secret, source := strings.TrimSpace(r.getenv(name)), name
+	if secret == "" {
+		source = r.internalSecretFile()
+		content, err := os.ReadFile(source)
+		if errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
+		if err != nil {
+			r.problems = append(r.problems, "the internal secret cannot be read: "+err.Error())
+			return ""
+		}
+		secret = strings.TrimSpace(string(content))
+	}
+	if len(secret) < minSecretLength {
+		r.problems = append(r.problems, fmt.Sprintf("%s must have at least %d characters", source, minSecretLength))
+	}
+	return secret
+}
+
+func (r *reader) internalSecretFile() string {
+	return r.optional("PACETION_INTERNAL_SECRET_FILE", "/run/pacetion/internal-secret")
+}
+
+func (r *reader) collabURL() *url.URL {
+	v := r.optional("PACETION_COLLAB_URL", "")
+	if v == "" {
+		return nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		r.problems = append(r.problems, "PACETION_COLLAB_URL must look like http://collab:8081, without a path")
+		return nil
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}
 }
 
 func (r *reader) dataDir() string   { return r.optional("PACETION_DATA_DIR", "/var/lib/pacetion") }
@@ -301,6 +356,20 @@ func parsePublishableKey(key string) (host string, live, ok bool) {
 
 var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+$`)
 
+// testServer reads the address of a server that acts as another service.
+func (r *reader) testServer(name string) *url.URL {
+	v := r.optional(name, "")
+	if v == "" {
+		return nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		r.problems = append(r.problems, name+" is only for tests; leave it out")
+		return nil
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}
+}
+
 func (r *reader) count(name string, fallback int) int {
 	n, err := strconv.Atoi(r.optional(name, strconv.Itoa(fallback)))
 	if err != nil || n < 1 || n > 1_000_000 {
@@ -356,7 +425,8 @@ func loadApp(getenv func(string) string) (App, error) {
 	base := r.required("PACETION_BASE_URL")
 	cfg := App{
 		SecretKey:      r.secret("PACETION_SECRET_KEY"),
-		InternalSecret: r.secret("PACETION_INTERNAL_SECRET"),
+		CollabURL:      r.collabURL(),
+		InternalSecret: r.internalSecret(),
 		DatabaseURL:    r.required("PACETION_DATABASE_URL"),
 		DataDir:        r.dataDir(),
 		ListenAddr:     getenv("PACETION_LISTEN_ADDR"),
@@ -366,7 +436,11 @@ func loadApp(getenv func(string) string) (App, error) {
 		S3:             r.s3(),
 		Getenv:         getenv,
 
+		InternalListenAddr: r.optional("PACETION_INTERNAL_LISTEN_ADDR", ":8090"),
+
 		PrivateAddresses: r.addresses("PACETION_ALLOWED_PRIVATE_ADDRESSES"),
+		GitHubAPI:        r.testServer("PACETION_GITHUB_API_URL"),
+		SlackAPI:         r.testServer("PACETION_SLACK_API_URL"),
 	}
 	cfg.Demo = r.demo(cfg.SMTP != nil)
 	cfg.Cloud = r.cloud(cfg.Demo != nil)
@@ -395,6 +469,9 @@ func loadMigrate(getenv func(string) string) (Migrate, error) {
 		SecretKey:        r.secret("PACETION_SECRET_KEY"),
 		BackupDir:        r.backupDir(),
 		LogLevel:         r.logLevel(),
+	}
+	if strings.TrimSpace(getenv("PACETION_INTERNAL_SECRET")) == "" {
+		cfg.SecretFile = r.internalSecretFile()
 	}
 	return cfg, r.err()
 }

@@ -466,7 +466,7 @@ export interface paths {
         };
         /**
          * List what is archived
-         * @description The latest first, for 90 days. These are the work items of projects that the signed-in user may see, and the projects that they may restore. Work items of an archived project are missing: they come back together with it.
+         * @description The latest first, for 90 days. These are the work items and pages of projects that the signed-in user may see, and the projects that they may restore. Work items and pages of an archived project are missing: they come back together with it. So are pages that were archived with the one above them.
          */
         get: operations["list-archive"];
         put?: never;
@@ -545,6 +545,26 @@ export interface paths {
         patch: operations["update-comment"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/docs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the pages of all projects
+         * @description Of all projects that you may see, the latest change first. Archived pages and projects are missing.
+         */
+        get: operations["list-docs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}": {
         parameters: {
             query?: never;
@@ -559,9 +579,49 @@ export interface paths {
         get: operations["get-document"];
         /**
          * Save a formatted text
-         * @description For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` gets 409 with the code `editor_outdated`: load the page again.
+         * @description For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` gets 409 with the code `editor_outdated`: load the page again. Whoever has a page open sees the new text at once. While the service for editing together does not work, the text of a page cannot change, and the answer is 503.
          */
         put: operations["save-document"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a text for editing it together
+         * @description For the text of a page. Work items have none of these. An editor with another `schema_version` than the server gets 409 with the code `editor_outdated`, and one that opens a text of a newer server `document_newer`. The answer is 503 with the code `collaboration_unavailable` while the service for editing together does not work, and with `collaboration_missing` in an installation without it. The text can be read all the same.
+         */
+        post: operations["open-document"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Name the people and work items in a text
+         * @description A text only has the IDs of the people and work items in it. This says what they are called now, as far as you may know. For everyone who sees what the text belongs to.
+         */
+        get: operations["list-references"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -914,6 +974,302 @@ export interface paths {
         patch: operations["update-notification"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List integrations
+         * @description For admins and owners. Every service that can be connected, also those that are not.
+         */
+        get: operations["list-integrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the connection with GitHub
+         * @description For admins and owners. The answer is 404 until somebody has prepared it. It never has a secret in it.
+         */
+        get: operations["get-github"];
+        /**
+         * Prepare the connection with GitHub
+         * @description For admins and owners. Returns the addresses that the GitHub App needs, before there is one. Doing it again changes nothing, also when GitHub is connected.
+         */
+        put: operations["prepare-github"];
+        post?: never;
+        /**
+         * Disconnect GitHub
+         * @description For admins and owners. Deletes the secrets, the log of webhooks and what was decided about the projects. The address for webhooks never works again. Pull requests that are linked already stay on their work items.
+         */
+        delete: operations["disconnect-github"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the GitHub App
+         * @description For admins and owners. The app ID and the private key are checked at GitHub first. If GitHub doesn't answer, nothing is saved, and the answer is 503 with the code `github_unreachable`. Both secrets are stored encrypted. It also replaces the secrets of an app that is connected.
+         */
+        put: operations["save-github-app"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the webhooks from GitHub
+         * @description For admins and owners. Those of the last 30 days, the newest first.
+         */
+        get: operations["list-github-deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/deliveries/{delivery}/process": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Process a webhook again
+         * @description For admins and owners. Only for one that failed. What it has changed already does not change twice.
+         */
+        post: operations["process-github-delivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/installation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish the connection with GitHub
+         * @description For the person who saved the app, within an hour, when GitHub has sent them back. A state from another session or workspace is refused with 403. The repositories are loaded in the background.
+         */
+        post: operations["finish-github-installation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the repositories of the GitHub App
+         * @description For admins and owners. In the order of their names.
+         */
+        get: operations["list-github-repositories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/repositories/{repository}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Choose the project of a repository
+         * @description For admins and owners. From now on, pull requests of the repository can name the work items of this project, and of no other one. Links that are there already stay.
+         */
+        patch: operations["set-github-repository-project"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/status-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what pull requests do to work items
+         * @description For admins and owners. One entry for each project that a repository belongs to.
+         */
+        get: operations["list-github-status-changes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/status-changes/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Choose what pull requests do to work items
+         * @description For admins and owners. Only for work items that a pull request completes with Fixes, Closes or Resolves. A work item whose status counts as done never gets another one. What is missing in the request stays as it is.
+         */
+        patch: operations["set-github-status-changes"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the connection with Slack
+         * @description For admins and owners. Without a connection, the state is `draft`. The answer never has the token in it.
+         */
+        get: operations["get-slack"];
+        /**
+         * Connect Slack
+         * @description For admins and owners. The token and its permissions are checked at Slack first. If Slack doesn't answer, nothing is saved, and the answer is 503 with the code `slack_unreachable`. The token is stored encrypted. It also replaces the token of a connection. Members are then looked up in the background.
+         */
+        put: operations["save-slack-token"];
+        post?: never;
+        /**
+         * Disconnect Slack
+         * @description For admins and owners. Deletes the token, and who the members are in Slack. Messages that wait are not sent.
+         */
+        delete: operations["disconnect-slack"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/slack/match": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look all members up at Slack again
+         * @description For admins and owners. It happens in the background, once a day by itself, and at once for new members. When Slack accepts a token again that it had refused, this connects it again. `is_matched` is true again when it is done.
+         */
+        post: operations["match-slack-people"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/slack/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List who is in Slack
+         * @description For admins and owners. All members in the order of their names. People are found by their email address.
+         */
+        get: operations["list-slack-people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/slack/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message to yourself
+         * @description For admins and owners. When Slack knows nobody with your address, the answer is 409 with the code `slack_not_matched`.
+         */
+        post: operations["send-slack-test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/invites": {
         parameters: {
             query?: never;
@@ -1173,6 +1529,174 @@ export interface paths {
          * @description Send only what changes. What is off is not made any more; what is in the inbox already stays there.
          */
         patch: operations["update-notification-settings"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/page-files/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an image of a page
+         * @description For everyone who sees a page that has it.
+         */
+        get: operations["download-page-file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a page
+         * @description Its text is the document with the owner type `page` and the ID of the page.
+         */
+        get: operations["get-page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the title of a page
+         * @description For everyone who sees the project. An outdated version gets 409 with the code `version_conflict`, unless the title is the same already; `current` is the page as it is now. In an archived project the answer is 409 with the code `project_archived`.
+         */
+        patch: operations["update-page"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/pages/{page}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a page and everything below it
+         * @description For everyone who sees the project. All these pages are out of reach at once, also for people who have one open. For 90 days, restore-page brings them back together. After that they are deleted for good. In an archived project the answer is 409 with the code `project_archived`.
+         */
+        post: operations["archive-page"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/pages/{page}/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep a page at hand
+         * @description It stands on top of your own list. Nobody else sees that.
+         */
+        put: operations["add-page-favorite"];
+        post?: never;
+        /**
+         * Stop keeping a page at hand
+         * @description It stays where it is in the project.
+         */
+        delete: operations["remove-page-favorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/pages/{page}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload an image for the text of a page
+         * @description For everyone who sees the project. The body is the PNG, JPEG, GIF or WebP image itself; for anything else the answer is 422. Nobody sees it before the text has a block with its ID. get-instance says how large it may be; a larger one gets 413 with the code `file_too_large`. Other codes are `disk_full`, `storage_unavailable` and `upload_interrupted`.
+         */
+        post: operations["create-page-file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/pages/{page}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a page in its project
+         * @description For everyone who sees the project. The pages below it go along. It cannot go below itself, below a page inside it, into another project or deeper than 8 levels: that is a 422. If somebody else has moved it since `tree_version`, or something else so that it would now be inside itself, the answer is 409 with the code `version_conflict`; with the code `place_gone`, the page at the new place is not there any more. In an archived project the answer is 409 with the code `project_archived`.
+         */
+        post: operations["move-page"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/pages/{page}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring an archived page back
+         * @description For everyone who sees the project, and only for a page that somebody archived themselves: everything that was archived together with it comes back, too. It goes to the top of the project when the page that it was below is gone or still archived. In an archived project the answer is 409 with the code `project_archived`.
+         */
+        post: operations["restore-page"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/pages/{page}/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that you have opened a page
+         * @description list-docs has the pages that you opened last on top. Nobody else sees that. It is kept to the minute.
+         */
+        post: operations["visit-page"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/workspaces/{slug}/pictures": {
@@ -1470,6 +1994,30 @@ export interface paths {
         get: operations["get-project-overview"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the pages of a project
+         * @description For everyone who sees the project, also while it is archived.
+         */
+        get: operations["list-pages"];
+        put?: never;
+        /**
+         * Add a page
+         * @description For everyone who sees the project. The page has no text yet: open its document to write one. Pages can be 8 levels deep. In an archived project the answer is 409 with the code `project_archived`.
+         */
+        post: operations["create-page"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2003,6 +2551,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/{item}/pull-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the pull requests that name a work item
+         * @description For everyone who sees the work item. The last changed first.
+         */
+        get: operations["list-work-item-pull-requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/work-items/{item}/subscription": {
         parameters: {
             query?: never;
@@ -2103,6 +2671,11 @@ export interface components {
             /** @description Whether an import did it. */
             imported?: boolean;
             /**
+             * @description The service that did it, when no person did.
+             * @enum {string}
+             */
+            integration?: "github";
+            /**
              * @description comment, or the type of an event. Clients leave out types they do not know.
              * @example work_item.updated
              */
@@ -2139,6 +2712,9 @@ export interface components {
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
+        AllStatusChangesOutputBody: {
+            items: components["schemas"]["StatusChangesBody"][];
+        };
         ArchiveBody: {
             /** @description The name of the workspace, as confirmation. */
             name: string;
@@ -2147,6 +2723,11 @@ export interface components {
             items: components["schemas"]["ArchivedItemBody"][];
             /** @description Missing on the last page. */
             next_cursor?: string;
+            /**
+             * Format: int64
+             * @description The same for pages. Those that were archived with another page do not count.
+             */
+            page_total: number;
             /**
              * Format: int64
              * @description How many archived projects the signed-in user sees, whatever the type.
@@ -2166,7 +2747,7 @@ export interface components {
             /** @description Whether the signed-in user may restore it. */
             can_restore: boolean;
             /**
-             * @description The code of a work item, or the identifier of a project.
+             * @description The code of a work item, or the identifier of a project. For a page, it is the identifier of its project.
              * @example WEB-12
              */
             code: string;
@@ -2176,10 +2757,17 @@ export interface components {
              */
             deleted_at: string;
             id: string;
-            /** @description The title of a work item, or the name of a project. */
+            /** @description The title of a work item or a page, or the name of a project. That of a page can be empty. */
             title: string;
             /** @enum {string} */
-            type: "project" | "work_item";
+            type: "project" | "work_item" | "page";
+        };
+        ArchivedPagesOutputBody: {
+            /**
+             * Format: int64
+             * @description How many pages are archived now: this one and those below it.
+             */
+            count: number;
         };
         AssignedNumberBody: {
             /**
@@ -2215,6 +2803,10 @@ export interface components {
             items: components["schemas"]["ListedAttachmentBody"][];
             /** @description Missing on the last page. */
             next_cursor?: string;
+        };
+        AuthorBody: {
+            name: string;
+            user_id: string;
         };
         BurndownBody: {
             /** @description Every day of the cycle. */
@@ -2253,10 +2845,21 @@ export interface components {
             /** @description The earlier cycle. */
             from: components["schemas"]["CycleRefBody"];
         };
+        ChangePageInputBody: {
+            /** @description Can be empty. */
+            title: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the title has changed since then, the answer is 409.
+             */
+            version: number;
+        };
         ChangeSettingsInputBody: {
             /** @description Turns all emails off or on, and leaves the choices for each kind as they are. */
             email_enabled?: boolean;
             kinds?: components["schemas"]["KindChangeBody"][];
+            /** @description The same for direct messages in Slack. */
+            slack_enabled?: boolean;
         };
         ChangeViewInputBody: {
             name?: string;
@@ -2328,11 +2931,59 @@ export interface components {
             /** @description The cycle that they are in now. Missing when they are in none. */
             moved_to?: components["schemas"]["CycleTargetBody"];
         };
+        ConnectionBody: {
+            /**
+             * @description The account at GitHub that shares its repositories. Empty until it is connected.
+             * @example acme-labs
+             */
+            account: string;
+            /** @description Empty until it is saved. */
+            app_id: string;
+            /** Format: date-time */
+            connected_at?: string;
+            /** @description A name. Empty until it is connected, and when the account is gone. */
+            connected_by: string;
+            /** @description Another one after somebody has disconnected and connected again. Send it along when you save the app. */
+            connection_id: string;
+            /** @description The page at GitHub to share more repositories or fewer. Empty until it is connected. */
+            installation_url: string;
+            /** @description Whether the repositories were loaded at least once. */
+            is_loaded: boolean;
+            /**
+             * @description secrets_unreadable: this server has another PACETION_SECRET_KEY than when they were saved. credentials_refused: GitHub no longer accepts the private key. installation_gone: the app was uninstalled or suspended.
+             * @enum {string}
+             */
+            problem?: "secrets_unreadable" | "credentials_refused" | "installation_gone";
+            /**
+             * @description Whether the private key and the webhook secret are saved. Nobody can read them again.
+             * @enum {string}
+             */
+            secrets: "missing" | "saved";
+            /** @description Where GitHub has to send people after they installed the app. */
+            setup_url: string;
+            /**
+             * @description A draft only has an address for webhooks. reconnect: it no longer works, and problem says why.
+             * @enum {string}
+             */
+            state: "draft" | "connected" | "reconnect";
+            /**
+             * Format: int32
+             * @description Send it along when you save the app.
+             */
+            version: number;
+            /** @description Where GitHub has to send webhooks. It stays the same until the connection is deleted. */
+            webhook_url: string;
+        };
         CreateCommentInputBody: {
             /** @description Files that the signed-in user has uploaded for this work item with draft=true. Upload them again when the answer is 422. */
             attachment_ids?: string[];
             /** @description Plain text. Write <@ID of a person> to mention someone who can see the project. */
             body: string;
+        };
+        CreatePageInputBody: {
+            /** @description The page that the new one is below. It comes after those that are there already. */
+            parent_id?: string;
+            title?: string;
         };
         CreateViewInputBody: {
             name: string;
@@ -2472,12 +3123,71 @@ export interface components {
             id: string;
             name: string;
         };
+        DeliveriesOutputBody: {
+            items: components["schemas"]["DeliveryBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        DeliveryBody: {
+            /** @description The work items that the outcome is about, with their codes at that time. */
+            codes: string[];
+            /** @example pull_request.closed */
+            event: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description The number of the pull request.
+             */
+            number?: number;
+            /**
+             * @description What became of it, once it is done. none: no work item is named. no_project: the repository belongs to no project. outdated: something newer had arrived before.
+             * @enum {string}
+             */
+            outcome?: "completed" | "moved" | "linked" | "none" | "no_project" | "outdated" | "repositories";
+            /** Format: date-time */
+            received_at: string;
+            /**
+             * @description Only for a pull request.
+             * @example acme-labs/web
+             */
+            repository?: string;
+            /** @enum {string} */
+            state: "waiting" | "done" | "failed";
+        };
         DemoBody: {
             /**
              * Format: date-time
              * @description When the workspace is deleted, with everything in it.
              */
             expires_at: string;
+        };
+        DocBody: {
+            /** @description Who created it. Missing when the account is gone. */
+            author?: components["schemas"]["PersonBody"];
+            /**
+             * Format: date-time
+             * @description The last change of the title or the text.
+             */
+            edited_at: string;
+            id: string;
+            project: components["schemas"]["DocProjectBody"];
+            /** @description Empty until somebody writes one. */
+            title: string;
+        };
+        DocListBody: {
+            items: components["schemas"]["DocBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /** @description What you opened last, the latest first. Nobody else sees that. Empty on all pages but the first. */
+            recent: components["schemas"]["RecentDocBody"][];
+            /** Format: int64 */
+            total: number;
+        };
+        DocProjectBody: {
+            id: string;
+            /** @example WEB */
+            identifier: string;
+            name: string;
         };
         DocumentBody: {
             /** @description BlockNote blocks, as packages/editor-schema/schema.json describes them. */
@@ -2826,6 +3536,12 @@ export interface components {
             /** Format: int64 */
             unread: number;
         };
+        InstallInputBody: {
+            /** Format: int64 */
+            installation_id: number;
+            /** @description As GitHub sent it back. Only missing when an installation that is connected already was changed. */
+            state?: string;
+        };
         InstanceBody: {
             /** @description Only in the cloud, where people sign up and sign in with Clerk. */
             clerk?: components["schemas"]["ClerkBody"];
@@ -2843,6 +3559,21 @@ export interface components {
             setup_required: boolean;
             /** @example 0.1.0 */
             version: string;
+        };
+        IntegrationBody: {
+            /**
+             * @description Clients ignore services that they do not know.
+             * @enum {string}
+             */
+            provider: "github" | "slack";
+            /**
+             * @description draft: not connected. reconnect: it no longer works, and somebody has to connect it again.
+             * @enum {string}
+             */
+            state: "draft" | "connected" | "reconnect";
+        };
+        IntegrationsOutputBody: {
+            items: components["schemas"]["IntegrationBody"][];
         };
         InvitationBody: {
             /** @description The invited address. Missing for a join link. */
@@ -2920,6 +3651,7 @@ export interface components {
             in_app?: boolean;
             /** @enum {string} */
             kind: "mention" | "assignment" | "status" | "comment" | "due_date" | "cycle";
+            slack?: boolean;
         };
         KindSettingsBody: {
             /** @description Whether these are sent by email when they stay unread. Missing when the installation sends no email. */
@@ -2931,6 +3663,8 @@ export interface components {
              * @enum {string}
              */
             kind: "mention" | "assignment" | "status" | "comment" | "due_date" | "cycle";
+            /** @description Whether these arrive as a direct message in Slack. Missing when the workspace has not connected Slack. */
+            slack?: boolean;
         };
         LabelBody: {
             /**
@@ -3012,6 +3746,11 @@ export interface components {
             /** @description Only for attachment.added and attachment.removed: what the file is or was called. */
             file_name?: string;
             id: string;
+            /**
+             * @description The service that did it, when no person did.
+             * @enum {string}
+             */
+            integration?: "github";
             /** @description The sub-task or the linked work item that it is about. */
             other?: components["schemas"]["NamedWorkItemBody"];
             project: components["schemas"]["ItemProjectBody"];
@@ -3154,6 +3893,22 @@ export interface components {
             /** @example WEB */
             identifier: string;
             name: string;
+        };
+        ListedPageBody: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Whether you keep it at hand. Nobody else sees that. */
+            favorite: boolean;
+            id: string;
+            /** @description The page that this one is below. Missing at the top of the project. */
+            parent_id?: string;
+            /**
+             * @description The order among the pages below the same one. Compare it byte by byte, and then the IDs.
+             * @example a0
+             */
+            position: string;
+            /** @description Empty until somebody writes one. */
+            title: string;
         };
         ListedViewBody: {
             /** @description Missing when the account is gone. */
@@ -3315,6 +4070,19 @@ export interface components {
              */
             version: number;
         };
+        MovePageInputBody: {
+            /** @description The page below the same one that it comes after. Without it, it goes to the end. */
+            after_id?: string;
+            /** @description Puts it before all others there. */
+            first?: boolean;
+            /** @description The page that this one goes below. Without it, it goes to the top of the project. */
+            parent_id?: string;
+            /**
+             * Format: int64
+             * @description The one of list-pages that the move is based on.
+             */
+            tree_version: number;
+        };
         NamedStatusBody: {
             /** @enum {string} */
             category: "open" | "in_progress" | "done";
@@ -3473,7 +4241,7 @@ export interface components {
              * @description When it arrived, or came back after a snooze.
              */
             at: string;
-            /** @description For the reasons mention and comment. Missing when the comment is deleted. */
+            /** @description For the reasons mention and comment. Missing when the comment is deleted, and for a page. */
             comment?: components["schemas"]["NotifiedCommentBody"];
             /** @description Only for the reason cycle. */
             cycle?: components["schemas"]["NotifiedCycleBody"];
@@ -3485,6 +4253,13 @@ export interface components {
              */
             due_date?: string;
             id: string;
+            /**
+             * @description The service that did it, when no person did.
+             * @enum {string}
+             */
+            integration?: "github";
+            /** @description The page that somebody is mentioned in, for the reason mention. */
+            page?: components["schemas"]["NotifiedPageBody"];
             read: boolean;
             /**
              * @description The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle.
@@ -3498,7 +4273,7 @@ export interface components {
             snoozed_until?: string;
             /** @description For the reason status. Missing when the work item is deleted. */
             status?: components["schemas"]["NotifiedStatusBody"];
-            /** @description Missing only for the reason cycle. */
+            /** @description Missing for the reason cycle, and for the reason mention when there is a page. */
             work_item?: components["schemas"]["NotifiedItemBody"];
         };
         NotificationSettingsBody: {
@@ -3506,6 +4281,8 @@ export interface components {
             email?: components["schemas"]["EmailSettingsBody"];
             /** @description In the order in which to show them. Clients ignore kinds that they do not know. */
             kinds: components["schemas"]["KindSettingsBody"][];
+            /** @description Missing when the workspace has not connected Slack. */
+            slack?: components["schemas"]["SlackSettingsBody"];
         };
         NotifiedCommentBody: {
             /** @description How the comment begins, on one line and with the names of the people in it. */
@@ -3551,6 +4328,21 @@ export interface components {
             /** @description Empty when it is deleted. */
             title: string;
         };
+        NotifiedPageBody: {
+            id: string;
+            /**
+             * @description The identifier of its project.
+             * @example WEB
+             */
+            project: string;
+            /**
+             * @description An archived page can be restored, a deleted one is gone for good.
+             * @enum {string}
+             */
+            state: "open" | "archived" | "deleted";
+            /** @description Empty when it has none, or when it is not known any more. */
+            title: string;
+        };
         NotifiedStatusBody: {
             /** @description Whether the work item was completed. */
             completed: boolean;
@@ -3566,6 +4358,24 @@ export interface components {
              */
             timezone?: string;
         };
+        OpenDocumentBody: {
+            /**
+             * @description With read, nothing that the client changes is taken.
+             * @enum {string}
+             */
+            mode: "read" | "write";
+            /** @description What the document is called on the WebSocket at /api/v1/collaboration, which speaks the protocol of Hocuspocus. */
+            name: string;
+            /** @description Opens one connection. It is valid for 5 minutes, and a new connection needs a new one. */
+            token: string;
+        };
+        OpenDocumentInputBody: {
+            /**
+             * Format: int64
+             * @description The version of packages/editor-schema that the editor has.
+             */
+            schema_version: number;
+        };
         OpenedBody: {
             /**
              * Format: date-time
@@ -3579,6 +4389,75 @@ export interface components {
             project: string;
             /** @example acme-k3v7q2mzp4xw6tya */
             workspace_slug: string;
+        };
+        PageBody: {
+            /** @description Whether you may change the title and the text. */
+            can_edit: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Missing when the account is gone. */
+            created_by?: components["schemas"]["AuthorBody"];
+            /**
+             * Format: date-time
+             * @description The last change of the title or the text.
+             */
+            edited_at: string;
+            /** @description Missing when the account is gone. */
+            edited_by?: components["schemas"]["AuthorBody"];
+            /** @description Whether you keep it at hand. Nobody else sees that. */
+            favorite: boolean;
+            id: string;
+            /** @description The page that this one is below. Missing at the top of the project. */
+            parent_id?: string;
+            project: components["schemas"]["PageProjectBody"];
+            /** @description Empty until somebody writes one. Clients then show Untitled. */
+            title: string;
+            /**
+             * Format: int32
+             * @description Counts the changes of the title. Send it along when you change that.
+             */
+            version: number;
+        };
+        PageFileBody: {
+            /** @description What the block of the image in the text has as its file. */
+            id: string;
+            /** @example empty-state.png */
+            name: string;
+            /**
+             * Format: int64
+             * @description In bytes.
+             */
+            size: number;
+        };
+        PageListBody: {
+            /**
+             * Format: int64
+             * @description How many pages can be restored, each with what is below it.
+             */
+            archived: number;
+            /** @description Whether you may add pages. */
+            can_create: boolean;
+            /** @description In the order in which they were made. parent_id and position say where they are, so load all of them for the tree. */
+            items: components["schemas"]["ListedPageBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            project: components["schemas"]["PageProjectBody"];
+            /**
+             * Format: int64
+             * @description Grows with every move. Send the one of the first page along when you move something.
+             */
+            tree_version: number;
+        };
+        PageProjectBody: {
+            /**
+             * Format: date-time
+             * @description Set while the project is archived. Then its pages can only be read.
+             */
+            archived_at?: string;
+            id: string;
+            /** @example WEB */
+            identifier: string;
+            name: string;
         };
         PasswordChangeBody: {
             current_password: string;
@@ -3794,12 +4673,80 @@ export interface components {
              */
             total: number;
         };
+        PullRequestBody: {
+            /**
+             * @description A login at GitHub. Empty when that account is gone.
+             * @example priya
+             */
+            author: string;
+            /** @description Whether merging it into the main branch completes the work item. */
+            completes: boolean;
+            id: string;
+            /**
+             * Format: int32
+             * @example 412
+             */
+            number: number;
+            /** @example acme-labs/web */
+            repository: string;
+            /** @enum {string} */
+            state: "open" | "merged" | "closed";
+            title: string;
+            /**
+             * Format: date-time
+             * @description When it changed at GitHub.
+             */
+            updated_at: string;
+            /** @description Its page at GitHub. */
+            url: string;
+        };
+        PullRequestsBody: {
+            items: components["schemas"]["PullRequestBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
         ReadInboxInputBody: {
             /**
              * Format: date-time
              * @description newest_at of the counts that the page shows. What arrived later stays unread.
              */
             until: string;
+        };
+        RecentDocBody: {
+            id: string;
+            /**
+             * Format: date-time
+             * @description To the minute.
+             */
+            opened_at: string;
+            project: components["schemas"]["DocProjectBody"];
+            /** @description Empty until somebody writes one. */
+            title: string;
+        };
+        ReferencesBody: {
+            /** @description Those that you may not see are missing, and so are deleted ones: nobody can tell which it is. */
+            items: components["schemas"]["ReferredItemBody"][];
+            /** @description Those who are not in the workspace are missing, unless they were mentioned here before they left. */
+            people: components["schemas"]["ReferredPersonBody"][];
+        };
+        ReferredItemBody: {
+            archived: boolean;
+            assignee?: components["schemas"]["PersonBody"];
+            /** @example API-3 */
+            code: string;
+            id: string;
+            /** @enum {string} */
+            status_category: "open" | "in_progress" | "done";
+            /** @enum {string} */
+            status_color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            status_name: string;
+            title: string;
+        };
+        ReferredPersonBody: {
+            /** @description Whether they see the text now. If not, a mention of them is only words. */
+            has_access: boolean;
+            name: string;
+            user_id: string;
         };
         RegisterBody: {
             /** @description Needed with a join link. An invite already has an address, and no other one is accepted. */
@@ -3808,6 +4755,32 @@ export interface components {
             password: string;
             /** @description The last part of an invite or join link. Without it, sign-up is closed. */
             token?: string;
+        };
+        RepositoriesOutputBody: {
+            items: components["schemas"]["RepositoryBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        RepositoryBody: {
+            /** @example main */
+            default_branch: string;
+            /** @example acme-labs/web */
+            full_name: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description How many work items its pull requests have named.
+             */
+            linked_item_count: number;
+            /** @description Pull requests can name the work items of this project. Missing: of none. */
+            project_id?: string;
+            /** @description False when GitHub no longer shares it. Links that are there already stay. */
+            shared: boolean;
+            /**
+             * Format: int32
+             * @description Send it along when you choose another project.
+             */
+            version: number;
         };
         ResetBody: Record<string, never>;
         ResetPasswordBody: {
@@ -3839,6 +4812,20 @@ export interface components {
             /** @description The start of the value, or empty. */
             value: string;
         };
+        SaveAppInputBody: {
+            /** @example 123456 */
+            app_id: string;
+            /** @description The connection that you have seen. With it, one that somebody has made since then is not changed. */
+            connection_id?: string;
+            /** @description The content of the .pem file that GitHub makes. */
+            private_key: string;
+            /**
+             * Format: int32
+             * @description The version of the connection that you have seen.
+             */
+            version: number;
+            webhook_secret: string;
+        };
         SaveDocumentInputBody: {
             /** @description The whole text: BlockNote blocks, as packages/editor-schema/schema.json describes them, up to 1 MB. */
             content: unknown[];
@@ -3852,6 +4839,25 @@ export interface components {
              * @description The version that the text is based on.
              */
             version: number;
+        };
+        SaveTokenInputBody: {
+            /**
+             * @description The Bot User OAuth Token of the app.
+             * @example xoxb-…
+             */
+            bot_token: string;
+            /** @description The connection that you have seen. With it, one that somebody has made since then is not changed. */
+            connection_id?: string;
+            /**
+             * Format: int32
+             * @description The version of the connection that you have seen.
+             */
+            version: number;
+        };
+        SavedAppOutputBody: {
+            connection: components["schemas"]["ConnectionBody"];
+            /** @description Open it next: GitHub asks which repositories to share. Missing when the app is installed already. */
+            install_url?: string;
         };
         ScopeChangesBody: {
             /**
@@ -3888,6 +4894,28 @@ export interface components {
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
+        SetProjectInputBody: {
+            /** @description null for no project. */
+            project_id: string | null;
+            /**
+             * Format: int32
+             * @description The version that you have seen.
+             */
+            version: number;
+        };
+        SetStatusChangesInputBody: {
+            /** @description null for no change. */
+            closed_status_id?: string | null;
+            /** @description One that counts as done, or null for the first of these. */
+            merged_status_id?: string | null;
+            /** @description null for no change. */
+            opened_status_id?: string | null;
+            /**
+             * Format: int32
+             * @description The version that you have seen.
+             */
+            version: number;
+        };
         SettingsChangeBody: {
             /** @description Empty removes it. */
             description?: string;
@@ -3921,17 +4949,78 @@ export interface components {
             percent: number;
         };
         SignalBody: {
-            /** @description The ID of the event. inbox.changed and subscription.changed have one of their own. */
+            /** @description The ID of the event. inbox.changed, subscription.changed and favorites.changed have one of their own. */
             id: string;
             /** @description Missing for what belongs to no project. */
             project_id?: string;
-            /** @description The work item, project, person and so on that it is about. inbox.changed and subscription.changed are only sent to the person they are about. */
+            /** @description The work item, project, person and so on that it is about. inbox.changed, subscription.changed and favorites.changed are only sent to the person they are about. */
             subject_id: string;
             /**
              * @description What happened. Clients ignore names they do not know.
              * @example work_item.updated
              */
             type: string;
+        };
+        SlackBody: {
+            /**
+             * @description Empty until it is connected.
+             * @example acme.slack.com
+             */
+            account: string;
+            /** Format: date-time */
+            connected_at?: string;
+            /** @description A name. Empty until it is connected, and when the account is gone. */
+            connected_by: string;
+            /** @description Another one after somebody has disconnected and connected again. Send it along when you save a token. Missing until the first one. */
+            connection_id?: string;
+            /** @description False while the members are looked up at Slack. */
+            is_matched: boolean;
+            /**
+             * @description secrets_unreadable: this server has another PACETION_SECRET_KEY than when the token was saved. token_refused: Slack no longer accepts the token. permission_missing: the app has lost a permission.
+             * @enum {string}
+             */
+            problem?: "secrets_unreadable" | "token_refused" | "permission_missing";
+            /**
+             * Format: date-time
+             * @description Since when nobody gets a message. Missing when nobody knows.
+             */
+            problem_since?: string;
+            /**
+             * @description draft: not connected. reconnect: it no longer works, and problem says why.
+             * @enum {string}
+             */
+            state: "draft" | "connected" | "reconnect";
+            /**
+             * Format: int32
+             * @description Send it along when you save a token. 0 until the first one.
+             */
+            version: number;
+        };
+        SlackPeopleOutputBody: {
+            items: components["schemas"]["SlackPersonBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        SlackPersonBody: {
+            email: string;
+            name: string;
+            /**
+             * @description waiting: not looked up yet. missing: Slack knows nobody with this address, so they get nothing there.
+             * @enum {string}
+             */
+            state: "waiting" | "matched" | "missing";
+            user_id: string;
+        };
+        SlackSettingsBody: {
+            /**
+             * @description The Slack workspace that the messages come from.
+             * @example acme.slack.com
+             */
+            account: string;
+            /** @description Without it, no message is sent, whatever the choices for each kind are. */
+            enabled: boolean;
+            /** @description Slack no longer accepts the connection. No message is sent until an admin connects it again. */
+            paused: boolean;
         };
         SlugAvailabilityBody: {
             available: boolean;
@@ -3979,6 +5068,20 @@ export interface components {
             /**
              * Format: int32
              * @description The version that the change is based on. If the status has changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        StatusChangesBody: {
+            /** @description The status when a pull request is closed without merging. Missing: no change. */
+            closed_status_id?: string;
+            /** @description The status when a pull request is merged into the main branch: the first one that counts as done, unless somebody has chosen another one. Only missing in a project that has none. */
+            merged_status_id?: string;
+            /** @description The status when a pull request is opened. Missing: no change. */
+            opened_status_id?: string;
+            project_id: string;
+            /**
+             * Format: int32
+             * @description Send it along with a change. 0 until the first one.
              */
             version: number;
         };
@@ -5948,7 +7051,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only one kind. */
-                type?: "project" | "work_item";
+                type?: "project" | "work_item" | "page";
                 /** @description next_cursor of the previous page. */
                 cursor?: string;
                 limit?: number;
@@ -6274,6 +7377,60 @@ export interface operations {
             };
         };
     };
+    "list-docs": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "get-document": {
         parameters: {
             query?: never;
@@ -6282,8 +7439,8 @@ export interface operations {
                 /** @description The workspace's part of the URL. */
                 slug: string;
                 /** @description What the text belongs to. For a work item it is the description. */
-                owner_type: "work_item";
-                /** @description The ID of the work item. */
+                owner_type: "work_item" | "page";
+                /** @description The ID of the work item or the page. */
                 owner_id: string;
             };
             cookie?: never;
@@ -6327,8 +7484,8 @@ export interface operations {
                 /** @description The workspace's part of the URL. */
                 slug: string;
                 /** @description What the text belongs to. For a work item it is the description. */
-                owner_type: "work_item";
-                /** @description The ID of the work item. */
+                owner_type: "work_item" | "page";
+                /** @description The ID of the work item or the page. */
                 owner_id: string;
             };
             cookie?: never;
@@ -6373,6 +7530,132 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "open-document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description What the text belongs to. For a work item it is the description. */
+                owner_type: "work_item" | "page";
+                /** @description The ID of the work item or the page. */
+                owner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenDocumentInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenDocumentBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-references": {
+        parameters: {
+            query?: {
+                /** @description The people that the text mentions. */
+                user?: string[] | null;
+                /** @description The work items that it has links to. */
+                item?: string[] | null;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description What the text belongs to. */
+                owner_type: "work_item" | "page";
+                /** @description The ID of the work item or the page. */
+                owner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencesBody"];
                 };
             };
             /** @description Unprocessable Entity */
@@ -7405,6 +8688,1077 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationsOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "prepare-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "disconnect-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "save-github-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAppInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAppOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-github-deliveries": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveriesOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "process-github-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                delivery: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "finish-github-installation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-github-repositories": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoriesOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "set-github-repository-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                repository: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-github-status-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllStatusChangesOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "set-github-status-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStatusChangesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusChangesBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "save-slack-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveTokenInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "disconnect-slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "match-slack-people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-slack-people": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackPeopleOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "send-slack-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8453,6 +10807,580 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NotificationSettingsBody"];
                 };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "download-page-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The content of the file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePageInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "archive-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivedPagesOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "add-page-favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "remove-page-favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-page-file": {
+        parameters: {
+            query: {
+                /** @description What the file is called. Folders and characters that nobody can see are left out, and very long names are shortened. */
+                name: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        /** @description The content of the file. */
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageFileBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Insufficient Storage */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "move-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovePageInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "restore-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "visit-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unprocessable Entity */
             422: {
@@ -9594,6 +12522,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOverviewBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-pages": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePageInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Unprocessable Entity */
@@ -11552,6 +14601,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NeighborsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-work-item-pull-requests": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequestsBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Unprocessable Entity */

@@ -95,7 +95,7 @@ describe("the empty field", () => {
     await dialog.findByText("Recently opened");
     expect(rows()).toEqual([
       ["Recently opened", "*Ship it"],
-      ["Actions", "Create work item", "Go to Cycles", "Go to Views", "Go to Home", "Go to Projects", "Go to Settings"],
+      ["Actions", "Create work item", "Go to Cycles", "Go to Views", "Go to Pages", "Go to Home", "Go to Projects", "Go to Settings"],
     ]);
     await userEvent.type(field(), "empty");
     await userEvent.click(await dialog.findByRole("option", { name: /Onboarding/ }));
@@ -209,6 +209,9 @@ describe("searching", () => {
   test("leads to projects and pages by their names", async () => {
     const { app } = await start();
     await openPalette();
+    await userEvent.type(field(), "go docs");
+    await waitFor(() => expect(rows()).toEqual([["Actions", "*Go to Docs"]]));
+    await userEvent.clear(field());
     await userEvent.type(field(), "go backend");
     await waitFor(() => expect(rows()).toEqual([["Actions", "*Go to Backend"]]));
     await screen.findByText("No work items found", { selector: "p" });

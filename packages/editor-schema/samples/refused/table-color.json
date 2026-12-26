@@ -1,0 +1,57 @@
+[
+  {
+    "id": "table-1",
+    "type": "table",
+    "props": {
+      "textColor": "default"
+    },
+    "content": {
+      "type": "tableContent",
+      "columnWidths": [
+        null,
+        null
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "a",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "red",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            },
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "b",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "children": []
+  }
+]

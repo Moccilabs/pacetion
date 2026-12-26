@@ -36,13 +36,13 @@ type report struct {
 	} `json:"data"`
 }
 
-func (s *Service) openReport(header http.Header, body []byte) (string, report, error) {
-	id, err := webhook.CheckSvix(s.Config.WebhookSecret, header, time.Now(), body)
+func (s *Service) openReport(_ context.Context, in webhook.Request) (string, report, error) {
+	id, err := webhook.CheckSvix(s.Config.WebhookSecret, in.Header, time.Now(), in.Body)
 	if err != nil {
 		return "", report{}, err
 	}
 	var r report
-	if err := json.Unmarshal(body, &r); err != nil {
+	if err := json.Unmarshal(in.Body, &r); err != nil {
 		return id, r, fmt.Errorf("read the report: %w", err)
 	}
 	if strings.HasPrefix(r.Type, "user.") && (r.Data.ID == "" || len(r.Data.ID) > maxID) {

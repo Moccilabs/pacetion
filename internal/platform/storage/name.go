@@ -26,7 +26,7 @@ func CleanName(name string) string {
 		return r
 	}, name)
 	name = shorten(strings.TrimSpace(name))
-	if strings.Trim(name, ". ") == "" { // nameInFolder would leave nothing of it
+	if strings.Trim(name, ". ") == "" { // NameInFolder would leave nothing of it
 		return "file"
 	}
 	return name
@@ -45,8 +45,8 @@ func shorten(name string) string {
 	return strings.TrimSpace(string(start[:maxName-utf8.RuneCountInString(ending)])) + ending
 }
 
-// nameInFolder returns a name that every system can unpack.
-func nameInFolder(name string) string {
+// NameInFolder returns a name that every system can unpack.
+func NameInFolder(name string) string {
 	name = strings.Map(func(r rune) rune {
 		if strings.ContainsRune(`<>:"|?*`, r) {
 			return '_'

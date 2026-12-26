@@ -1,6 +1,7 @@
 import type { Notification } from "../../api/client";
 import type { InboxTab } from "../../api/queries";
 import { momentOf, wallTime } from "../../timezone";
+import { actorName } from "../../integrations";
 import { count } from "../../time";
 import { dayOf, plainDate, priorities, shortDate, today } from "../work-items/view";
 
@@ -20,10 +21,11 @@ export function parseInboxSearch({ tab, notification }: Record<string, unknown>)
 export const inboxSearch = (tab: InboxTab, notification?: string): InboxSearch => ({ ...(tab !== "all" && { tab }), ...(notification && { notification }) });
 
 /** What the notification begins with: who did it, or for a reminder when something is due. */
-export function lead({ reason, actor, due_date: due }: Notification, timezone: string, now = new Date()): string {
+export function lead(item: Notification, timezone: string, now = new Date()): string {
+  const { reason, due_date: due } = item;
   const day = today(timezone, now);
   if (reason === "cycle") return due ? `Cycle ${due < day ? "ended" : "ends"} ${due === day ? "today" : due === plusDays(day, 1) ? "tomorrow" : shortDate(due, day)}` : "Cycle ends soon";
-  if (reason !== "due_date") return actor?.name ?? "Someone";
+  if (reason !== "due_date") return actorName(item);
   if (!due) return "Due soon";
   return due === day ? "Due today" : due === plusDays(day, 1) ? "Due tomorrow" : `Due ${shortDate(due, day)}`;
 }
@@ -47,9 +49,16 @@ function openIn({ state, open_count: open }: NonNullable<Notification["cycle"]>)
   return open === 0 ? "All your work items in it are done." : `You have ${count(open, "open work item")} in it.`;
 }
 
+/** The title, which is missing when somebody has deleted the page. */
+export const nameOfPage = ({ title, state }: NonNullable<Notification["page"]>) => title || (state === "deleted" ? "Deleted page" : "Untitled");
+
+/** What became of a page, if it is not there any more. */
+export const pageLeft = { open: "", archived: "It was archived.", deleted: "It was deleted for good." };
+
 /** One line about it, below the title of the work item. */
-export function detail({ reason, comment, status, due_date: due, work_item: item, cycle }: Notification, timezone: string): string {
+export function detail({ reason, comment, status, due_date: due, work_item: item, cycle, page }: Notification, timezone: string): string {
   if (cycle) return openIn(cycle);
+  if (page) return pageLeft[page.state] || `Page in ${page.project}`;
   if (!item) return ""; // from a newer version
   if (item.state === "deleted") return "It was deleted for good.";
   switch (reason) {

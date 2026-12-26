@@ -97,6 +97,22 @@ const (
 	// WorkItemUpdated for every work item that went there, or out of the cycle.
 	CycleCompleted Type = "cycle.completed"
 
+	// PageUpdated is about the title. DocumentUpdated is about the text.
+	PageCreated Type = "page.created"
+	PageUpdated Type = "page.updated"
+	// PageMoved gives a page another place in its project: parent_id, or only its rank among the pages
+	// next to it. What is below it goes along without an event of its own.
+	PageMoved Type = "page.moved"
+	// PageArchived and PageRestored are about one page and everything that was archived with it, which
+	// page_ids lists. PageRestored has parent_id when the page could not go back to its place.
+	PageArchived Type = "page.archived"
+	PageRestored Type = "page.restored"
+	// PageDeleted has no actor either: the page was archived long enough ago. Those of a project that is
+	// deleted go without a word.
+	PageDeleted Type = "page.deleted"
+	// PageMentioned is published once for everyone who is mentioned in the text, as mentioned_ids.
+	PageMentioned Type = "page.mentioned"
+
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.
 	WorkItemSubTaskAdded   Type = "work_item.sub_task_added"
@@ -119,8 +135,9 @@ const (
 	AttachmentAdded   Type = "attachment.added"
 	AttachmentRemoved Type = "attachment.removed"
 
-	// DocumentUpdated is published for every time that someone saves a formatted text. The
-	// subject is what the text belongs to, such as a work item.
+	// DocumentUpdated is published for every time that someone saves a formatted text, and at most
+	// every 10 minutes for everyone who writes a page together with others. The subject is what the
+	// text belongs to, such as a work item.
 	DocumentUpdated Type = "document.updated"
 
 	// ViewCreated, ViewUpdated and ViewDeleted are about a saved view. Only its owner may learn of
@@ -141,6 +158,23 @@ const (
 	ExportStarted   Type = "export.started"
 	ExportCompleted Type = "export.completed"
 	ExportFailed    Type = "export.failed"
+
+	// IntegrationConnected, IntegrationUpdated and IntegrationDisconnected are about the connection
+	// with one service, which provider names. IntegrationUpdated lists what changed: the secrets,
+	// or what the service does with one project.
+	IntegrationConnected    Type = "integration.connected"
+	IntegrationUpdated      Type = "integration.updated"
+	IntegrationDisconnected Type = "integration.disconnected"
+	// IntegrationSynced has no actor. It says that what the service shares has changed, or whether the
+	// connection works.
+	IntegrationSynced Type = "integration.synced"
+
+	// The subject of these is the work item that a pull request names, or no longer names. They have
+	// no actor: a webhook made them. If the pull request also moves the work item, that is a
+	// WorkItemUpdated caused by this event.
+	PullRequestLinked   Type = "pull_request.linked"
+	PullRequestUpdated  Type = "pull_request.updated"
+	PullRequestUnlinked Type = "pull_request.unlinked"
 )
 
 // InstanceType names a fact about the installation, which belongs to no workspace.
@@ -215,9 +249,11 @@ type Event struct {
 	CauseID uuid.UUID // empty when a person or schedule started it
 	// ImportID is set when an import did this, as one of many. Nobody is notified of these
 	// events: ImportCompleted and ImportFailed tell the person who started the import.
-	ImportID  uuid.UUID
-	Depth     int
-	CreatedAt time.Time
+	ImportID uuid.UUID
+	// Integration is the service that did this, such as "github", when no person here did.
+	Integration string
+	Depth       int
+	CreatedAt   time.Time
 }
 
 // CausedBy marks the event as triggered by another one.
@@ -275,9 +311,9 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			version = &e.SubjectVersion
 		}
 		rows.Queue(`
-			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, private_to)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID), nullable(e.CycleID), nullable(e.PrivateTo))
+			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, integration, private_to)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), $16)`,
+			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID), nullable(e.CycleID), e.Integration, nullable(e.PrivateTo))
 		// A page loads the same again, however many work items an import has added to it.
 		if about := (topic{e.ImportID, e.ProjectID, e.Type}); !quiet && (e.ImportID == uuid.Nil || !told[about]) {
 			told[about] = true
@@ -387,9 +423,9 @@ func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	var projectID, actorID, causeID, importID, otherProjectID, cycleID, privateTo *uuid.UUID
 	var version *int32
 	err := tx.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, private_to, created_at
+		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, coalesce(integration, ''), private_to, created_at
 		FROM events WHERE id = $1`, id).
-		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &cycleID, &privateTo, &e.CreatedAt)
+		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &cycleID, &e.Integration, &privateTo, &e.CreatedAt)
 	if projectID != nil {
 		e.ProjectID = *projectID
 	}

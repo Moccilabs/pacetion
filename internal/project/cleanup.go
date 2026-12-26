@@ -85,6 +85,7 @@ func (w *cleanupWorker) Work(ctx context.Context, job *river.Job[cleanupArgs]) e
 	s, id := w.service(), job.Args.WorkspaceID
 	return errors.Join(
 		s.repeat(ctx, id, s.items.DeleteExpired),
+		s.repeat(ctx, id, s.pages.DeleteExpired),
 		s.repeat(ctx, id, s.deleteExpired),
 	)
 }
@@ -114,6 +115,9 @@ func (s *Service) deleteExpired(ctx context.Context, tx pgx.Tx, workspaceID uuid
 		return false, err
 	}
 	if left, err := s.items.DeleteSome(ctx, tx, workspaceID, p.ID); left || err != nil {
+		return true, err
+	}
+	if left, err := s.pages.DeletePages(ctx, tx, workspaceID, p.ID); left || err != nil {
 		return true, err
 	}
 	if left, err := event.ForgetProject(ctx, tx, p.ID); left || err != nil {

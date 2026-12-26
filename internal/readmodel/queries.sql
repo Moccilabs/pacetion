@@ -14,7 +14,7 @@ SELECT count(*) FROM memberships WHERE workspace_id = @workspace_id;
 -- name: ListProjects :many
 -- The scope says which projects the actor may see, or manage when that is what they asked for.
 SELECT p.id, p.name, p.identifier, p.visibility, p.lead_id, COALESCE(u.name, '') AS lead_name,
-    COALESCE((SELECT max(e.created_at) FROM events e WHERE e.workspace_id = p.workspace_id AND e.project_id = p.id AND e.type <> 'work_item.deleted' AND e.private_to IS NULL
+    COALESCE((SELECT max(e.created_at) FROM events e WHERE e.workspace_id = p.workspace_id AND e.project_id = p.id AND e.type NOT IN ('work_item.deleted', 'page.deleted') AND e.private_to IS NULL
         AND (e.other_project_id IS NULL OR sqlc.arg(all_projects)::boolean OR e.other_project_id = ANY (sqlc.arg(projects)::uuid[]))), p.created_at)::timestamptz AS updated_at,
     i.items::int AS item_count, i.done::int AS done_count
 FROM projects p LEFT JOIN users u ON u.id = p.lead_id
@@ -317,6 +317,100 @@ WHERE w.workspace_id = @workspace_id AND w.id = ANY (sqlc.arg(ids)::uuid[]) AND 
   AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]));
 
+-- name: ListReferredItems :many
+-- The same with who has them, for the links in a text.
+SELECT w.id, p.identifier, w.number, w.title, w.archived_at, s.name AS status_name, s.color AS status_color, s.category AS status_category,
+    w.assignee_id, COALESCE(u.name, '') AS assignee_name
+FROM work_items w
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN users u ON u.id = w.assignee_id
+WHERE w.workspace_id = @workspace_id AND w.id = ANY (sqlc.arg(ids)::uuid[]) AND p.archived_at IS NULL
+  AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
+  AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]));
+
+-- name: ListReferredPeople :many
+-- What to call the people in a text, and whether they see its project now. Of those who have left, it
+-- only knows the ones who were mentioned there while they could see it: anybody can write an ID.
+SELECT u.id, u.name, COALESCE(m.id IS NOT NULL AND (m.role = ANY (sqlc.arg(all_roles)::text[]) OR p.visibility = 'workspace' AND m.role = ANY (sqlc.arg(open_roles)::text[])
+    OR p.lead_id = u.id OR EXISTS (
+      SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = u.id)), false)::boolean AS has_access
+FROM projects p
+JOIN users u ON u.id = ANY (sqlc.arg(ids)::uuid[])
+LEFT JOIN memberships m ON m.workspace_id = p.workspace_id AND m.user_id = u.id
+WHERE p.workspace_id = @workspace_id AND p.id = @project_id
+  AND (m.id IS NOT NULL OR EXISTS (SELECT FROM page_mentions k WHERE k.workspace_id = p.workspace_id AND k.page_id = sqlc.arg(owner_id)::uuid AND k.user_id = u.id));
+
+-- name: FindTextOwner :one
+-- The project of a page or a work item whose text somebody reads, if they may see it. An archived
+-- project can still be read.
+SELECT o.project_id FROM (
+    SELECT g.project_id FROM pages g WHERE sqlc.arg(owner_type)::text = 'page' AND g.workspace_id = @workspace_id AND g.id = sqlc.arg(owner_id)::uuid AND g.archived_at IS NULL
+    UNION ALL
+    SELECT w.project_id FROM work_items w WHERE sqlc.arg(owner_type)::text = 'work_item' AND w.workspace_id = @workspace_id AND w.id = sqlc.arg(owner_id)::uuid
+      AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')) o
+JOIN projects p ON p.workspace_id = @workspace_id AND p.id = o.project_id
+WHERE (p.archived_at IS NULL OR p.archived_at > now() - INTERVAL '90 days')
+  AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]) OR p.archived_at IS NOT NULL AND p.lead_id = sqlc.arg(user_id)::uuid);
+
+-- name: ListDocs :many
+-- The pages of all projects that somebody sees, the latest change of a title or a text first.
+SELECT g.id, g.title, g.created_by, COALESCE(u.name, '') AS author_name, p.id AS project_id, p.name AS project_name, p.identifier, t.edited_at::timestamptz AS edited_at
+FROM pages g
+JOIN projects p ON p.workspace_id = g.workspace_id AND p.id = g.project_id
+JOIN documents d ON d.workspace_id = g.workspace_id AND d.id = g.document_id
+LEFT JOIN users u ON u.id = g.created_by
+CROSS JOIN LATERAL (SELECT GREATEST(g.updated_at, CASE WHEN d.updated_by IS NOT NULL THEN d.updated_at END) AS edited_at) t
+WHERE g.workspace_id = @workspace_id AND g.archived_at IS NULL AND p.archived_at IS NULL
+  AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+  AND (NOT sqlc.arg(has_cursor)::boolean OR (t.edited_at, g.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid))
+ORDER BY t.edited_at DESC, g.id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: CountDocs :one
+SELECT count(*) FROM pages g JOIN projects p ON p.workspace_id = g.workspace_id AND p.id = g.project_id
+WHERE g.workspace_id = @workspace_id AND g.archived_at IS NULL AND p.archived_at IS NULL
+  AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]));
+
+-- name: ListRecentDocs :many
+-- What somebody opened last, as far as they still see it.
+SELECT g.id, g.title, p.id AS project_id, p.name AS project_name, p.identifier, v.opened_at
+FROM page_visits v
+JOIN pages g ON g.workspace_id = v.workspace_id AND g.id = v.page_id
+JOIN projects p ON p.workspace_id = g.workspace_id AND p.id = g.project_id
+WHERE v.workspace_id = @workspace_id AND v.user_id = @user_id AND g.archived_at IS NULL AND p.archived_at IS NULL
+  AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+ORDER BY v.opened_at DESC, g.id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListPagesToExport :many
+-- Without archived ones: the JSON files have those.
+SELECT g.id, g.project_id, p.identifier, p.name AS project_name, g.parent_id, g.title, g.document_id, g.created_at, COALESCE(a.name, '') AS author_name, d.schema_version,
+    GREATEST(g.updated_at, CASE WHEN d.updated_by IS NOT NULL THEN d.updated_at END)::timestamptz AS edited_at
+FROM pages g
+JOIN projects p ON p.workspace_id = g.workspace_id AND p.id = g.project_id
+JOIN documents d ON d.workspace_id = g.workspace_id AND d.id = g.document_id
+LEFT JOIN users a ON a.id = g.created_by
+WHERE g.workspace_id = @workspace_id AND g.archived_at IS NULL
+ORDER BY p.identifier, g.id;
+
+-- name: GetText :one
+SELECT content FROM documents WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListPersonNames :many
+-- Only of people whose IDs the workspace has anyway. A text can have any other ID in it.
+SELECT u.id, u.name FROM users u
+WHERE u.id = ANY (sqlc.arg(ids)::uuid[])
+  AND (EXISTS (SELECT FROM memberships m WHERE m.workspace_id = @workspace_id AND m.user_id = u.id)
+    OR EXISTS (SELECT FROM page_mentions n WHERE n.workspace_id = @workspace_id AND n.user_id = u.id));
+
+-- name: ListItemNames :many
+SELECT w.id, p.identifier, w.number, w.title FROM work_items w JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+WHERE w.workspace_id = @workspace_id AND w.id = ANY (sqlc.arg(ids)::uuid[]);
+
+-- name: ListFileNames :many
+SELECT id, name FROM files WHERE workspace_id = @workspace_id AND state = 'ready' AND id = ANY (sqlc.arg(ids)::uuid[]);
+
 -- name: ListLinkedWorkItems :many
 SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category
 FROM (
@@ -430,17 +524,29 @@ SELECT m.matches::boolean AS matches,
     (SELECT count(*) FROM listed l WHERE l.matches)::int AS total
 FROM me m;
 
+-- name: ListPullRequests :many
+-- Those that name one work item, the last changed first.
+SELECT p.id, p.number, p.title, p.state, p.author, p.url, p.github_updated_at, r.full_name, l.completes
+FROM github_pull_request_links l
+JOIN github_pull_requests p ON p.workspace_id = l.workspace_id AND p.id = l.pull_request_id
+JOIN github_repositories r ON r.workspace_id = p.workspace_id AND r.id = p.repository_id
+WHERE l.workspace_id = @workspace_id AND l.work_item_id = @work_item_id
+  AND (sqlc.narg(after)::uuid IS NULL OR (p.github_updated_at, p.id) < (
+    SELECT a.github_updated_at, a.id FROM github_pull_requests a WHERE a.workspace_id = @workspace_id AND a.id = sqlc.narg(after)))
+ORDER BY p.github_updated_at DESC, p.id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
 -- name: ListActivity :many
 -- Comments and events of one work item, the latest first. Entries that name another work item
 -- are missing when the actor may not see that one, and so are changes of the order only. Several
 -- saves of the description by one person count as the last of them, as long as there are less
 -- than ten minutes between them.
 WITH entries AS (
-    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, NULL::uuid AS cause_id, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
+    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, NULL::uuid AS cause_id, NULL::text AS integration, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
     FROM work_item_comments c
     WHERE c.workspace_id = @workspace_id AND c.work_item_id = @work_item_id AND sqlc.arg(comments)::boolean
     UNION ALL
-    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.cause_id, e.changes, '', 0, NULL
+    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.cause_id, e.integration, e.changes, '', 0, NULL
     FROM events e
     WHERE e.workspace_id = @workspace_id AND e.subject_id = @work_item_id AND sqlc.arg(history)::boolean AND e.type = ANY (sqlc.arg(types)::text[])
       AND (e.other_project_id IS NULL OR sqlc.arg(all_projects)::boolean OR e.other_project_id = ANY (sqlc.arg(projects)::uuid[]))
@@ -456,7 +562,7 @@ WITH entries AS (
           AND later.id > e.id AND later.created_at < e.created_at + INTERVAL '10 minutes'))
 )
 SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, n.imported::boolean AS imported, n.changes, n.body::text AS body,
-    n.version::int AS version, n.edited_at, COALESCE(cause.type, '')::text AS cause
+    n.version::int AS version, n.edited_at, COALESCE(cause.type, '')::text AS cause, COALESCE(n.integration, '')::text AS integration
 FROM entries n LEFT JOIN users u ON u.id = n.actor_id LEFT JOIN events cause ON cause.workspace_id = @workspace_id AND cause.id = n.cause_id
 WHERE NOT sqlc.arg(has_cursor)::boolean OR (n.created_at, n.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid)
 ORDER BY n.created_at DESC, n.id DESC
@@ -560,6 +666,12 @@ FROM (
     FROM work_items w JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
     WHERE w.workspace_id = @workspace_id AND sqlc.arg(with_items)::boolean AND w.archived_at > now() - INTERVAL '90 days' AND p.archived_at IS NULL
       AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+    UNION ALL
+    -- Those that were archived with another page come back with it.
+    SELECT 'page', g.id, p.id, p.identifier, 0, g.title, NULL, g.archived_at
+    FROM pages g JOIN projects p ON p.workspace_id = g.workspace_id AND p.id = g.project_id
+    WHERE g.workspace_id = @workspace_id AND sqlc.arg(with_pages)::boolean AND g.archived_with = g.id AND g.archived_at > now() - INTERVAL '90 days' AND p.archived_at IS NULL
+      AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
 ) a
 LEFT JOIN LATERAL (
     SELECT v.actor_id FROM events v
@@ -576,7 +688,10 @@ SELECT (SELECT count(*) FROM projects p
           AND (sqlc.arg(all_managed)::boolean OR p.id = ANY (sqlc.arg(managed)::uuid[])))::int AS projects,
     (SELECT count(*) FROM work_items w JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
         WHERE w.workspace_id = @workspace_id AND w.archived_at > now() - INTERVAL '90 days' AND p.archived_at IS NULL
-          AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[])))::int AS work_items;
+          AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[])))::int AS work_items,
+    (SELECT count(*) FROM pages g JOIN projects p ON p.workspace_id = g.workspace_id AND p.id = g.project_id
+        WHERE g.workspace_id = @workspace_id AND g.archived_with = g.id AND g.archived_at > now() - INTERVAL '90 days' AND p.archived_at IS NULL
+          AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[])))::int AS pages;
 
 -- name: ListWorkspacesInUse :many
 -- Works outside of workspaces.
@@ -600,10 +715,12 @@ WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestampt
 -- name: ListNotifications :many
 -- One page of the inbox of one person, the latest first, or only some notifications of theirs,
 -- which may be done or snoozed. Those of projects that they do not see are missing, and unless they
--- are for an email, also those that somebody only wants by email. An email has a reason of its own.
-SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.cycle_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
+-- are for another channel, also those that somebody does not want in the inbox. Each channel has a
+-- reason of its own.
+SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.cycle_id, n.page_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
+    g.title AS page_title, g.archived_at AS page_archived_at,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
-    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
+    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed, COALESCE(last.integration, '')::text AS integration,
     cy.name AS cycle_name, (cy.completed_at IS NOT NULL)::boolean AS cycle_completed,
     (SELECT count(*) FROM work_items o JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
         WHERE o.workspace_id = cy.workspace_id AND o.project_id = cy.project_id AND o.cycle_id = cy.id AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done')::int AS open_count,
@@ -611,18 +728,19 @@ SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.s
         WHERE w.id IS NULL AND cy.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = COALESCE(n.work_item_id, n.cycle_id)
           AND e.type IN ('work_item.deleted', 'cycle.deleted') LIMIT 1), '')::text AS old_code
 FROM notifications n
-CROSS JOIN LATERAL (SELECT CASE WHEN sqlc.arg(for_email)::boolean THEN COALESCE(n.email_reason, n.reason) ELSE n.reason END AS reason) why
+CROSS JOIN LATERAL (SELECT CASE sqlc.arg(channel)::text WHEN 'email' THEN COALESCE(n.email_reason, n.reason) WHEN 'slack' THEN COALESCE(n.slack_reason, n.reason) ELSE n.reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
 LEFT JOIN cycles cy ON cy.workspace_id = n.workspace_id AND cy.id = n.cycle_id
+LEFT JOIN pages g ON g.workspace_id = n.workspace_id AND g.id = n.page_id
 LEFT JOIN work_item_comments c ON c.workspace_id = n.workspace_id AND c.id = n.comment_id
 LEFT JOIN events first ON why.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
 LEFT JOIN events last ON why.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
 LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
 WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (n.in_app OR sqlc.arg(for_email)::boolean)
+  AND (n.in_app OR sqlc.arg(channel)::text <> '')
   AND (n.id = ANY (sqlc.arg(only)::uuid[]) OR cardinality(sqlc.arg(only)::uuid[]) = 0 AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
     AND (sqlc.arg(tab)::text = 'all' OR sqlc.arg(tab)::text = 'unread' AND n.read_at IS NULL
       OR sqlc.arg(tab)::text = 'mentions' AND n.reason = 'mention' OR sqlc.arg(tab)::text = 'assigned' AND n.reason = 'assignment'))
@@ -639,30 +757,51 @@ WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at 
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
   AND n.in_app AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now());
 
--- name: ListForEmail :many
+-- name: ListToSend :many
 -- What an email to one person has to say now, the latest first: what waits for one, is still unread
--- and may still be seen by them. A comment that is deleted says nothing any more, and nobody needs a
+-- and may still be seen by them. Or, with in_slack, that one notification if the same is true of a
+-- direct message about it. A comment that is deleted or a page that is
+-- archived says nothing any more, and nobody needs a
 -- reminder of something that is finished, archived, due on another day or not theirs any more. The
 -- same goes for a cycle that ends.
-SELECT n.id, n.email_reason::text AS reason, n.shown_at
+SELECT n.id, why.reason::text AS reason, n.shown_at
 FROM notifications n
+CROSS JOIN LATERAL (SELECT CASE WHEN sqlc.narg(in_slack)::uuid IS NULL THEN n.email_reason ELSE n.slack_reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
 LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND n.awaits_email AND n.email_reason = ANY (sqlc.arg(reasons)::text[])
+WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND why.reason = ANY (sqlc.arg(reasons)::text[])
+  AND (sqlc.narg(in_slack)::uuid IS NULL AND n.awaits_email OR n.id = sqlc.narg(in_slack)::uuid AND n.slack_state IN ('waiting', 'sending'))
   AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND p.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (n.email_reason = 'cycle' OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval))
-  AND (n.email_reason NOT IN ('mention', 'comment')
+  AND (why.reason = 'cycle' OR n.page_id IS NOT NULL OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval))
+  AND (n.page_id IS NULL OR EXISTS (SELECT FROM pages g WHERE g.workspace_id = n.workspace_id AND g.id = n.page_id AND g.archived_at IS NULL))
+  AND (why.reason NOT IN ('mention', 'comment') OR n.page_id IS NOT NULL
     OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
-  AND (n.email_reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
-  AND (n.email_reason <> 'cycle' OR EXISTS (
+  AND (why.reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
+  AND (why.reason <> 'cycle' OR EXISTS (
     SELECT FROM cycles c
     JOIN work_items o ON o.workspace_id = c.workspace_id AND o.project_id = c.project_id AND o.cycle_id = c.id
     JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
     WHERE c.workspace_id = n.workspace_id AND c.id = n.cycle_id AND c.completed_at IS NULL AND c.ends_on = n.due_date
       AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done'))
 ORDER BY n.shown_at DESC, n.id DESC;
+
+-- name: ListEveryone :many
+-- All members with their addresses, for whoever looks them up in another service.
+SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = @workspace_id;
+
+-- name: ListSlackPeople :many
+-- The members by name, and whether Slack knows them. One whose address has changed was not looked
+-- up yet.
+SELECT u.id, u.name, u.email, (s.user_id IS NOT NULL)::boolean AS looked_up, (s.slack_id IS NOT NULL)::boolean AS matched
+FROM memberships m
+JOIN users u ON u.id = m.user_id
+LEFT JOIN slack_people s ON s.workspace_id = m.workspace_id AND s.user_id = m.user_id AND s.email = lower(u.email)
+WHERE m.workspace_id = @workspace_id
+  AND (sqlc.narg(after)::uuid IS NULL OR (lower(u.name), u.id) > (SELECT lower(a.name), a.id FROM users a WHERE a.id = sqlc.narg(after)))
+ORDER BY lower(u.name), u.id
+LIMIT sqlc.arg(max_rows)::int;
 
 -- name: ListDueItems :many
 -- What is due in these days and not completed, with the timezone of whoever has it.
@@ -1024,7 +1163,7 @@ LIMIT sqlc.arg(max_rows)::int;
 -- Comments and events of all work items that someone may see, the latest first, with the same rules
 -- as ListActivity. What an import created is missing: one file would hide everything else.
 WITH entries AS (
-    (SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, '{}'::jsonb AS changes, c.body, c.work_item_id
+    (SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, NULL::text AS integration, '{}'::jsonb AS changes, c.body, c.work_item_id
     FROM work_item_comments c
     JOIN work_items w ON w.workspace_id = c.workspace_id AND w.id = c.work_item_id
     JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
@@ -1035,7 +1174,7 @@ WITH entries AS (
     ORDER BY c.created_at DESC, c.id DESC
     LIMIT sqlc.arg(max_rows)::int)
     UNION ALL
-    (SELECT c.id, 'comment', c.created_at, c.created_by, '{}'::jsonb, c.body, c.work_item_id
+    (SELECT c.id, 'comment', c.created_at, c.created_by, NULL, '{}'::jsonb, c.body, c.work_item_id
     FROM work_item_comment_mentions m
     JOIN work_item_comments c ON c.workspace_id = m.workspace_id AND c.id = m.comment_id
     JOIN work_items w ON w.workspace_id = c.workspace_id AND w.id = c.work_item_id
@@ -1047,7 +1186,7 @@ WITH entries AS (
     ORDER BY c.created_at DESC, c.id DESC
     LIMIT sqlc.arg(max_rows)::int)
     UNION ALL
-    (SELECT e.id, e.type, e.created_at, e.actor_id, e.changes, '', e.subject_id
+    (SELECT e.id, e.type, e.created_at, e.actor_id, e.integration, e.changes, '', e.subject_id
     FROM events e
     JOIN work_items w ON w.workspace_id = e.workspace_id AND w.id = e.subject_id
     JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
@@ -1071,7 +1210,7 @@ WITH entries AS (
     ORDER BY e.created_at DESC, e.id DESC
     LIMIT sqlc.arg(max_rows)::int)
 )
-SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, n.changes, n.body::text AS body,
+SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, COALESCE(n.integration, '')::text AS integration, n.changes, n.body::text AS body,
     w.id AS work_item_id, w.number, w.title, p.id AS project_id, p.identifier, p.name AS project_name, COALESCE(s.category = 'done', false)::boolean AS completed
 FROM entries n
 JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = n.work_item_id

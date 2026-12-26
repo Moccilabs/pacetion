@@ -4,7 +4,7 @@ import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { ApiError, type User, type Workspace } from "../api/client";
 import { Badge } from "../components/badge";
 import { Button, buttonClass } from "../components/button";
-import { useCopy } from "../components/copy";
+import { CopyField } from "../components/copy";
 import { Alert } from "../components/feedback";
 import { SelectField, TextAreaField, TextField } from "../components/field";
 import { Switch } from "../components/switch";
@@ -116,19 +116,6 @@ function LicenseEnded({ slug }: { slug: string }) {
       <p>People can still sign in with SSO, and you can turn it off. To change the settings, save a new license key.</p>
       <LicenseLink slug={slug} />
     </section>
-  );
-}
-
-function CopyField({ label, value }: { label: string; value: string }) {
-  const { state, copy } = useCopy();
-  const text = { idle: "Copy", copied: "Copied", failed: "Couldn't copy" }[state];
-  return (
-    <div className="flex items-end gap-2">
-      <TextField readOnly label={label} value={value} onClick={(event) => event.currentTarget.select()} />
-      <Button variant="outline" aria-label={`${text} ${label}`} className="text-[13px]" onClick={() => copy(value)}>
-        <span aria-live="polite">{text}</span>
-      </Button>
-    </div>
   );
 }
 

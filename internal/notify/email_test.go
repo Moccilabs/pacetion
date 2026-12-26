@@ -34,13 +34,13 @@ func TestWords(t *testing.T) {
 		}
 		return &day
 	}
-	l := &letter{Today: *date("2026-11-24")}
 	for _, tc := range []struct {
 		about        Unread
 		lead, detail string
 	}{
 		{Unread{Kind: mention, Actor: "Maya", Comment: "Look"}, "Maya mentioned you", "Look"},
 		{Unread{Kind: mention, Comment: "Look"}, "Someone mentioned you", "Look"},
+		{Unread{Kind: mention, Actor: "Maya", PageID: &uuid.UUID{}}, "Maya mentioned you in a page", ""},
 		{Unread{Kind: comment, Actor: "Maya", Comment: "Look"}, "Maya commented", "Look"},
 		{Unread{Kind: assignment, Actor: "Maya"}, "Maya assigned you", ""},
 		{Unread{Kind: assignment, Actor: "Maya", DueDate: date("2027-01-04")}, "Maya assigned you", "Due 4 Jan 2027"},
@@ -54,7 +54,7 @@ func TestWords(t *testing.T) {
 		{Unread{Kind: cycleEnds, DueDate: date("2026-11-25"), Open: 2}, "Cycle ends tomorrow", "You have 2 open work items in it"},
 		{Unread{Kind: cycleEnds, DueDate: date("2026-11-24"), Open: 1}, "Cycle ends today", "You have 1 open work item in it"},
 	} {
-		if lead, detail := l.words(tc.about); lead != tc.lead || detail != tc.detail {
+		if lead, detail := words(tc.about, *date("2026-11-24")); lead != tc.lead || detail != tc.detail {
 			t.Errorf("%+v: %q, %q, want %q, %q", tc.about, lead, detail, tc.lead, tc.detail)
 		}
 	}

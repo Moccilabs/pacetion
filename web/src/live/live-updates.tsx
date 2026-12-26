@@ -3,7 +3,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent } from "react";
 import { ApiError, type Project, type User, type Workspace } from "../api/client";
 import { findWorkspace } from "../api/find-workspace";
-import { loadAgain } from "../api/load-again";
+import { loadAgain, nextPagesLanded } from "../api/load-again";
 import { meQuery, projectQuery, workspaceQuery } from "../api/queries";
 import { follow, type Message } from "./connection";
 import { isHeld } from "./hold";
@@ -19,7 +19,10 @@ export function LiveUpdates({ user, workspace }: { user: User; workspace: Worksp
   const load = useEffectEvent(async ({ queries, route }: Outdated) => {
     const routeIsFine = route ? await checkRoute() : true;
     // Otherwise the page is about to change, and would only collect refusals.
-    if (routeIsFine) await Promise.all(distinct(queries).map((queryKey) => loadAgain(queryClient, queryKey)));
+    if (!routeIsFine) return;
+    // Only now, because somebody may have asked for more during the check.
+    await nextPagesLanded(queryClient);
+    await Promise.all(distinct(queries).map((queryKey) => loadAgain(queryClient, queryKey)));
   });
   const outdated = useEffectEvent((message: Message): Outdated => {
     if (message === "reload") return everything;
@@ -99,9 +102,14 @@ function useRouteCheck(user: User, workspace: Workspace) {
       if (!isRefused(error)) return true;
       const found = await findWorkspace(workspace.id).catch(() => undefined);
       // Someone changed the URL of the workspace: the same page at its new address.
-      if (found && found.slug !== workspace.slug) await router.navigate({ to: ".", params: { slug: found.slug } as never, search: true, replace: true });
-      else await router.invalidate();
-      return false;
+      if (found && found.slug !== workspace.slug) {
+        await router.navigate({ to: ".", params: { slug: found.slug } as never, search: true, replace: true });
+        return false;
+      }
+      const { href } = router.state.location;
+      await router.invalidate();
+      // A text can still be read when its project was archived. Everything else is gone.
+      return router.state.location.href === href && router.state.matches.every(({ status }) => status === "success");
     }
     await router.invalidate();
     return true;

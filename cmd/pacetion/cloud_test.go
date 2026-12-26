@@ -674,7 +674,7 @@ func TestCloudNeedsItsOwnDatabase(t *testing.T) {
 func TestServeCloud(t *testing.T) {
 	t.Parallel()
 	i := startCloud(t)
-	var log lockedBuffer
+	var log syncBuffer
 	i.app.log = slog.New(slog.NewTextHandler(&log, nil))
 	i.app.cfg.ListenAddr = "127.0.0.1:0"
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -685,24 +685,6 @@ func TestServeCloud(t *testing.T) {
 	if text := log.String(); !strings.Contains(text, "serving") || strings.Contains(text, "token") {
 		t.Errorf("the log says %s", text)
 	}
-}
-
-// lockedBuffer collects a log that several goroutines write.
-type lockedBuffer struct {
-	mu   sync.Mutex
-	text bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.text.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.text.String()
 }
 
 // With the variables of the cloud, the command for the admin of an installation has nothing to do.

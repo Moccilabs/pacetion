@@ -10,7 +10,7 @@ import (
 type Kind struct {
 	// Audited says whether a Recorder gets the event: it changes who may do what, a setting that
 	// others rely on, or the security of an account or of the installation. Work itself, such as
-	// work items, their files, labels and statuses, cycles and views, is not audited.
+	// work items, their files, labels and statuses, cycles, pages and views, is not audited.
 	Audited bool
 	// Fields names everything that Changes can hold, separated by spaces.
 	Fields string
@@ -35,6 +35,7 @@ const (
 	fileFields     = "attachment_id file_name comment_id"
 	importFields   = "file_name row_count created_count left_out_count"
 	signInFields   = "method reason"
+	pullFields     = "pull_request_id repository number state"
 )
 
 var workspaceKinds = map[Type]Kind{
@@ -94,6 +95,14 @@ var workspaceKinds = map[Type]Kind{
 	ViewUpdated: {Fields: viewFields},
 	ViewDeleted: {Fields: viewFields},
 
+	PageCreated:   {Fields: "title"},
+	PageUpdated:   {Fields: "title"},
+	PageMoved:     {Fields: "parent_id rank"},
+	PageArchived:  {Fields: "archived_at page_ids"},
+	PageRestored:  {Fields: "archived_at page_ids parent_id"},
+	PageDeleted:   {},
+	PageMentioned: {Fields: "mentioned_ids"},
+
 	ImportStarted:   {Fields: importFields},
 	ImportCompleted: {Fields: importFields},
 	ImportFailed:    {Fields: importFields},
@@ -101,6 +110,19 @@ var workspaceKinds = map[Type]Kind{
 	ExportStarted:   {Audited: true},
 	ExportCompleted: {Audited: true, Fields: "project_count work_item_count"},
 	ExportFailed:    {Audited: true, Fields: "failure"},
+
+	IntegrationConnected: {Audited: true, Fields: "provider account app_id"},
+	IntegrationUpdated: {
+		Audited: true, Fields: "app_id private_key webhook_secret bot_token repository project_id opened_status_id merged_status_id closed_status_id",
+		Secret: "private_key webhook_secret bot_token",
+	},
+	IntegrationDisconnected: {Audited: true, Fields: "provider account"},
+	IntegrationSynced:       {Fields: "provider"},
+
+	// What a pull request does is work.
+	PullRequestLinked:   {Fields: pullFields},
+	PullRequestUpdated:  {Fields: pullFields},
+	PullRequestUnlinked: {Fields: pullFields},
 }
 
 var instanceKinds = map[InstanceType]Kind{

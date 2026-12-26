@@ -108,17 +108,18 @@ type latestActivityInput struct {
 }
 
 type latestActivityBody struct {
-	ID        uuid.UUID          `json:"id"`
-	Type      string             `json:"type" example:"work_item.updated" doc:"comment, or the type of an event. Clients leave out types they do not know."`
-	At        time.Time          `json:"at"`
-	Actor     *personBody        `json:"actor,omitempty" doc:"Missing when the account is gone, or when the system did it."`
-	WorkItem  namedWorkItemBody  `json:"work_item"`
-	Project   itemProjectBody    `json:"project"`
-	Excerpt   string             `json:"excerpt,omitempty" doc:"The beginning of the comment. Only for the type comment."`
-	Changes   []fieldChangeBody  `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
-	Completed bool               `json:"completed,omitempty" doc:"Whether the change gave the work item a status that means done."`
-	Other     *namedWorkItemBody `json:"other,omitempty" doc:"The sub-task or the linked work item that it is about."`
-	FileName  string             `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
+	ID          uuid.UUID          `json:"id"`
+	Type        string             `json:"type" example:"work_item.updated" doc:"comment, or the type of an event. Clients leave out types they do not know."`
+	At          time.Time          `json:"at"`
+	Actor       *personBody        `json:"actor,omitempty" doc:"Missing when the account is gone, or when the system did it."`
+	Integration string             `json:"integration,omitempty" enum:"github" doc:"The service that did it, when no person did."`
+	WorkItem    namedWorkItemBody  `json:"work_item"`
+	Project     itemProjectBody    `json:"project"`
+	Excerpt     string             `json:"excerpt,omitempty" doc:"The beginning of the comment. Only for the type comment."`
+	Changes     []fieldChangeBody  `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
+	Completed   bool               `json:"completed,omitempty" doc:"Whether the change gave the work item a status that means done."`
+	Other       *namedWorkItemBody `json:"other,omitempty" doc:"The sub-task or the linked work item that it is about."`
+	FileName    string             `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
 }
 
 type latestActivityListBody struct {
@@ -360,7 +361,7 @@ func toLatestActivity(ctx context.Context, q *store.Queries, actor authz.Actor, 
 	for n, row := range rows {
 		entry := explained[n]
 		bodies[n] = latestActivityBody{
-			ID: entry.ID, Type: entry.Type, At: entry.At, Actor: entry.Actor, Changes: entry.Changes, Other: entry.WorkItem, FileName: entry.FileName,
+			ID: entry.ID, Type: entry.Type, At: entry.At, Actor: entry.Actor, Integration: row.Integration, Changes: entry.Changes, Other: entry.WorkItem, FileName: entry.FileName,
 			WorkItem:  namedWorkItemBody{ID: row.WorkItemID, Code: code(row.Identifier, row.Number), Title: row.Title},
 			Project:   itemProjectBody{ID: row.ProjectID, Identifier: row.Identifier, Name: row.ProjectName},
 			Completed: row.Completed,

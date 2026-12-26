@@ -37,7 +37,7 @@ const start = async (page: Page = {}, initial: Parameters<typeof fakeServer>[0] 
   if (path.includes("/work-items/")) await heading("Fix the header");
   return { server, app };
 };
-const text = (value: string): Page => ({ description: { version: 1, schema_version: 1, content: [paragraph(value)] } });
+const text = (value: string): Page => ({ description: { version: 1, schema_version: 3, content: [paragraph(value)] } });
 const properties = () => within(screen.getByRole("complementary", { name: "Properties" }));
 /** An answer that comes when the test says so. */
 function later<T>() {
@@ -210,7 +210,7 @@ describe("the description", () => {
     await start({
       description: {
         version: 1,
-        schema_version: 1,
+        schema_version: 3,
         content: [
           block("a", "heading", [words("Plan")], { level: 1 }),
           paragraph("<img src=x onerror=alert(1)>", "b"),
@@ -253,7 +253,7 @@ describe("the description", () => {
     await change();
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await heading("Every page has one.");
-    expect(server.sent(`PUT ${description}`)).toMatchObject([{ version: 1, schema_version: 1, content: [{ type: "heading", props: { level: 2 }, content: [{ text: "Every page has one." }] }] }]);
+    expect(server.sent(`PUT ${description}`)).toMatchObject([{ version: 1, schema_version: 3, content: [{ type: "heading", props: { level: 2 }, content: [{ text: "Every page has one." }] }] }]);
   });
 
   test("starts empty, and the Escape key leads out of the text", async () => {
@@ -274,7 +274,7 @@ describe("the description", () => {
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText: clipboard } }));
     const field = await edit();
     await change();
-    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 1, content: [paragraph("Theirs")], updated_by: mayas };
+    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 3, content: [paragraph("Theirs")], updated_by: mayas };
     await press("Save");
     await screen.findByText("Maya Sari changed this description while you were editing");
     expect(field.textContent).toContain("Mine");
@@ -315,7 +315,7 @@ describe("the description", () => {
     const { server } = await start(text("Mine"));
     await edit();
     await change();
-    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 1, content: [paragraph("Theirs")], updated_by: mayas };
+    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 3, content: [paragraph("Theirs")], updated_by: mayas };
     await press("Save");
     await screen.findByText("Maya Sari changed this description while you were editing");
     await press("Cancel");
@@ -332,7 +332,7 @@ describe("the description", () => {
     const { server } = await start(text("Mine"));
     await waitFor(() => expect(streams).toHaveLength(1));
     const field = await edit();
-    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 1, content: [paragraph("Theirs")] };
+    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 3, content: [paragraph("Theirs")] };
     streams[0]!.signal("document.updated");
     await screen.findByText("Someone changed this description while you were editing");
     expect(screen.getByRole("textbox", { name: "Description" })).toBe(field);
@@ -354,7 +354,7 @@ describe("the description", () => {
   });
 
   test("of a newer version is only shown", async () => {
-    await start({ description: { version: 1, schema_version: 2, content: [paragraph("From tomorrow")] } });
+    await start({ description: { version: 1, schema_version: 4, content: [paragraph("From tomorrow")] } });
     await screen.findByText("From tomorrow");
     expect(screen.getByRole("button", { name: "Reload page" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();

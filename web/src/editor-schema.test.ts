@@ -3,7 +3,7 @@ import { Ajv2020 } from "ajv/dist/2020";
 import { blockTypes, headingLevels, isLink, schemaVersion, styleNames } from "@pacetion/editor-schema";
 import schema from "@pacetion/editor-schema/schema.json";
 import { expect, test } from "vitest";
-import { clean, type EditorBlock, plainText } from "./screens/work-item/convert";
+import { clean, type EditorBlock, plainText } from "@pacetion/editor-schema/convert";
 import { contentOf, createEditor } from "./screens/work-item/editor";
 
 const ajv = new Ajv2020({ keywords: ["x-schema-version"], strictTypes: false });
@@ -37,8 +37,10 @@ test("the names for the editor are the ones of the schema", () => {
 });
 
 test("the editor has the blocks and styles of the schema, and no others", () => {
-  const { blockSpecs, styleSpecs } = createEditor("Description", []).schema;
+  const { blockSpecs, inlineContentSpecs, styleSpecs } = createEditor("Description", []).schema;
   expect(Object.keys(blockSpecs).toSorted()).toEqual([...blockTypes].toSorted());
+  // The editor says "text" for what has no type of its own in the schema.
+  expect(Object.keys(inlineContentSpecs).toSorted()).toEqual(["link", "mention", "text", "workItem"]);
   expect(Object.keys(styleSpecs).toSorted()).toEqual([...styleNames].toSorted());
 });
 
@@ -75,7 +77,7 @@ test("pasted text loses what is not allowed, but no words", () => {
   expect(plainText(saved)).toContain("Some bad good (https://a.b) blue bold");
   expect(JSON.stringify(saved)).not.toMatch(/javascript|alert|onerror/);
   const strange: EditorBlock[] = [
-    { id: "a", type: "table", props: { colour: 1 }, content: [{ type: "text", text: "cell", styles: { bold: true, blink: true } }, { type: "button" }], children: [] },
+    { id: "a", type: "video", props: { colour: 1 }, content: [{ type: "text", text: "cell", styles: { bold: true, blink: true } }, { type: "button" }], children: [] },
     { id: "b", type: "paragraph", props: {}, content: [], children: [] },
   ];
   expect(clean(strange)).toEqual([

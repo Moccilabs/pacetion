@@ -28,7 +28,14 @@ export type Activity = components["schemas"]["ActivityBody"];
 export type FieldChange = components["schemas"]["FieldChangeBody"];
 export type Comment = components["schemas"]["ActivityCommentBody"];
 export type Attachment = components["schemas"]["AttachmentBody"];
+export type PageFile = components["schemas"]["PageFileBody"];
 export type StoredDocument = components["schemas"]["DocumentBody"];
+export type Page = components["schemas"]["PageBody"];
+export type ListedPage = components["schemas"]["ListedPageBody"];
+export type ListedDoc = components["schemas"]["DocBody"];
+export type RecentDoc = components["schemas"]["RecentDocBody"];
+/** Who and what a text means with its IDs, as far as the user may know. */
+export type References = components["schemas"]["ReferencesBody"];
 export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
 export type Priority = WorkItem["priority"];
@@ -59,6 +66,19 @@ export type ImportMapping = components["schemas"]["ImportMappingBody"];
 export type ListedImport = components["schemas"]["ListedImportBody"];
 export type Export = components["schemas"]["ExportBody"];
 export type ImportPreview = components["schemas"]["ImportPreviewBody"];
+/** A service that can be connected, and whether it works. */
+export type Integration = components["schemas"]["IntegrationBody"];
+/** A connection with GitHub, without its secrets. */
+export type GitHub = components["schemas"]["ConnectionBody"];
+/** A connection with Slack, without its token. */
+export type Slack = components["schemas"]["SlackBody"];
+/** A member, and whether Slack knows them. */
+export type SlackPerson = components["schemas"]["SlackPersonBody"];
+export type Repository = components["schemas"]["RepositoryBody"];
+export type StatusChanges = components["schemas"]["StatusChangesBody"];
+/** A webhook from GitHub, and what became of it. */
+export type Delivery = components["schemas"]["DeliveryBody"];
+export type PullRequest = components["schemas"]["PullRequestBody"];
 type Problem = components["schemas"]["Problem"];
 
 /** Every failed request, including the ones that never reached the server. */

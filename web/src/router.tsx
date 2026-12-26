@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
-import { ApiError, type Instance, type Project, type WorkItemDetails } from "./api/client";
-import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, viewQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
+import { createRootRouteWithContext, createRoute, createRouter, isNotFound, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
+import { ApiError, type Instance, type Page, type Project, type WorkItemDetails } from "./api/client";
+import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, pageQuery, pagesQuery, pageTextQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, viewQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { isCloud, rememberDestination } from "./cloud";
 import { isDemo } from "./demo";
@@ -16,6 +16,7 @@ import { ArchiveScreen } from "./screens/archive";
 import { CompletedCycleScreen } from "./screens/cycles/completed-cycle";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
 import { DemoScreen } from "./screens/demo";
+import { DocsScreen } from "./screens/docs";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
@@ -26,9 +27,14 @@ import { ImportScreen } from "./screens/imports/import";
 import { ImportExportScreen } from "./screens/imports/import-export";
 import { InboxScreen } from "./screens/inbox/inbox";
 import { parseInboxSearch } from "./screens/inbox/view";
+import { GitHubScreen, parseReturn } from "./screens/integrations/github";
+import { IntegrationsScreen } from "./screens/integrations/integrations";
+import { SlackScreen } from "./screens/integrations/slack";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
+import { PageScreen } from "./screens/pages/page";
+import { PagesScreen } from "./screens/pages/pages";
 import { ProjectOverviewScreen } from "./screens/projects/overview";
 import { ProjectsScreen } from "./screens/projects/projects";
 import { ResetPasswordScreen } from "./screens/reset-password";
@@ -317,7 +323,7 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/projects/$project/views" | "/$slug/projects/$project/views/$view" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/projects/$project/views" | "/$slug/projects/$project/views/$view" | "/$slug/projects/$project/pages" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
 async function requireProject({ queryClient }: Context, params: { slug: string; project: string; cycle?: string; view?: string }, to: ProjectPage, search: ListSearch | CyclesSearch | ViewSearch = {}) {
@@ -424,6 +430,50 @@ const viewRoute = createRoute({
   },
 });
 
+/** Also for an archived project, which has no other pages. */
+const pagesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/pages",
+  beforeLoad: async ({ context, params }) => {
+    try {
+      const project = await requireProject(context, params, "/$slug/projects/$project/pages");
+      return { project, about: project };
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+      const list = await context.queryClient.fetchInfiniteQuery(pagesQuery(params.slug, params.project)).catch(() => undefined);
+      const about = list?.pages[0]?.project;
+      if (!about?.archived_at) throw error;
+      return { project: undefined, about };
+    }
+  },
+  component: function Pages() {
+    const { user, workspace, project, about } = pagesRoute.useRouteContext();
+    return <PagesScreen key={about.id} user={user} workspace={workspace} project={project} about={about} />;
+  },
+});
+
+const pageRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/pages/$page",
+  beforeLoad: async ({ context: { queryClient }, params: { slug, page } }) => {
+    let found: Page;
+    try {
+      found = await queryClient.fetchQuery(pageQuery(slug, page));
+    } catch (error) {
+      // 422: not an ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+    void queryClient.prefetchQuery(pageTextQuery(slug, page));
+    return { project: found.project.archived_at ? undefined : await queryClient.fetchQuery(projectQuery(slug, found.project.id)) };
+  },
+  component: function PageOfProject() {
+    const { user, workspace, project } = pageRoute.useRouteContext();
+    const { page } = pageRoute.useParams();
+    return <PageScreen key={page} user={user} workspace={workspace} project={project} id={page} />;
+  },
+});
+
 const workItemRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/work-items/$item",
@@ -451,10 +501,19 @@ const workItemRoute = createRoute({
 const archiveRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/archive",
-  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" } => (tab === "projects" || tab === "work-items" ? { tab } : {}),
+  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" | "pages" } => (tab === "projects" || tab === "work-items" || tab === "pages" ? { tab } : {}),
   component: function Archive() {
     const { user, workspace } = archiveRoute.useRouteContext();
     return <ArchiveScreen key={workspace.id} user={user} workspace={workspace} tab={archiveRoute.useSearch().tab ?? "all"} />;
+  },
+});
+
+const docsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/docs",
+  component: function Docs() {
+    const { user, workspace } = docsRoute.useRouteContext();
+    return <DocsScreen key={workspace.id} user={user} workspace={workspace} />;
   },
 });
 
@@ -493,6 +552,43 @@ const labelsRoute = createRoute({
   component: function Labels() {
     const { user, workspace } = labelsRoute.useRouteContext();
     return <LabelsScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+/** The pages for those who manage the workspace. */
+const integrationsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/integrations",
+  beforeLoad: async ({ context: { queryClient, workspace } }) => {
+    if (!can(workspace, "workspace.manage") || isDemo(await queryClient.ensureQueryData(instanceQuery))) throw notFound();
+  },
+});
+
+const allIntegrationsRoute = createRoute({
+  getParentRoute: () => integrationsRoute,
+  path: "/",
+  component: function Integrations() {
+    const { user, workspace } = allIntegrationsRoute.useRouteContext();
+    return <IntegrationsScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+const gitHubRoute = createRoute({
+  getParentRoute: () => integrationsRoute,
+  path: "/github",
+  validateSearch: parseReturn,
+  component: function GitHub() {
+    const { user, workspace } = gitHubRoute.useRouteContext();
+    return <GitHubScreen key={workspace.id} user={user} workspace={workspace} returned={gitHubRoute.useSearch()} />;
+  },
+});
+
+const slackRoute = createRoute({
+  getParentRoute: () => integrationsRoute,
+  path: "/slack",
+  component: function Slack() {
+    const { user, workspace } = slackRoute.useRouteContext();
+    return <SlackScreen key={workspace.id} user={user} workspace={workspace} />;
   },
 });
 
@@ -679,8 +775,11 @@ const routeTree = rootRoute.addChildren([
     completedCycleRoute,
     viewsRoute,
     viewRoute,
+    pagesRoute,
+    pageRoute,
     workItemRoute,
     archiveRoute,
+    docsRoute,
     inboxRoute,
     generalRoute,
     profileRoute,
@@ -689,6 +788,7 @@ const routeTree = rootRoute.addChildren([
     securityRoute,
     membersRoute,
     labelsRoute,
+    integrationsRoute.addChildren([allIntegrationsRoute, gitHubRoute, slackRoute]),
     importsRoute.addChildren([importExportRoute, chooseFileRoute, importRoute]),
     projectSettingsRoute,
     paidPageRoute,

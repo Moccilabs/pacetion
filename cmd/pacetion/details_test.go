@@ -40,7 +40,7 @@ func block(kind, text string, props ...object) object {
 
 func (c *client) write(item map[string]any, version any, blocks ...object) response {
 	c.t.Helper()
-	return c.put(documentPath(item), object{"version": version, "schema_version": 1, "content": blocks})
+	return c.put(documentPath(item), object{"version": version, "schema_version": schema, "content": blocks})
 }
 
 func (c *client) comment(item map[string]any, text string) response {
@@ -189,7 +189,7 @@ func TestSaveDescription(t *testing.T) {
 	tm := startTeam(t)
 	tm.rafi.createProject("WEB")
 	item := tm.rafi.createItem("WEB", "Empty")
-	if got := tm.jon.get(documentPath(item)).want(t, http.StatusOK, "").body; got["version"] != 0.0 || got["schema_version"] != 1.0 || len(got["content"].([]any)) != 0 {
+	if got := tm.jon.get(documentPath(item)).want(t, http.StatusOK, "").body; got["version"] != 0.0 || got["schema_version"] != float64(schema) || len(got["content"].([]any)) != 0 {
 		t.Errorf("nothing is written: %v", got)
 	}
 	link := block("paragraph", "")
@@ -210,7 +210,7 @@ func TestSaveDescription(t *testing.T) {
 		t.Errorf("read %v, want %v", read["content"], decoded)
 	}
 	if n := tm.count(t, `SELECT count(*) FROM documents d JOIN work_items w ON w.document_id = d.id WHERE d.plain_text = E'Goal\na & <b>\ndeeper\nhere'
-		AND d.seed = d.content AND d.schema_version = 1 AND w.version = 1`); n != 1 {
+		AND d.seed = d.content AND d.schema_version = $1 AND w.version = 1`, schema); n != 1 {
 		t.Errorf("stored as %q", tm.text(t, "SELECT plain_text FROM documents"))
 	}
 	// Saving what is there already is no change.
@@ -226,7 +226,7 @@ func TestSaveDescription(t *testing.T) {
 	}
 	content := append(was["content"].([]any), block("quote", "More"))
 	delete(content[3].(object)["props"].(object), "textAlignment")
-	tm.jon.put(documentPath(plain), object{"version": 1, "schema_version": 1, "content": content}).want(t, http.StatusOK, "")
+	tm.jon.put(documentPath(plain), object{"version": 1, "schema_version": schema, "content": content}).want(t, http.StatusOK, "")
 
 	// A guest writes in the projects that are shared with them, and nowhere else.
 	tm.ben.write(item, 1, block("paragraph", "Ben")).want(t, http.StatusNotFound, "not_found")
@@ -254,20 +254,20 @@ func TestRefusedDescriptions(t *testing.T) {
 		nested = above
 	}
 	for name, content := range map[string][]object{
-		"an unknown block": {block("image", "x")}, "a script": {script}, "a link that runs something": {link},
+		"an unknown block": {block("video", "x")}, "a script": {script}, "a link that runs something": {link},
 		"too much": {block("paragraph", strings.Repeat("x", 1<<20))}, "too deep": {nested},
 	} {
-		if r := save(1, content); r.status != http.StatusUnprocessableEntity || r.code() != "validation_failed" {
+		if r := save(schema, content); r.status != http.StatusUnprocessableEntity || r.code() != "validation_failed" {
 			t.Errorf("%s: %d %s", name, r.status, r.code())
 		}
 	}
-	save(1, "<p>text</p>").want(t, http.StatusUnprocessableEntity, "validation_failed")
-	save(1, nil).want(t, http.StatusUnprocessableEntity, "validation_failed")
-	save(2, []object{}).wantProblem(t, "body.schema_version")
-	save(1, []object{block("paragraph", strings.Repeat("<", 1<<19))}).want(t, http.StatusOK, "")
+	save(schema, "<p>text</p>").want(t, http.StatusUnprocessableEntity, "validation_failed")
+	save(schema, nil).want(t, http.StatusUnprocessableEntity, "validation_failed")
+	save(schema+1, []object{}).wantProblem(t, "body.schema_version")
+	save(schema, []object{block("paragraph", strings.Repeat("<", 1<<19))}).want(t, http.StatusOK, "")
 
 	// A page from before an update would drop what it does not know.
-	save(0, []object{block("paragraph", "x")}).want(t, http.StatusConflict, "editor_outdated")
+	save(schema-1, []object{block("paragraph", "x")}).want(t, http.StatusConflict, "editor_outdated")
 	if n := tm.count(t, "SELECT count(*) FROM events WHERE type = 'document.updated'"); n != 1 {
 		t.Errorf("%d saves", n)
 	}

@@ -1,6 +1,7 @@
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { type ComponentProps, useEffect, useState } from "react";
 import { Button } from "./button";
+import { TextField } from "./field";
 import { Icon, type IconSvgElement } from "./icon";
 
 /** Browsers offer the clipboard only on https and localhost, so plain http uses the old way. */
@@ -88,6 +89,20 @@ export function LinkField({ label, url, subject }: { label: string; url: string;
         />
       </div>
       <CopyLinkButton text={url} {...(subject && { subject })} />
+    </div>
+  );
+}
+
+/** Something that people take to another program, with its name above it. */
+export function CopyField({ label, value }: { label: string; value: string }) {
+  const { state, copy } = useCopy();
+  const text = { idle: "Copy", copied: "Copied", failed: "Couldn't copy" }[state];
+  return (
+    <div className="flex items-end gap-2">
+      <TextField readOnly label={label} value={value} onClick={(event) => event.currentTarget.select()} />
+      <Button variant="outline" aria-label={`${text} ${label}`} className="text-[13px]" onClick={() => copy(value)}>
+        <span aria-live="polite">{text}</span>
+      </Button>
     </div>
   );
 }

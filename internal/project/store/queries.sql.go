@@ -285,6 +285,35 @@ func (q *Queries) DeleteStatus(ctx context.Context, arg DeleteStatusParams) erro
 	return err
 }
 
+const getAnyProject = `-- name: GetAnyProject :one
+SELECT id, name, identifier, archived_at FROM projects WHERE workspace_id = $1 AND id = $2
+`
+
+type GetAnyProjectParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type GetAnyProjectRow struct {
+	ID         uuid.UUID
+	Name       string
+	Identifier string
+	ArchivedAt *time.Time
+}
+
+// Also an archived one.
+func (q *Queries) GetAnyProject(ctx context.Context, arg GetAnyProjectParams) (GetAnyProjectRow, error) {
+	row := q.db.QueryRow(ctx, getAnyProject, arg.WorkspaceID, arg.ID)
+	var i GetAnyProjectRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Identifier,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
 const getProject = `-- name: GetProject :one
 SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number FROM projects
 WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL
@@ -434,6 +463,35 @@ func (q *Queries) ListEveryProject(ctx context.Context, workspaceID uuid.UUID) (
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIdentifiers = `-- name: ListIdentifiers :many
+SELECT identifier FROM project_identifiers WHERE workspace_id = $1 AND project_id = $2::uuid ORDER BY identifier
+`
+
+type ListIdentifiersParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+}
+
+func (q *Queries) ListIdentifiers(ctx context.Context, arg ListIdentifiersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listIdentifiers, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var identifier string
+		if err := rows.Scan(&identifier); err != nil {
+			return nil, err
+		}
+		items = append(items, identifier)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -28,7 +28,8 @@ func RegisterExport(r *export.Registry) {
 				UNION SELECT created_by FROM imports WHERE workspace_id = $1 UNION SELECT started_by FROM imports WHERE workspace_id = $1
 				UNION SELECT created_by FROM work_item_links WHERE workspace_id = $1 UNION SELECT created_by FROM work_item_comments WHERE workspace_id = $1
 				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1
-				UNION SELECT created_by FROM files WHERE workspace_id = $1 UNION SELECT completed_by FROM cycles WHERE workspace_id = $1
+				UNION SELECT created_by FROM files WHERE workspace_id = $1
+				UNION SELECT unnest(ARRAY[created_by, archived_by]) FROM pages WHERE workspace_id = $1 UNION SELECT user_id FROM page_mentions WHERE workspace_id = $1 UNION SELECT completed_by FROM cycles WHERE workspace_id = $1
 				UNION SELECT (result #>> '{lead,id}')::uuid FROM cycles WHERE workspace_id = $1
 				UNION SELECT (jsonb_path_query(result, '$.people[*].id') #>> '{}')::uuid FROM cycles WHERE workspace_id = $1 UNION SELECT user_id FROM notifications WHERE workspace_id = $1
 				UNION SELECT actor_id FROM notifications WHERE workspace_id = $1 UNION SELECT user_id FROM subscriptions WHERE workspace_id = $1
@@ -62,6 +63,12 @@ func RegisterExport(r *export.Registry) {
 	r.AddSheet(export.Sheet{
 		Name: "comments", About: "What people wrote about the work items of one project, also about archived ones.", PerProject: true,
 		Columns: []string{"Work item", "Author", "Written", "Edited", "Comment"}, Rows: commentRows,
+	})
+	r.AddFiles(export.Files{
+		Folder: "pages", Title: "THE PAGES OF EACH PROJECT", Text: true,
+		About: "pages/<project>/ has every page twice: <title>.md to read, and <title>.json with every detail of the text. " +
+			"The parent_id in it is the id of the page above. Pages with the same title have a number. Archived pages are only in json/pages.json, and their texts in json/documents.json.",
+		Rows: pageRows,
 	})
 }
 

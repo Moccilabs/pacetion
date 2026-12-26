@@ -44,10 +44,10 @@ type eventsInput struct {
 }
 
 type signalBody struct {
-	ID        uuid.UUID  `json:"id" doc:"The ID of the event. inbox.changed and subscription.changed have one of their own."`
+	ID        uuid.UUID  `json:"id" doc:"The ID of the event. inbox.changed, subscription.changed and favorites.changed have one of their own."`
 	Type      event.Type `json:"type" example:"work_item.updated" doc:"What happened. Clients ignore names they do not know."`
 	ProjectID *uuid.UUID `json:"project_id,omitempty" doc:"Missing for what belongs to no project."`
-	SubjectID uuid.UUID  `json:"subject_id" doc:"The work item, project, person and so on that it is about. inbox.changed and subscription.changed are only sent to the person they are about."`
+	SubjectID uuid.UUID  `json:"subject_id" doc:"The work item, project, person and so on that it is about. inbox.changed, subscription.changed and favorites.changed are only sent to the person they are about."`
 }
 
 type resetBody struct{}
@@ -196,12 +196,13 @@ func changesAccess(t event.Type) bool {
 // audience says who may learn of things that belong to no project. What is not listed here
 // reaches nobody.
 var audience = map[string]authz.Permission{
-	"workspace": authz.WorkspaceView,
-	"label":     authz.WorkspaceView,
-	"member":    authz.MemberView,
-	"invite":    authz.MemberManage,
-	"join_link": authz.MemberManage,
-	"export":    authz.WorkspaceExport,
+	"workspace":   authz.WorkspaceView,
+	"label":       authz.WorkspaceView,
+	"member":      authz.MemberView,
+	"invite":      authz.MemberManage,
+	"join_link":   authz.MemberManage,
+	"export":      authz.WorkspaceExport,
+	"integration": authz.WorkspaceManage,
 }
 
 func maySee(actor authz.Actor, signal event.Signal) bool {
