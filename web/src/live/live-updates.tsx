@@ -44,8 +44,9 @@ function collector(queryClient: QueryClient, load: (outdated: Outdated) => Promi
   const flush = async () => {
     timer = undefined;
     // A change on its way shows already, and what is stored now would hide it for a moment. A load
-    // that a newer one keeps interrupting would never end. So all of these come first.
-    if (loading || isHeld() || queryClient.isMutating() > 0) {
+    // that a newer one keeps interrupting would never end. The next page of a list would be stopped,
+    // as if nobody had asked for it. So all of these come first.
+    if (loading || isHeld() || queryClient.isMutating() > 0 || isLoadingMore(queryClient)) {
       schedule();
       return;
     }
@@ -68,6 +69,9 @@ function collector(queryClient: QueryClient, load: (outdated: Outdated) => Promi
     schedule();
   };
 }
+
+/** Whether a list is being loaded further, as with "Load older entries". */
+const isLoadingMore = (queryClient: QueryClient) => queryClient.isFetching({ predicate: ({ state }) => Boolean(state.fetchMeta?.fetchMore) }) > 0;
 
 const covers = (a: QueryKey, b: QueryKey) => a.length <= b.length && a.every((part, n) => part === b[n]);
 
