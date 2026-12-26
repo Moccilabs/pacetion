@@ -16,6 +16,10 @@
   padding: 9px 0;
   color: var(--foreground);
 }
+.pacetion-editor.pacetion-page .bn-block-content:is([data-content-type="callout"], [data-content-type="image"]) {
+  margin: 8px 0;
+  padding: 0;
+}
 .pacetion-editor.pacetion-page .bn-block-content[data-content-type="heading"] {
   --level: 24px;
   padding: 22px 0 6px;

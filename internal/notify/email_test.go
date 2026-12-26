@@ -40,6 +40,7 @@ func TestWords(t *testing.T) {
 	}{
 		{Unread{Kind: mention, Actor: "Maya", Comment: "Look"}, "Maya mentioned you", "Look"},
 		{Unread{Kind: mention, Comment: "Look"}, "Someone mentioned you", "Look"},
+		{Unread{Kind: mention, Actor: "Maya", PageID: &uuid.UUID{}}, "Maya mentioned you in a page", ""},
 		{Unread{Kind: comment, Actor: "Maya", Comment: "Look"}, "Maya commented", "Look"},
 		{Unread{Kind: assignment, Actor: "Maya"}, "Maya assigned you", ""},
 		{Unread{Kind: assignment, Actor: "Maya", DueDate: date("2027-01-04")}, "Maya assigned you", "Due 4 Jan 2027"},

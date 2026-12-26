@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { heading, open, press } from "./test/open";
-import { FakeText, page, paragraph } from "./test/pages";
+import { FakeText, page, paragraph, withoutLayout } from "./test/pages";
 import { project } from "./test/projects";
 import { acme, fakeServer, problem, rafi } from "./test/server";
 import { streams } from "./test/stream";
@@ -25,13 +25,11 @@ vi.mock("./collab/local-store", () => ({
 beforeEach(() => {
   texts.length = 0;
   kept.clear();
-  // jsdom has no layout.
-  Range.prototype.getBoundingClientRect = () => new DOMRect();
-  Element.prototype.getBoundingClientRect = () => Object.assign(new DOMRect(), { toJSON: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) });
-  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
-  Element.prototype.scrollIntoView = () => {};
-  document.elementFromPoint = () => null;
+  withoutLayout();
 });
+
+/** What the line below the text says. */
+const hint = "Type / for blocks, @ to mention";
 
 const web = () => project("WEB", "Website");
 const start = (projects = [web()], written = [page("p1", "Guidelines", projects[0]!, ["Keep it short."])]) => fakeServer({ user: rafi, workspaces: [acme], projects, written });
@@ -126,7 +124,7 @@ test.each([
   await waitFor(async () => expect((await text()).getAttribute("contenteditable")).toBe("false"));
   expect(screen.getByText("Keep it short.")).toBeTruthy();
   expect((await title()).readOnly).toBe(true);
-  expect(screen.queryByRole("button", { name: "Type / for blocks" })).toBeNull();
+  expect(screen.queryByRole("button", { name: hint })).toBeNull();
 });
 
 test("a change that makes the page too large can be given up", async () => {
@@ -185,16 +183,16 @@ test("the slash menu makes blocks with the keyboard alone", async () => {
   start();
   open("/acme/pages/p1");
   await arrive("");
-  await userEvent.click(screen.getByRole("button", { name: "Type / for blocks" }));
+  await userEvent.click(screen.getByRole("button", { name: hint }));
   const menu = await screen.findByRole("listbox", { name: "Blocks" });
   expect(within(menu).getAllByRole("option").map((option) => option.textContent)).toEqual([
-    "Text", "Heading 1#", "Heading 2##", "Heading 3###", "Bulleted list-", "Numbered list1.", "Checklist[ ]", "Quote>", "Code```", "Table",
+    "Text", "Heading 1#", "Heading 2##", "Heading 3###", "Bulleted list-", "Numbered list1.", "Checklist[ ]", "Quote>", "Code```", "Callout", "Table", "Image",
   ]);
   expect(chosen().textContent).toContain("Text");
   const editor = await text();
   expect(editor.getAttribute("aria-activedescendant")).toBe(chosen().id);
   fireEvent.keyDown(editor, { key: "ArrowUp" });
-  expect(chosen().textContent).toContain("Table");
+  expect(chosen().textContent).toContain("Image");
   fireEvent.keyDown(editor, { key: "ArrowDown" });
   fireEvent.keyDown(editor, { key: "ArrowDown" });
   expect(chosen().textContent).toContain("Heading 1");
@@ -204,7 +202,7 @@ test("the slash menu makes blocks with the keyboard alone", async () => {
   expect(screen.queryByRole("listbox")).toBeNull();
   // Escape leads out of the text, because Tab moves list items.
   fireEvent.keyDown(editor, { key: "Escape" });
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Type / for blocks" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: hint }));
 });
 
 test("nobody overwrites a title that somebody else has changed", async () => {

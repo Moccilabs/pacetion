@@ -53,9 +53,9 @@ func (q *Queries) ChooseSubscription(ctx context.Context, arg ChooseSubscription
 }
 
 const createNotification = `-- name: CreateNotification :execrows
-INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, slack_reason, slack_state, shown_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11::date, $12, $13::text, $13::text IS NOT NULL,
-    $14::text, CASE WHEN $14::text IS NOT NULL THEN 'waiting' END, clock_timestamp())
+INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, page_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, slack_reason, slack_state, shown_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12::date, $13, $14::text, $14::text IS NOT NULL,
+    $15::text, CASE WHEN $15::text IS NOT NULL THEN 'waiting' END, clock_timestamp())
 ON CONFLICT ON CONSTRAINT notifications_user_event_key DO NOTHING
 `
 
@@ -66,6 +66,7 @@ type CreateNotificationParams struct {
 	ProjectID   uuid.UUID
 	WorkItemID  *uuid.UUID
 	CycleID     *uuid.UUID
+	PageID      *uuid.UUID
 	CommentID   *uuid.UUID
 	ActorID     *uuid.UUID
 	Reason      string
@@ -85,6 +86,7 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 		arg.ProjectID,
 		arg.WorkItemID,
 		arg.CycleID,
+		arg.PageID,
 		arg.CommentID,
 		arg.ActorID,
 		arg.Reason,
@@ -438,7 +440,7 @@ func (q *Queries) LockInbox(ctx context.Context, arg LockInboxParams) error {
 }
 
 const lockNotification = `-- name: LockNotification :one
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id, slack_reason, slack_state, slack_job FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND in_app FOR UPDATE
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id, page_id, slack_reason, slack_state, slack_job FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND in_app FOR UPDATE
 `
 
 type LockNotificationParams struct {
@@ -473,6 +475,7 @@ func (q *Queries) LockNotification(ctx context.Context, arg LockNotificationPara
 		&i.AwaitsEmail,
 		&i.EmailedAt,
 		&i.CycleID,
+		&i.PageID,
 		&i.SlackReason,
 		&i.SlackState,
 		&i.SlackJob,
@@ -481,7 +484,7 @@ func (q *Queries) LockNotification(ctx context.Context, arg LockNotificationPara
 }
 
 const lockStatusNotifications = `-- name: LockStatusNotifications :many
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id, slack_reason, slack_state, slack_job FROM notifications
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id, page_id, slack_reason, slack_state, slack_job FROM notifications
 WHERE workspace_id = $1 AND work_item_id = $2::uuid AND user_id = $3 AND actor_id IS NOT DISTINCT FROM $4::uuid AND reason = 'status'
 ORDER BY last_event_id DESC
 FOR UPDATE
@@ -532,6 +535,7 @@ func (q *Queries) LockStatusNotifications(ctx context.Context, arg LockStatusNot
 			&i.AwaitsEmail,
 			&i.EmailedAt,
 			&i.CycleID,
+			&i.PageID,
 			&i.SlackReason,
 			&i.SlackState,
 			&i.SlackJob,

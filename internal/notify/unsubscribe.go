@@ -47,10 +47,13 @@ func (l *Links) about(slug string, u Unread) string {
 	return l.inbox(slug) + "?notification=" + u.ID.String()
 }
 
-// subject leads to the work item itself, or to the cycles of the project.
+// subject leads to the work item or the page itself, or to the cycles of the project.
 func (l *Links) subject(slug string, u Unread) string {
 	if u.Kind == cycleEnds {
 		return l.base.JoinPath(slug, "projects", u.Project, "cycles").String()
+	}
+	if u.PageID != nil {
+		return l.base.JoinPath(slug, "pages", u.PageID.String()).String()
 	}
 	return l.base.JoinPath(slug, "work-items", u.Code).String()
 }

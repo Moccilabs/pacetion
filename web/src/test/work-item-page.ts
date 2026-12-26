@@ -78,7 +78,7 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
   if (area === "documents") {
     const item = find(part ?? "")!;
     const page = pageOf(state, item);
-    page.description ??= { version: 0, schema_version: 2, content: [] };
+    page.description ??= { version: 0, schema_version: 3, content: [] };
     if (method === "GET") return { body: page.description };
     const { version, content, schema_version: schema } = body as StoredDocument;
     if (version !== page.description.version) return problem(409, "version_conflict", "Someone else changed the text in the meantime.", { current: page.description });

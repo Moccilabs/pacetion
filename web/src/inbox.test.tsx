@@ -5,6 +5,7 @@ import type { Notification } from "./api/client";
 import { byDay, clockTime, detail, lead, parseInboxSearch, snoozeChoices, subject, verb } from "./screens/inbox/view";
 import { ago, jon, maya, notification } from "./test/inbox";
 import { open } from "./test/open";
+import { page } from "./test/pages";
 import { project } from "./test/projects";
 import { acme, fakeServer, member, problem, rafi } from "./test/server";
 import { streams } from "./test/stream";
@@ -47,7 +48,7 @@ function start(path = "/acme/inbox", inbox = [notification("n1"), assigned(), mo
     ],
     pages: {
       "item-WEB-1": {
-        description: { version: 1, schema_version: 2, content: [paragraph("It is too tall.")] },
+        description: { version: 1, schema_version: 3, content: [paragraph("It is too tall.")] },
         activity: [
           { id: "e1", type: "work_item.created", at: "2026-12-20T00:00:00Z", actor: jon },
           comment("c0", maya, "I have a picture.", { can_edit: false }),
@@ -62,6 +63,11 @@ function start(path = "/acme/inbox", inbox = [notification("n1"), assigned(), mo
 }
 
 const gone = (state: "archived" | "deleted", title: string) => ({ id: "item-WEB-1", code: "WEB-1", title, state });
+/** Jon mentioned the user in a page. */
+const mentioned = (id: string, title: string, state: "open" | "archived" | "deleted", minutes: number) => {
+  const { comment: _, work_item: __, ...others } = notification(id, { at: ago(minutes) });
+  return { ...others, page: { id: "p1", title, state, project: "WEB" } };
+};
 const offered = (now: string, timezone = "Asia/Jakarta") => snoozeChoices(timezone, new Date(now)).map(({ name, at }) => `${name} ${clockTime(at, timezone, new Date(now))} ${at.toISOString()}`);
 
 const list = () => within(screen.getByRole("region", { name: "Notifications" }));
@@ -201,6 +207,30 @@ describe("the inbox", () => {
   });
 
   // E04-REQ-05
+  // E10-REQ-08
+  test("shows the page that somebody is mentioned in, with the way to it", async () => {
+    const { server, app } = start("/acme/inbox", [mentioned("n1", "Guidelines", "open", 10), mentioned("n2", "Old notes", "archived", 20), mentioned("n3", "", "deleted", 30)]);
+    server.state.written.push(page("p1", "Guidelines", server.state.projects[0]!, ["Keep it short."]));
+    const link = await screen.findByRole("link", { name: /Guidelines/ });
+    expect(link.textContent).toBe("JDJon Dimasmentioned youUnread10mGuidelinesPage in WEB");
+    await userEvent.click(link);
+    let item = within(await pane());
+    expect(await item.findByText("Keep it short.")).toBeTruthy();
+    expect(item.getByRole("button", { name: "Snooze" })).toBeTruthy();
+    expect(item.queryByText(/ubscribe/)).toBeNull();
+    await userEvent.click(item.getByRole("link", { name: "Open page" }));
+    await waitFor(() => expect(app.path()).toBe("/acme/pages/p1"));
+
+    document.body.replaceChildren();
+    open("/acme/inbox?notification=n2");
+    item = within(await pane());
+    expect(await item.findByText("It was archived.")).toBeTruthy();
+    expect(item.queryByRole("link", { name: "Open page" })).toBeNull();
+    await userEvent.click(await screen.findByRole("link", { name: /Deleted page/ }));
+    expect(await within(await pane()).findByText("It was deleted for good.")).toBeTruthy();
+  });
+
+  // E04-REQ-04
   test("says that a work item was archived or deleted, or that a comment is gone", async () => {
     const { server } = start("/acme/inbox?notification=n1", [
       notification("n1", { work_item: gone("archived", "Fix the header") }),

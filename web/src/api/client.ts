@@ -28,9 +28,14 @@ export type Activity = components["schemas"]["ActivityBody"];
 export type FieldChange = components["schemas"]["FieldChangeBody"];
 export type Comment = components["schemas"]["ActivityCommentBody"];
 export type Attachment = components["schemas"]["AttachmentBody"];
+export type PageFile = components["schemas"]["PageFileBody"];
 export type StoredDocument = components["schemas"]["DocumentBody"];
 export type Page = components["schemas"]["PageBody"];
 export type ListedPage = components["schemas"]["ListedPageBody"];
+export type ListedDoc = components["schemas"]["DocBody"];
+export type RecentDoc = components["schemas"]["RecentDocBody"];
+/** Who and what a text means with its IDs, as far as the user may know. */
+export type References = components["schemas"]["ReferencesBody"];
 export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
 export type Priority = WorkItem["priority"];

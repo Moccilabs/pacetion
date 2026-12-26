@@ -32,6 +32,15 @@ type slackers struct {
 
 func startSlack(t *testing.T, options ...func(*config.App)) slackers {
 	t.Helper()
+	s, option := fakeSlack(t)
+	s.team = startTeam(t, append(options, option)...)
+	s.rafi.createProject("WEB")
+	return s
+}
+
+// fakeSlack returns a Slack with an app for everyone in the team, and the option to use it.
+func fakeSlack(t *testing.T) (slackers, func(*config.App)) {
+	t.Helper()
 	fake := &slacktest.Server{}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
@@ -43,9 +52,7 @@ func startSlack(t *testing.T, options ...func(*config.App)) slackers {
 		{ID: "U1", Email: "Rafi@Company.com"}, {ID: "U2", Email: "priya@company.com"}, {ID: "U3", Email: "maya@company.com"}, {ID: "U4", Email: "jon@company.com"},
 	}}
 	fake.Add(botToken, app)
-	s := slackers{team: startTeam(t, append(options, func(cfg *config.App) { cfg.SlackAPI = address })...), fake: fake, app: app}
-	s.rafi.createProject("WEB")
-	return s
+	return slackers{fake: fake, app: app}, func(cfg *config.App) { cfg.SlackAPI = address }
 }
 
 // startSlackConnected also connects Slack and looks everyone up.
@@ -480,6 +487,32 @@ func TestAccessIsCheckedBeforeSending(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A mention in a page leads to that page, unless it is archived before the message goes out.
+func TestPageMentionsInSlack(t *testing.T) {
+	t.Parallel()
+	s, option := fakeSlack(t)
+	s.team, _ = startPages(t, option)
+	s.startWorker(t, nil)
+	s.connect(t, s.rafi, botToken)
+	maya := s.id(t, "maya@company.com")
+	page := s.rafi.createPage("Goals")
+	s.rafi.writeText(page, 1, paragraph(mentionOf(maya))).want(t, http.StatusOK, "")
+	want := "maya: Rafi Pratama mentioned you in a page / Goals"
+	s.wantSent(t, want)
+	if got, to := s.fake.Messages()[0].URL, s.instance.app.cfg.BaseURL.JoinPath("acme/pages", fmt.Sprint(page["id"])).String(); got != to {
+		t.Errorf("the link leads to %s, want %s", got, to)
+	}
+
+	other := s.rafi.createPage("Old")
+	s.fake.Limit(1, 600)
+	s.rafi.writeText(other, 1, paragraph(mentionOf(maya))).want(t, http.StatusOK, "")
+	s.settle(t)
+	s.waitFor(t, "SELECT CASE WHEN count(*) = 0 THEN 1 ELSE 0 END FROM river_job WHERE kind = 'notify.slack' AND state IN ('available', 'scheduled') AND metadata::text LIKE '%snoozes%'")
+	s.rafi.archivePage(other)
+	s.retry(t)
+	s.wantSent(t, want)
 }
 
 // The same while Slack answers something that has to be asked first.

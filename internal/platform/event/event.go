@@ -100,6 +100,18 @@ const (
 	// PageUpdated is about the title. DocumentUpdated is about the text.
 	PageCreated Type = "page.created"
 	PageUpdated Type = "page.updated"
+	// PageMoved gives a page another place in its project: parent_id, or only its rank among the pages
+	// next to it. What is below it goes along without an event of its own.
+	PageMoved Type = "page.moved"
+	// PageArchived and PageRestored are about one page and everything that was archived with it, which
+	// page_ids lists. PageRestored has parent_id when the page could not go back to its place.
+	PageArchived Type = "page.archived"
+	PageRestored Type = "page.restored"
+	// PageDeleted has no actor either: the page was archived long enough ago. Those of a project that is
+	// deleted go without a word.
+	PageDeleted Type = "page.deleted"
+	// PageMentioned is published once for everyone who is mentioned in the text, as mentioned_ids.
+	PageMentioned Type = "page.mentioned"
 
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.

@@ -54,6 +54,9 @@ type Shared interface {
 	TextAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor, id uuid.UUID) (projectID uuid.UUID, write bool, err error)
 	// TextProject returns the project of the thing with this ID, whoever asks.
 	TextProject(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID) (projectID uuid.UUID, err error)
+	// TextKept is called with every new copy of the text. embeds are the people, work items and files in
+	// it, and by lists who has typed since the last copy, the latest at the end.
+	TextKept(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID, by []uuid.UUID, embeds editorschema.Embeds) error
 }
 
 // Users is what this module needs to know about accounts.
@@ -262,9 +265,10 @@ func writeTexts(line *strings.Builder, inlines []any) {
 		part := inline.(map[string]any)
 		if text, ok := part["text"].(string); ok {
 			line.WriteString(text)
-		} else {
-			writeTexts(line, part["content"].([]any)) // a link
+		} else if content, ok := part["content"].([]any); ok {
+			writeTexts(line, content) // a link
 		}
+		// People and work items have no words of their own: who reads the text may not know them.
 	}
 }
 

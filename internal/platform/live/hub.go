@@ -186,7 +186,8 @@ func (h *Hub) publish(signal event.Signal) {
 			}
 		}
 	}
-	if changesAccess(signal.Type) {
+	// Nobody has other rights after a page was archived, but whoever has it open loses it.
+	if changesAccess(signal.Type) || signal.Type == event.PageArchived {
 		for _, fn := range h.onAccess {
 			fn()
 		}

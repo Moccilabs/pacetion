@@ -21,7 +21,7 @@ import (
 // maxExcerpt is how many characters of a comment the inbox shows at most.
 const maxExcerpt = 200
 
-// What has become of the work item or the cycle of a notification.
+// What has become of the work item, the cycle or the page of a notification.
 const (
 	stateOpen     = "open"
 	stateArchived = "archived"
@@ -52,6 +52,13 @@ type notifiedCycleBody struct {
 	OpenCount int       `json:"open_count" doc:"How many work items you still have to complete in it."`
 }
 
+type notifiedPageBody struct {
+	ID      uuid.UUID `json:"id"`
+	Title   string    `json:"title" doc:"Empty when it has none, or when it is not known any more."`
+	State   string    `json:"state" enum:"open,archived,deleted" doc:"An archived page can be restored, a deleted one is gone for good."`
+	Project string    `json:"project" example:"WEB" doc:"The identifier of its project."`
+}
+
 type notifiedCommentBody struct {
 	ID      uuid.UUID `json:"id"`
 	Excerpt string    `json:"excerpt" doc:"How the comment begins, on one line and with the names of the people in it."`
@@ -69,9 +76,10 @@ type notificationBody struct {
 	At           time.Time            `json:"at" doc:"When it arrived, or came back after a snooze."`
 	Actor        *personBody          `json:"actor,omitempty" doc:"Who did it. Missing when the account is gone, or when the system did it."`
 	Integration  string               `json:"integration,omitempty" enum:"github" doc:"The service that did it, when no person did."`
-	WorkItem     *notifiedItemBody    `json:"work_item,omitempty" doc:"Missing only for the reason cycle."`
+	WorkItem     *notifiedItemBody    `json:"work_item,omitempty" doc:"Missing for the reason cycle, and for the reason mention when there is a page."`
 	Cycle        *notifiedCycleBody   `json:"cycle,omitempty" doc:"Only for the reason cycle."`
-	Comment      *notifiedCommentBody `json:"comment,omitempty" doc:"For the reasons mention and comment. Missing when the comment is deleted."`
+	Page         *notifiedPageBody    `json:"page,omitempty" doc:"The page that somebody is mentioned in, for the reason mention."`
+	Comment      *notifiedCommentBody `json:"comment,omitempty" doc:"For the reasons mention and comment. Missing when the comment is deleted, and for a page."`
 	Status       *notifiedStatusBody  `json:"status,omitempty" doc:"For the reason status. Missing when the work item is deleted."`
 	DueDate      *httpapi.Date        `json:"due_date,omitempty" doc:"For the reason due_date: the date that it reminds of. The work item may have another one now. For the reason cycle: the last day of the cycle."`
 	Read         bool                 `json:"read"`
@@ -228,7 +236,7 @@ func toNotifications(ctx context.Context, q *store.Queries, actor authz.Actor, r
 	bodies := make([]notificationBody, len(rows))
 	for n, row := range rows {
 		body := notificationBody{
-			ID: row.ID, Reason: row.Reason, At: row.ShownAt.UTC(), WorkItem: toNotifiedItem(row), Cycle: toNotifiedCycle(row), DueDate: httpapi.NewDate(row.RemindsOf), Read: row.ReadAt != nil, Done: row.DoneAt != nil,
+			ID: row.ID, Reason: row.Reason, At: row.ShownAt.UTC(), WorkItem: toNotifiedItem(row), Cycle: toNotifiedCycle(row), Page: toNotifiedPage(row), DueDate: httpapi.NewDate(row.RemindsOf), Read: row.ReadAt != nil, Done: row.DoneAt != nil,
 			Integration: row.Integration,
 		}
 		if row.SnoozedUntil != nil && row.SnoozedUntil.After(time.Now()) {
@@ -264,6 +272,21 @@ func toNotifiedCycle(row store.ListNotificationsRow) *notifiedCycleBody {
 		cycle.State = "completed"
 	}
 	return cycle
+}
+
+func toNotifiedPage(row store.ListNotificationsRow) *notifiedPageBody {
+	if row.PageID == nil {
+		return nil
+	}
+	page := &notifiedPageBody{ID: *row.PageID, Project: row.Identifier, State: stateDeleted}
+	if row.PageTitle == nil || row.PageArchivedAt != nil && time.Since(*row.PageArchivedAt) > retention {
+		return page // the next daily job deletes it, and until then nobody sees it
+	}
+	page.Title, page.State = *row.PageTitle, stateOpen
+	if row.PageArchivedAt != nil {
+		page.State = stateArchived
+	}
+	return page
 }
 
 func toNotifiedItem(row store.ListNotificationsRow) *notifiedItemBody {

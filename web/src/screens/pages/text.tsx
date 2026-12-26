@@ -6,17 +6,29 @@ import { type CollaborationUser, withCollaboration } from "@blocknote/core/yjs";
 import { Add01Icon } from "@hugeicons/core-free-icons";
 import type { Block } from "@pacetion/editor-schema";
 import { fragmentName } from "@pacetion/editor-schema/blocknote";
+import { useQueryClient } from "@tanstack/react-query";
 import { TextSelection } from "prosemirror-state";
-import { type KeyboardEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { colorOf } from "../../collab/colors";
 import type { SharedText } from "../../collab/shared-text";
 import { Icon } from "../../components/icon";
+import { useDemo } from "../../demo";
+import type { TextPlace } from "../../editor/embeds";
+import { HostedEmbeds, Hosts } from "../../editor/hosts";
+import { listenForMentions, MentionMenu } from "../../editor/mention-menu";
+import { pasteItem } from "../../editor/paste-item";
+import type { SuggestionsHandle } from "../../editor/suggestions";
 import type { Editor } from "../../editor/toolbar";
 import { createEditor, editorOptions } from "../work-item/editor";
+import { filesIn, hasFiles } from "../work-item/uploads";
 import { FloatingToolbar } from "./floating-toolbar";
-import { listenForSlash, openAtEnd, SlashMenu, type SlashMenuHandle } from "./slash-menu";
+import { ImageUploads, imageTypes, spotAt, UploadingImages } from "./image-uploads";
+import { listenForSlash, openAtEnd, SlashMenu } from "./slash-menu";
 
 type Props = {
+  place: TextPlace;
+  /** The project of the page, whose people can be mentioned. */
+  project: string;
   /** The copy for reading, until the shared text is there. */
   blocks: Block[];
   shared: SharedText | undefined;
@@ -26,10 +38,10 @@ type Props = {
 };
 
 /** The text of a page. It is loaded after the page itself, because the editor is large. */
-export default function PageText({ blocks, shared, canEdit, onReady }: Props) {
+export default function PageText({ place, project, blocks, shared, canEdit, onReady }: Props) {
   const [pressed, setPressed] = useState<Point>();
-  if (!shared) return <Copy blocks={blocks} onPress={setPressed} />;
-  return <SharedEditor key={shared.document.guid} shared={shared} canEdit={canEdit} onReady={onReady} pressed={pressed} />;
+  if (!shared) return <Copy place={place} blocks={blocks} onPress={setPressed} />;
+  return <SharedEditor key={shared.document.guid} place={place} project={project} shared={shared} canEdit={canEdit} onReady={onReady} pressed={pressed} />;
 }
 
 /** A place in the window, as for `posAtCoords`. */
@@ -42,8 +54,9 @@ const setEditable = (editor: Editor, is: boolean) => {
 const root = "bn-root pacetion-editor pacetion-page";
 
 /** The same editor, which nobody can write in yet, so that nothing moves when the shared text comes. */
-function Copy({ blocks, onPress }: { blocks: Block[]; onPress: (place: Point) => void }) {
-  const [editor] = useState(() => createEditor("Text", blocks));
+function Copy({ place, blocks, onPress }: { place: TextPlace; blocks: Block[]; onPress: (place: Point) => void }) {
+  const [hosts] = useState(() => new Hosts());
+  const [editor] = useState(() => createEditor("Text", blocks, hosts));
   const text = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setEditable(editor, false);
@@ -51,21 +64,31 @@ function Copy({ blocks, onPress }: { blocks: Block[]; onPress: (place: Point) =>
     return () => editor.unmount();
   }, [editor]);
   // Whoever wants to write already gets the cursor there as soon as that works.
-  return <div ref={text} aria-busy onPointerUp={({ clientX, clientY }) => onPress({ left: clientX, top: clientY })} className={root} />;
+  return (
+    <>
+      <div ref={text} aria-busy onPointerUp={({ clientX, clientY }) => onPress({ left: clientX, top: clientY })} className={root} />
+      <HostedEmbeds editor={editor} hosts={hosts} place={place} />
+    </>
+  );
 }
 
-function openEditor({ document, awareness }: SharedText): Editor {
+const hintText = "Type / for blocks, @ to mention";
+
+function openEditor({ document, awareness }: SharedText, hosts: Hosts, uploads: ImageUploads): Editor {
   const user = awareness.getLocalState()!.user as { id: string; name: string; color: string };
   const editor = BlockNoteEditor.create(
     withCollaboration({
-      ...editorOptions("Text"),
+      ...editorOptions("Text", hosts),
+      extensions: [uploads.extension],
       // Otherwise everyone who opens the page would add a block to it.
       trailingBlock: false,
-      placeholders: { default: "Type / for blocks", emptyDocument: "Write something, or type / for blocks" },
+      placeholders: { default: hintText, emptyDocument: "Write something, or type / for blocks" },
       collaboration: { fragment: document.getXmlFragment(fragmentName), user, provider: { awareness }, renderCursor, showCursorLabels: "always" },
     }),
   );
   listenForSlash(editor);
+  listenForMentions(editor);
+  uploads.editor = editor;
   return editor;
 }
 
@@ -82,21 +105,27 @@ function renderCursor({ id, name }: CollaborationUser): HTMLElement {
   return cursor;
 }
 
-function SharedEditor({ shared, canEdit, onReady, pressed }: Omit<Props, "blocks"> & { shared: SharedText; pressed: Point | undefined }) {
-  const [editor] = useState(() => openEditor(shared));
+function SharedEditor({ place, project, shared, canEdit, onReady, pressed }: Omit<Props, "blocks"> & { shared: SharedText; pressed: Point | undefined }) {
+  const queryClient = useQueryClient();
+  const [hosts] = useState(() => new Hosts());
+  const [uploads] = useState(() => new ImageUploads(place));
+  const [editor] = useState(() => openEditor(shared, hosts, uploads));
   const [isAtEnd, setAtEnd] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const tools = useRef<{ focus: () => void }>(null);
   const hint = useRef<HTMLButtonElement>(null);
-  const slash = useRef<SlashMenuHandle>(null);
+  const slash = useRef<SuggestionsHandle>(null);
+  const mentions = useRef<SuggestionsHandle>(null);
+  const chooser = useRef<HTMLInputElement>(null);
   const help = useId();
+  const canUpload = !useDemo();
   const ready = useEffectEvent(onReady);
   const start = useEffectEvent(() => {
     const view = editor.prosemirrorView;
-    const place = pressed && canEdit && document.activeElement === document.body && view.posAtCoords(pressed);
-    if (!place) return;
-    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(place.pos))));
+    const spot = pressed && canEdit && document.activeElement === document.body && view.posAtCoords(pressed);
+    if (!spot) return;
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(spot.pos))));
     editor.focus();
   });
 
@@ -121,15 +150,16 @@ function SharedEditor({ shared, canEdit, onReady, pressed }: Omit<Props, "blocks
       element.removeEventListener("focusin", look);
       element.removeEventListener("focusout", look);
       ready(undefined);
+      uploads.stop();
       editor.unmount();
     };
-  }, [editor, help]);
+  }, [editor, uploads, help]);
   useEffect(() => setEditable(editor, canEdit), [editor, canEdit]);
   useEffect(() => start(), []);
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (!text.current!.contains(event.target as Node) || !canEdit) return;
-    const isTaken = slash.current?.onKey(event) || moveOut(event);
+    const isTaken = slash.current?.onKey(event) || mentions.current?.onKey(event) || moveOut(event);
     if (!isTaken) return;
     event.preventDefault();
     event.stopPropagation();
@@ -141,16 +171,50 @@ function SharedEditor({ shared, canEdit, onReady, pressed }: Omit<Props, "blocks
     else return false;
     return true;
   };
+  const onPaste = (event: ClipboardEvent) => {
+    if (!text.current!.contains(event.target as Node) || !canEdit) return;
+    const { clipboardData } = event;
+    if (hasFiles(clipboardData)) {
+      if (canUpload) uploads.add(...withSpot(clipboardData, editor.getTextCursorPosition().block));
+    } else if (!pasteItem(editor, queryClient, place.slug, clipboardData)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  /** The browser would open a file that nobody takes. */
+  const onDrag = (event: DragEvent) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!canEdit || !canUpload) event.dataTransfer.dropEffect = "none";
+    else if (event.type === "drop") uploads.add(...withSpot(event.dataTransfer, blockAt(editor, { left: event.clientX, top: event.clientY })));
+  };
   return (
-    <div ref={frame} onKeyDownCapture={onKeyDown} className="relative">
+    <div ref={frame} onKeyDownCapture={onKeyDown} onPasteCapture={onPaste} onDragOverCapture={onDrag} onDropCapture={onDrag} className="relative">
       <div ref={text} className={root} />
+      <HostedEmbeds editor={editor} hosts={hosts} place={place} />
+      <UploadingImages uploads={uploads} canEdit={canEdit} />
       {canEdit && (
         <>
           <p id={help} hidden>
-            Type a slash for a list of blocks. Press Alt and F10 for the tools for selected text or a table, and Escape to leave the text.
+            Type a slash for a list of blocks, and an at sign for people and work items. Press Alt and F10 for the tools for selected text or a table, and Escape to leave the text.
           </p>
           <FloatingToolbar editor={editor} frame={frame} handle={tools} />
-          <SlashMenu editor={editor} frame={frame} handle={slash} />
+          <SlashMenu editor={editor} frame={frame} handle={slash} onImage={canUpload ? () => chooser.current!.click() : undefined} />
+          <MentionMenu slug={place.slug} project={project} editor={editor} frame={frame} handle={mentions} />
+          {canUpload && (
+            <input
+              ref={chooser}
+              type="file"
+              accept={imageTypes}
+              multiple
+              hidden
+              aria-label="Images"
+              onChange={({ target }) => {
+                if (target.files) uploads.add([...target.files], spotAt(editor.getTextCursorPosition().block));
+                target.value = ""; // so that the same file can be chosen again
+              }}
+            />
+          )}
           <button
             ref={hint}
             type="button"
@@ -158,10 +222,31 @@ function SharedEditor({ shared, canEdit, onReady, pressed }: Omit<Props, "blocks
             className={`mt-3 flex h-8 w-full items-center gap-2.5 rounded-sm text-left text-[15px] text-muted-foreground opacity-70 hover:opacity-100 focus:opacity-100 ${isAtEnd ? "opacity-0!" : ""}`}
           >
             <Icon icon={Add01Icon} />
-            Type / for blocks
+            {hintText}
           </button>
         </>
       )}
     </div>
   );
+}
+
+/** What `ImageUploads.add` takes. */
+function withSpot(transfer: DataTransfer, block: Parameters<typeof spotAt>[0]): Parameters<ImageUploads["add"]> {
+  const [files, folders] = filesIn(transfer);
+  return [files, spotAt(block), folders];
+}
+
+/** The block below the pointer, or the last one. */
+function blockAt(editor: Editor, place: Point) {
+  const view = editor.prosemirrorView;
+  const found = view.posAtCoords(place);
+  let block: ReturnType<Editor["getBlock"]>;
+  if (found) {
+    const at = view.state.doc.resolve(found.pos);
+    // From the outside to the inside.
+    for (let depth = 1; depth <= at.depth; depth++) block = editor.getBlock((at.node(depth).attrs.id as string | null) ?? "") ?? block;
+    // A block without a text of its own is next to the place, not around it.
+    block = editor.getBlock((at.nodeAfter?.attrs.id as string | null | undefined) ?? "") ?? block;
+  }
+  return block ?? editor.document.at(-1)!;
 }

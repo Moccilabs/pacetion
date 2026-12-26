@@ -1,0 +1,21 @@
+[
+  {
+    "id": "a",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "workItem",
+        "props": {
+          "item": "0199c1f0-0000-7000-8000-000000000003",
+          "title": "Secret"
+        }
+      }
+    ],
+    "children": []
+  }
+]

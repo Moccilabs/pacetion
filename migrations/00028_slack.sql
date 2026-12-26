@@ -53,14 +53,20 @@ CREATE INDEX notifications_slack_idx ON notifications (workspace_id) WHERE slack
 
 -- +goose Down
 DROP INDEX notifications_slack_idx;
+ALTER TABLE notifications NO FORCE ROW LEVEL SECURITY; -- so that the owner of the table finds them
 DELETE FROM notifications WHERE NOT in_app AND email_reason IS NULL;
+ALTER TABLE notifications FORCE ROW LEVEL SECURITY;
 ALTER TABLE notifications DROP COLUMN slack_job, DROP COLUMN slack_state, DROP COLUMN slack_reason;
+ALTER TABLE notification_settings NO FORCE ROW LEVEL SECURITY;
 DELETE FROM notification_settings WHERE channel = 'slack';
+ALTER TABLE notification_settings FORCE ROW LEVEL SECURITY;
 ALTER TABLE notification_settings
     DROP CONSTRAINT notification_settings_channel_check,
     ADD CONSTRAINT notification_settings_channel_check CHECK (channel IN ('in_app', 'email'));
 DROP TABLE slack_people;
+ALTER TABLE integration_connections NO FORCE ROW LEVEL SECURITY;
 DELETE FROM integration_connections WHERE provider = 'slack';
+ALTER TABLE integration_connections FORCE ROW LEVEL SECURITY;
 ALTER TABLE integration_connections
     DROP CONSTRAINT integration_connections_provider_check,
     ADD CONSTRAINT integration_connections_provider_check CHECK (provider IN ('github'));

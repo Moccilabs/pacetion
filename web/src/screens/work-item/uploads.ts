@@ -118,12 +118,12 @@ export function useUploads({ slug, item, draft = false, onDone }: Options) {
   };
 }
 
-const tooLarge = (limit: number) => `This file is larger than ${fileSize(limit)}`;
+export const tooLarge = (limit: number) => `This file is larger than ${fileSize(limit)}`;
 
 /** Refusals that stay the same however often somebody tries. */
 const finalStatuses = new Set([401, 403, 404, 413, 422]);
 
-function explain(error: unknown): Pick<Upload, "problem" | "canRetry"> {
+export function explain(error: unknown): Pick<Upload, "problem" | "canRetry"> {
   if (!(error instanceof ApiError)) return { problem: "Something went wrong.", canRetry: true };
   // Something in front of Pacetion may allow less, and does not say so.
   const problem = error.status === 413 && error.code !== "file_too_large" ? "The server refuses files of this size." : error.message;
@@ -131,7 +131,7 @@ function explain(error: unknown): Pick<Upload, "problem" | "canRetry"> {
 }
 
 /** The files in what somebody dropped or pasted, and which of them are folders, whose content the browser does not send. */
-function filesIn(transfer: DataTransfer): [File[], Set<File>] {
+export function filesIn(transfer: DataTransfer): [File[], Set<File>] {
   const files: File[] = [];
   const folders = new Set<File>();
   for (const item of transfer.items) {

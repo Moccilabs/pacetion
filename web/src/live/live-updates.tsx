@@ -3,7 +3,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent } from "react";
 import { ApiError, type Project, type User, type Workspace } from "../api/client";
 import { findWorkspace } from "../api/find-workspace";
-import { loadAgain } from "../api/load-again";
+import { loadAgain, nextPagesLanded } from "../api/load-again";
 import { meQuery, projectQuery, workspaceQuery } from "../api/queries";
 import { follow, type Message } from "./connection";
 import { isHeld } from "./hold";
@@ -19,7 +19,10 @@ export function LiveUpdates({ user, workspace }: { user: User; workspace: Worksp
   const load = useEffectEvent(async ({ queries, route }: Outdated) => {
     const routeIsFine = route ? await checkRoute() : true;
     // Otherwise the page is about to change, and would only collect refusals.
-    if (routeIsFine) await Promise.all(distinct(queries).map((queryKey) => loadAgain(queryClient, queryKey)));
+    if (!routeIsFine) return;
+    // Only now, because somebody may have asked for more during the check.
+    await nextPagesLanded(queryClient);
+    await Promise.all(distinct(queries).map((queryKey) => loadAgain(queryClient, queryKey)));
   });
   const outdated = useEffectEvent((message: Message): Outdated => {
     if (message === "reload") return everything;

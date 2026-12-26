@@ -28,10 +28,15 @@ func (s *Store) RegisterExport(r *export.Registry) {
 	})
 	r.LeaveOut("user_files", "The pictures of people belong to their accounts, not to the workspace.")
 	r.AddFiles(export.Files{
-		Folder: contentFolder,
-		About:  "files/<id>/ has one file each. json/files.json says what it belongs to and what it was called.",
-		Rows:   s.exportContents,
+		Folder: contentFolder, Title: "WHAT PEOPLE HAVE UPLOADED",
+		About: "files/<id>/ has one file each. json/files.json says what it belongs to and what it was called.",
+		Rows:  s.exportContents,
 	})
+}
+
+// PathInExport returns where an export has the content of a file.
+func PathInExport(id uuid.UUID, name string) string {
+	return contentFolder + "/" + id.String() + "/" + NameInFolder(name)
 }
 
 func (s *Store) exportContents(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, write func(name string, at time.Time, content io.Reader) error) (missing []string, err error) {
@@ -44,7 +49,7 @@ func (s *Store) exportContents(ctx context.Context, tx pgx.Tx, workspaceID uuid.
 			after = files[len(files)-1].ID
 		}
 		for _, f := range files {
-			name := f.ID.String() + "/" + nameInFolder(f.Name)
+			name := f.ID.String() + "/" + NameInFolder(f.Name)
 			content, err := s.Open(ctx, f)
 			if errors.Is(err, fs.ErrNotExist) {
 				missing = append(missing, fmt.Sprintf("%s/%s: The content was deleted while the export was made, or is lost.", contentFolder, name))

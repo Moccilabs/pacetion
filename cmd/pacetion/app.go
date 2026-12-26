@@ -133,14 +133,14 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
 	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{}, content.NewUpkeep(document.Texts{}))
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{}, content.NewUpkeep(a.jobs, document.Texts{}))
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
 	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep, readmodel.Directory{})
 	a.inbox = notify.New(a.db, notify.Parts{
 		Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Items: a.workItems, Involved: workitem.Directory{},
 		Links: inboxLinks, Slack: slackConnections{a.connected}, SendsEmail: cfg.SMTP != nil,
 	})
-	a.pages = content.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{})
+	a.pages = content.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
 	if a.documents, err = document.New(a.db, a.jobs, document.Parts{
 		Users: identity.Directory{}, Owners: map[string]document.Owner{"work_item": a.workItems}, Shared: map[string]document.Shared{content.Subject: a.pages},
 		Access: a.access, Collab: cfg.CollabURL, Secret: cfg.InternalSecret, Log: log,
@@ -178,6 +178,7 @@ func (a *app) newStore() (*storage.Store, error) {
 		Workspaces: workspace.Directory{}.IDs,
 		Owners: map[string]storage.Owner{
 			storage.Person: identity.NeededFiles, workspace.FileOwner: workspace.NeededFiles, workitem.FileOwner: workitem.NeededFiles,
+			content.Subject: content.NeededFiles,
 		},
 	}
 	if s3 := a.cfg.S3; s3 != nil {

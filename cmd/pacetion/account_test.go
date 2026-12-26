@@ -331,20 +331,30 @@ func TestResetPassword(t *testing.T) {
 	}
 }
 
-// A reset and a password change at the same time both finish, in some order.
+// A reset and a password change at the same time both get an answer. The first one wins: a new
+// password ends the open links, and a reset ends the sessions and the old password.
 func TestResetDuringAPasswordChange(t *testing.T) {
 	t.Parallel()
 	i, rafi := startWithAdmin(t)
 	token := i.resetToken(t, "rafi@company.com")
-	var reset response
+	var change, reset response
 	got := parallel(
-		func() response { return rafi.changePassword(password, newPassword) },
+		func() response { change = rafi.changePassword(password, newPassword); return change },
 		func() response { reset = i.reset(t, token, "password from the link"); return reset },
 		func() response { return login(i.client(t), "rafi@company.com", password) },
 	)
-	if got[http.StatusInternalServerError] != 0 || reset.status != http.StatusOK {
-		t.Errorf("answers: %v", got)
+	changed := change.status == http.StatusNoContent && reset.status == http.StatusGone
+	// Either the session or the old password is gone when the change arrives.
+	refused := change.status == http.StatusUnauthorized || change.status == http.StatusForbidden
+	wasReset := refused && reset.status == http.StatusOK
+	if got[http.StatusInternalServerError] != 0 || !changed && !wasReset {
+		t.Fatalf("the change answers %d, the reset %d, all: %v", change.status, reset.status, got)
 	}
+	valid := newPassword
+	if wasReset {
+		valid = "password from the link"
+	}
+	login(i.client(t), "rafi@company.com", valid).want(t, http.StatusOK, "")
 }
 
 // E01-REQ-30

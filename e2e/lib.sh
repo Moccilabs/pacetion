@@ -48,18 +48,27 @@ FROM workspaces w, generate_series(1, 100000) n;
 SQL
 }
 
-# write_page adds a page to the workspace "first" and writes a text into it. That only works when
-# the app and the collab service reach each other and know the same secret. It keeps the address
-# of the text in $text.
+# write_page adds a page to the workspace "first" and writes a text into it. It keeps the address of
+# the text in $text.
 write_page() {
-  post() { curl -fsS -b "$work/cookies" -H 'Content-Type: application/json' -d "$2" "$api/workspaces/first/$1"; }
   post projects '{"name":"Handbook","identifier":"HAN"}' >/dev/null
-  page=$(post projects/HAN/pages '{"title":"Rules"}' | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
+  page=$(post projects/HAN/pages '{"title":"Rules"}' | id_in)
   text=$api/workspaces/first/documents/page/$page
+  write_text "$1"
+}
+post() { curl -fsS -b "$work/cookies" -H 'Content-Type: application/json' -d "$2" "$api/workspaces/first/$1"; }
+id_in() { grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4; }
+# The app refuses a text of an older editor.
+schema=$(sed -n 's/.*"x-schema-version": *\([0-9]*\).*/\1/p' packages/editor-schema/schema.json)
+# write_text replaces the text of the page. That only works when the app and the collab service
+# reach each other and know the same secret.
+write_text() {
   version=$(curl -fsS -b "$work/cookies" "$text" | sed 's/.*"version":\([0-9]*\).*/\1/')
   look='"textColor":"default","backgroundColor":"default"'
   block="{\"id\":\"rule\",\"type\":\"paragraph\",\"props\":{$look,\"textAlignment\":\"left\"},\"content\":[{\"type\":\"text\",\"text\":\"$1\",\"styles\":{}}],\"children\":[]}"
   curl -fsS -o /dev/null -X PUT -b "$work/cookies" -H 'Content-Type: application/json' \
-    -d "{\"version\":$version,\"schema_version\":2,\"content\":[$block]}" "$text"
+    -d "{\"version\":$version,\"schema_version\":$schema,\"content\":[$block]}" "$text"
 }
 read_page() { curl -fsS -b "$work/cookies" "$text" | grep -o '"text":"[^"]*"' | cut -d'"' -f4; }
+# list_pages prints the tree of the project, with what the user keeps at hand.
+list_pages() { curl -fsS -b "$work/cookies" "$api/workspaces/first/projects/HAN/pages"; }

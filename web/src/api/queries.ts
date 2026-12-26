@@ -238,6 +238,12 @@ export const pagesQuery = (slug: string, project: string) =>
     getNextPageParam: (page) => page.next_cursor,
   });
 
+/** All pages of a project. The first page of the list says how new the tree is. */
+export function useAllProjectPages(slug: string, project: string) {
+  const query = useInfiniteQuery(pagesQuery(slug, project));
+  return { query, ...useAllPages(query) };
+}
+
 export const pageQuery = (slug: string, page: string) =>
   queryOptions({
     queryKey: [...pagesKey(slug), "detail", page],
@@ -250,6 +256,30 @@ export const pageTextQuery = (slug: string, page: string) =>
     queryKey: ["workspaces", "documents", slug, "page", page],
     queryFn: async ({ signal }) =>
       (await api.GET("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}", { params: { path: { slug, owner_type: "page", owner_id: page } }, signal })).data!,
+  });
+
+export const docsKey = (slug: string) => ["workspaces", "docs", slug];
+
+/** The pages of all projects, the latest change first. The first part also has what the user opened last. */
+export const docsQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: docsKey(slug),
+    queryFn: async ({ signal, pageParam }) => (await api.GET("/api/v1/workspaces/{slug}/docs", { params: { path: { slug }, query: pageParam ? { cursor: pageParam } : {} }, signal })).data!,
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** What a formatted text belongs to. */
+export type TextOwner = { type: "page" | "work_item"; id: string };
+
+export const referencesKey = (slug: string) => ["workspaces", "references", slug];
+
+/** The names of people and work items that a text only has the IDs of: at most 100 of each. */
+export const referencesQuery = (slug: string, { type, id }: TextOwner, user: string[], item: string[]) =>
+  queryOptions({
+    queryKey: [...referencesKey(slug), type, id, user, item],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}/references", { params: { path: { slug, owner_type: type, owner_id: id }, query: { user, item } }, signal })).data!,
   });
 
 /** Everything about the cycles of a workspace, or of one project. */
@@ -304,7 +334,7 @@ export const viewQuery = (slug: string, project: string, view: string) =>
     queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/views/{view}", { params: { path: { slug, project, view } }, signal })).data!.view,
   });
 
-export type ArchiveTab = "all" | "projects" | "work-items";
+export type ArchiveTab = "all" | "projects" | "work-items" | "pages";
 
 export const archiveKey = (slug: string) => ["workspaces", "archive", slug];
 
@@ -312,7 +342,7 @@ export const archiveQuery = (slug: string, tab: ArchiveTab) =>
   infiniteQueryOptions({
     queryKey: [...archiveKey(slug), tab],
     queryFn: async ({ signal, pageParam }) => {
-      const type = { all: undefined, projects: "project" as const, "work-items": "work_item" as const }[tab];
+      const type = { all: undefined, projects: "project" as const, "work-items": "work_item" as const, pages: "page" as const }[tab];
       const query = { ...(type && { type }), ...(pageParam && { cursor: pageParam }) };
       return (await api.GET("/api/v1/workspaces/{slug}/archive", { params: { path: { slug }, query }, signal })).data!;
     },

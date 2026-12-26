@@ -63,7 +63,7 @@ func TestNames(t *testing.T) {
 
 func TestFolder(t *testing.T) {
 	for identifier, want := range map[string]string{"WEB": "WEB", "CON": "CON_", "COM1": "COM1_", "LPT9": "LPT9_", "COM": "COM", "COM12": "COM12", "COLT1": "COLT1", "M1": "M1"} {
-		if got := folder(identifier); got != want {
+		if got := Folder(identifier); got != want {
 			t.Errorf("the folder of %s is %s, want %s", identifier, got, want)
 		}
 	}

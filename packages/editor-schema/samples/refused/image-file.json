@@ -1,0 +1,12 @@
+[
+  {
+    "id": "a",
+    "type": "image",
+    "props": {
+      "file": "../../x",
+      "name": "c.png"
+    },
+    "content": [],
+    "children": []
+  }
+]

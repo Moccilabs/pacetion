@@ -37,8 +37,10 @@ test("the names for the editor are the ones of the schema", () => {
 });
 
 test("the editor has the blocks and styles of the schema, and no others", () => {
-  const { blockSpecs, styleSpecs } = createEditor("Description", []).schema;
+  const { blockSpecs, inlineContentSpecs, styleSpecs } = createEditor("Description", []).schema;
   expect(Object.keys(blockSpecs).toSorted()).toEqual([...blockTypes].toSorted());
+  // The editor says "text" for what has no type of its own in the schema.
+  expect(Object.keys(inlineContentSpecs).toSorted()).toEqual(["link", "mention", "text", "workItem"]);
   expect(Object.keys(styleSpecs).toSorted()).toEqual([...styleNames].toSorted());
 });
 

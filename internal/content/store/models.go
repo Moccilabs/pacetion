@@ -11,14 +11,20 @@ import (
 )
 
 type Page struct {
-	ID          uuid.UUID
-	WorkspaceID uuid.UUID
-	ProjectID   uuid.UUID
-	Title       string
-	DocumentID  uuid.UUID
-	CreatedBy   *uuid.UUID
-	UpdatedBy   *uuid.UUID
-	Version     int32
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID           uuid.UUID
+	WorkspaceID  uuid.UUID
+	ProjectID    uuid.UUID
+	Title        string
+	DocumentID   uuid.UUID
+	CreatedBy    *uuid.UUID
+	UpdatedBy    *uuid.UUID
+	Version      int32
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ParentID     *uuid.UUID
+	Rank         string
+	MovedAt      *time.Time
+	ArchivedAt   *time.Time
+	ArchivedBy   *uuid.UUID
+	ArchivedWith *uuid.UUID
 }

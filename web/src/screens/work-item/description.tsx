@@ -2,7 +2,7 @@ import { type Block, schemaVersion } from "@pacetion/editor-schema";
 import { plainText } from "@pacetion/editor-schema/convert";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PencilEdit02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
-import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type StoredDocument } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
 import { descriptionQuery, workItemKey } from "../../api/queries";
@@ -10,7 +10,8 @@ import { Button, Spinner } from "../../components/button";
 import { useCopy } from "../../components/copy";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
-import { Blocks } from "./blocks";
+import { knownNames, type TextPlace } from "../../editor/embeds";
+import { ReadableText } from "./blocks";
 import { Discard, useUnsaved } from "./unsaved";
 
 /** The editor is large, and most people only read. */
@@ -18,10 +19,13 @@ const RichTextEditor = lazy(() => import("./editor"));
 
 type Props = { slug: string; id: string; readOnly: boolean };
 
+const usePlace = (slug: string, id: string) => useMemo((): TextPlace => ({ slug, owner: { type: "work_item", id } }), [slug, id]);
+
 const blocksOf = (document: StoredDocument) => document.content as Block[];
 
 /** The formatted text of a work item. It becomes an editor when somebody clicks on it. */
 export function Description({ slug, id, readOnly }: Props) {
+  const place = usePlace(slug, id);
   const query = useQuery(descriptionQuery(slug, id));
   // What the editor started with. Whatever is loaded later does not replace it.
   const [edited, setEdited] = useState<StoredDocument>();
@@ -89,7 +93,7 @@ export function Description({ slug, id, readOnly }: Props) {
         }}
         className={`flex flex-col gap-2.5 text-[14px] leading-[22px] break-words ${canEdit ? "cursor-text" : ""}`}
       >
-        <Blocks blocks={blocks} />
+        <ReadableText place={place} blocks={blocks} />
       </div>
       {canEdit && (
         <button
@@ -123,6 +127,7 @@ type EditingProps = Omit<Props, "readOnly"> & {
 
 function Editing({ slug, id, start, stored, onReload, onClose }: EditingProps) {
   const queryClient = useQueryClient();
+  const place = usePlace(slug, id);
   const read = useRef<() => Block[]>(undefined);
   const [unsaved, setUnsaved] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -164,7 +169,7 @@ function Editing({ slug, id, start, stored, onReload, onClose }: EditingProps) {
   };
   const cancel = () => (unsaved ? setAsking(true) : onClose());
   const copyButton = (
-    <Button variant="outline" size="small" onClick={() => read.current && copy(plainText(read.current()))}>
+    <Button variant="outline" size="small" onClick={() => read.current && copy(plainText(read.current(), knownNames(queryClient, place)))}>
       <span aria-live="polite">{{ idle: "Copy my text", copied: "Copied", failed: "Couldn't copy" }[copied]}</span>
     </Button>
   );
@@ -202,13 +207,14 @@ function Editing({ slug, id, start, stored, onReload, onClose }: EditingProps) {
       <Suspense
         fallback={
           <div aria-busy className="flex flex-col gap-2.5 text-[14px] leading-[22px] break-words opacity-60">
-            <Blocks blocks={blocksOf(start)} />
+            <ReadableText place={place} blocks={blocksOf(start)} />
             <Spinner />
           </div>
         }
       >
         <RichTextEditor
           label="Description"
+          place={place}
           initial={blocksOf(start)}
           onReady={(next) => {
             read.current = next;

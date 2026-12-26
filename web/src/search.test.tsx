@@ -209,6 +209,9 @@ describe("searching", () => {
   test("leads to projects and pages by their names", async () => {
     const { app } = await start();
     await openPalette();
+    await userEvent.type(field(), "go docs");
+    await waitFor(() => expect(rows()).toEqual([["Actions", "*Go to Docs"]]));
+    await userEvent.clear(field());
     await userEvent.type(field(), "go backend");
     await waitFor(() => expect(rows()).toEqual([["Actions", "*Go to Backend"]]));
     await screen.findByText("No work items found", { selector: "p" });
