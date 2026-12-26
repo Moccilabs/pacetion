@@ -57,6 +57,9 @@ func main() {
 	switch {
 	case errors.Is(err, errUsage):
 		os.Exit(2)
+	case errors.Is(err, errFilesMissing):
+		fmt.Fprintln(os.Stderr, "pacetion:", err)
+		os.Exit(3)
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "pacetion:", err)
 		os.Exit(1)

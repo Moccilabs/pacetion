@@ -44,7 +44,7 @@ Any provider that speaks the S3 protocol works. The keys need to list each bucke
    done
    ```
 
-2. Fill in the rest of `.env`: the address, the version, the keys of Clerk and the two buckets.
+2. Fill in the rest of `.env`, which explains every line: the address, the version, the keys of Clerk, the two buckets and the mail server. [Plans](#plans-and-payments) can come later.
 
    ```sh
    PACETION_BASE_URL=https://app.example.com
@@ -53,7 +53,7 @@ Any provider that speaks the S3 protocol works. The keys need to list each bucke
    PACETION_CLERK_WEBHOOK_SECRET=whsec_…
    ```
 
-3. **Keep a copy of `.env` outside this server and outside both providers,** for example in a password manager. A restore needs it. Without `PACETION_BACKUP_KEY`, nobody can read the backup.
+3. **Keep a copy of `.env`, and of `plans/plans.yaml` if you have one, outside this server and outside both providers,** for example in a password manager. A restore needs it. Without `PACETION_BACKUP_KEY`, nobody can read the backup.
 
 4. Start it, and check that a base backup arrives. The first one takes a moment.
 
@@ -68,7 +68,7 @@ Any provider that speaks the S3 protocol works. The keys need to list each bucke
 
 All three keys of Clerk are needed. If one is missing, Pacetion does not start and says which. `PACETION_BASE_URL` has to be exactly the address in the browser: Pacetion refuses proofs that Clerk made for another one.
 
-Invites and notifications by email need `PACETION_SMTP_URL`, as on every installation. Clerk only sends its own emails, such as codes.
+Clerk only sends its own emails, such as codes. Pacetion sends invites and notifications, with `PACETION_SMTP_URL`.
 
 For tests, use the keys of Clerk's development instance (`pk_test_…` and `sk_test_…`). Clerk cannot reach a webhook on your laptop without a tunnel, so a deletion or a ban only arrives with the [daily check](#deleted-and-banned-people).
 
@@ -79,8 +79,6 @@ For tests, use the keys of Clerk's development instance (`pk_test_…` and `sk_t
 | `PACETION_CLERK_WEBHOOK_SECRET` | app, worker | Checks that a report comes from Clerk |
 | `PACETION_CLERK_API_URL` | app, worker | Optional, default `https://api.clerk.com`. Not passed on by the Compose files |
 
-`deploy/cloud/.env.example` explains the variables for the buckets and the backup.
-
 ## Plans and payments
 
 Without a file with plans, nothing has a limit, nobody pays, and there is no **Billing** page and no audit log. Pacetion writes a warning about that to the log at every start.
@@ -90,7 +88,14 @@ Without a file with plans, nothing has a limit, nobody pays, and there is no **B
 
 ### The file with the plans
 
-Copy [`cloud-plans.example.yaml`](cloud-plans.example.yaml) and make it your own. Its names, prices and limits are an example and not final. Exactly one plan is free, and every workspace begins with it.
+1. In `deploy/cloud`, copy the example and make it your own. The names, prices and limits in it are not final. Exactly one plan is free, and every workspace begins with it.
+
+   ```sh
+   cp ../../docs/cloud-plans.example.yaml plans/plans.yaml
+   ```
+
+2. Add `PACETION_CLOUD_PLANS_FILE=/etc/pacetion/plans.yaml` to `.env`. The app and the worker see the folder `plans` there, and cannot change it.
+3. Run `docker compose up -d --wait`. After a later change to the file, run `docker compose restart app worker`.
 
 | Field | Meaning |
 |---|---|
@@ -107,27 +112,13 @@ Copy [`cloud-plans.example.yaml`](cloud-plans.example.yaml) and make it your own
 
 Pacetion reads the file at the start. With a mistake in it, it does not start, and names the line. A plan that you remove from the file goes on for the workspaces that have it, as it was, and nobody can choose it any more. The log says how many those are at every start.
 
-`compose.yaml` does not pass these variables on. Put them into a `compose.override.yaml` next to it:
-
-```yaml
-x-billing: &billing
-  environment:
-    PACETION_CLOUD_PLANS_FILE: /etc/pacetion/plans.yaml
-  volumes:
-    - ./plans.yaml:/etc/pacetion/plans.yaml:ro
-
-services:
-  app: *billing
-  worker: *billing
-```
-
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PACETION_CLOUD_PLANS_FILE` | app, worker | The file with the plans. Only for cloud mode |
 | `PACETION_BILLING_PROVIDER` | app, worker | The payment provider. Needed as soon as a plan has a price |
 | `PACETION_BILLING_SECRET_KEY` | app, worker | For questions to the API of the provider |
 | `PACETION_BILLING_WEBHOOK_SECRET` | app, worker | Checks that a report comes from the provider. It sends them to `https://<your address>/api/v1/billing/reports` |
-| `PACETION_BILLING_API_URL` | app, worker | Optional: another address of the API |
+| `PACETION_BILLING_API_URL` | app, worker | Optional: another address of the API. Not passed on by the Compose files |
 
 ### What counts
 
@@ -180,13 +171,13 @@ A closed account keeps its role. If it was the only owner of a workspace, nobody
 | What | How it gets to the second provider | How far it is behind |
 |---|---|---|
 | Database | PostgreSQL sends its write-ahead log all the time with [pgBackRest](https://pgbackrest.org). A part goes when it is full, and after 60 seconds in any case | About a minute. The goal is at most 5 |
-| Base backup | The service `backup` makes one every day: a full one every week, and what has changed since then on the other days | It does not matter: the log since then is there |
+| Base backup | The service `backup` makes one every day: a full one every week, and what has changed since then on the other days. It also makes one right after a restore | It does not matter: the log since then is there |
 | Uploaded files | The service `copy-files` copies new ones every 5 minutes with [rclone](https://rclone.org) | Up to 5 minutes, but the first provider still has them |
 
 - **Everything is encrypted on your server** with `PACETION_BACKUP_KEY` before it is sent, and so are the names of the files. The second provider sees how much there is, and when it changes.
-- You can go back to any moment of the last 14 days (`PACETION_BACKUP_KEEP_DAYS`). Files that people have deleted stay in the backup for as long as you can go back, and up to 8 days longer.
+- You can go back to any moment of the last 14 days (`PACETION_BACKUP_KEEP_DAYS`). Files that people have deleted stay in the backup for as long as you can go back, and up to 8 days longer. After you have gone back, the time between that moment and the restore is out of reach.
 - **What people are typing into a page** is in the memory of `collab` for a moment. It stores a text one second after the last key, and at least every two seconds while somebody types. What the page does not call "Saved" yet is lost with the server, on top of the minute above. A browser that still has the page open brings its text back when it connects again.
-- **Not in the backup:** `.env`, the certificates of your reverse proxy, and exports of workspaces, which people can make again. An import that was running has to be started again.
+- **Not in the backup:** `.env`, the certificates of your reverse proxy, the file with the plans, and exports of workspaces, which people can make again. An import that was running has to be started again.
 - If the second provider cannot be reached, the log stays on the disk of the server and is sent later. Nothing is thrown away, so the disk can fill up after a long time, and then PostgreSQL stops. An [alarm](#metrics-and-alarms) comes long before that.
 
 ### What was measured
@@ -195,20 +186,21 @@ A closed account keeps its role. If it was the only owner of a workspace, nobody
 
 | | Small | Larger | The goal |
 |---|---|---|---|
-| Database | 384 MB | 2,960 MB | |
-| **Lost:** work items that somebody had confirmed as saved | 258 of 4,916: the last **5 seconds** | 400 of 6,282: the last **9 seconds** | 5 minutes |
-| **Restored:** from an empty server until Pacetion runs again | **0.4 minutes** | **0.9 minutes** | 4 hours |
+| Database | 393 MB | 2,960 MB | |
+| **Lost:** work items that somebody had confirmed as saved | 384 of 6,234: the last **10 seconds** | 400 of 6,282: the last **9 seconds** | 5 minutes |
+| **Restored:** from an empty server until Pacetion runs again | **0.5 minutes** | **0.9 minutes** | 4 hours |
 | Loading the base backup | 6 seconds | 35 seconds | |
-| Adding the log since an older base backup | 403 MB in 11 seconds | 4,029 MB in 157 seconds | |
-| Undoing a failed upgrade, including the fresh base backup | 33 seconds | 51 seconds | |
+| Adding the log since an older base backup | 404 MB in 10 seconds | 4,029 MB in 157 seconds | |
+| Undoing a failed upgrade, including the fresh base backup | 35 seconds | 51 seconds | |
 | A single change on a quiet server arrives at the second provider | 54 seconds | 4 seconds | 5 minutes |
-| `PacetionArchiveBehind` comes after the second provider went away | 163 seconds | 213 seconds | 5 minutes |
+| `PacetionArchiveBehind` comes after the second provider went away | 161 seconds | 213 seconds | 5 minutes |
 
 Read them with care:
 
 - **Both "providers" were small S3 servers on the same machine, in its memory.** No network was in between, and no real provider was tested. With one, loading takes as long as the download, so expect more.
 - How much is lost is luck: people were writing a lot, so the log went out often. On a quiet server it goes once a minute, so count on about a minute.
 - The time does not include renting a server, installing Docker, or changing the DNS name.
+- The larger one was measured earlier on that day. Since then a restore starts PostgreSQL once more at its end, which adds some seconds.
 - There were only two files. How long many files take was not measured.
 
 **An estimate for 100 GB, which nobody has measured:** between the two sizes, the base backup loaded at about 90 MB per second, and the log was added at about 25 MB per second. At this speed, 100 GB take about 20 minutes, and 10 GB of log since the last base backup another 7. With a real provider, the network decides: the 4 hours need about 8 MB per second from the second provider to the server. The [drill](#every-month-the-drill) tells you your own numbers.
@@ -219,12 +211,12 @@ The app answers at `/metrics` on port 8090, in the format of Prometheus. The Com
 
 | Metric | Meaning |
 |---|---|
-| `pacetion_http_request_duration_seconds` | How long answers take, for each operation |
+| `pacetion_http_request_duration_seconds` | How long answers take, for each operation. Downloads of files are left out here and in the next line, because they are as fast as the connection of the visitor |
 | `pacetion_http_requests_total` | Answers by status: `2xx` to `5xx` |
 | `pacetion_jobs` | Background jobs that are `waiting`, `running`, `scheduled`, `retrying` or `failed`. Failed ones stay for 7 days |
 | `pacetion_jobs_oldest_waiting_seconds` | How long the first in the queue has waited |
-| `pacetion_wal_archive_lag_seconds` | The age of the oldest change that is not at the second provider: what would be lost now. Up to about 75 is normal |
-| `pacetion_wal_archive_waiting_bytes` | How much of the log waits on the disk |
+| `pacetion_wal_archive_lag_seconds` | The age of the oldest change that is not at the second provider: what would be lost now. Up to about 75 is normal. After a crash or a restore, PostgreSQL does not know what has arrived. Then this counts from its start, until the next part arrives |
+| `pacetion_wal_archive_waiting_bytes` | How much of the log waits on the disk. After a crash or a restore, first only what is new since then |
 | `pacetion_wal_archive_failures_total` | How often sending the log failed |
 | `pacetion_wal_archive_enabled` | 0 if PostgreSQL sends nothing |
 | `pacetion_backup_last_success_timestamp_seconds` | When the last base backup (`database`) and the last copy of the `files` were complete |
@@ -279,14 +271,14 @@ docker compose up -d --wait
 
 1. Make sure that the old server does not run any more. Two of them would write into the same backup.
 2. Take a new server with Docker, and get the same version of the code. Build the image with the same tag, as in [Set up Pacetion](#set-up-pacetion).
-3. Put your copy of `.env` into `deploy/cloud`.
+3. Put your copy of `.env` into `deploy/cloud`, and the one of `plans.yaml` into `deploy/cloud/plans`.
 4. Bring the database back:
 
    ```sh
    ./restore.sh
    ```
 
-   It says from when the last change is that came back, how long it took, and which files are missing.
+   It says from when the last change is that came back, how long it took, and which files are missing. If the log is long, it says once a minute how far it is.
 5. Start Pacetion, let the reverse proxy and the DNS name point to the new server, and check that you can sign in:
 
    ```sh
@@ -299,6 +291,8 @@ docker compose up -d --wait
 
 Create a new, empty bucket, change the `PACETION_S3_` variables in `.env`, and copy the files back. The database stays as it is.
 
+Files of workspaces that were deleted for good stay away.
+
 ```sh
 docker compose stop copy-files app worker
 docker compose run --rm copy-files restore-files
@@ -310,7 +304,7 @@ If the server is gone at the same time, `./restore.sh --files` does both. `missi
 
 ### Somebody deleted or destroyed data
 
-`./restore.sh --replace --to-time "2026-12-26 10:15:00+00"` brings the whole cloud back to that moment. **All customers lose what they entered since then,** so it is only for a disaster that hit everybody. For a single customer, restore to the moment before on another server, as in the drill, and look there.
+`./restore.sh --replace --files --to-time "2026-12-26 10:15:00+00"` brings the whole cloud back to that moment. Without `--files`, attachments that people have deleted since then stay away. **All customers lose what they entered since then,** so it is only for a disaster that hit everybody. For a single customer, restore to the moment before on another server, as in the drill, and look there.
 
 ### Messages
 
@@ -319,8 +313,10 @@ If the server is gone at the same time, `./restore.sh --files` does both. `missi
 | This server has a database already | Nothing was changed. Use an empty server, or add `--replace` to give up what is there |
 | The base backup could not be loaded | The lines above it say why. Usually it is the bucket, its key, or another `PACETION_BACKUP_KEY` |
 | The log does not reach the moment that you want | It names the last change that there is. Use that moment, or none for the newest state |
-| The log has a hole | The restored state is right, but it ends at the hole. A part of the archive was lost or deleted at the second provider. Make a new base backup as soon as Pacetion runs: `docker compose exec backup pacetion-backup now` |
-| Some files are missing | See [above](#the-bucket-with-the-files-is-gone). Everything else works without them |
+| The log stopped too early | The restored state is right, but the archive has later parts. Run the same command again first, with `--replace`: perhaps the second provider did not answer for a moment. Only if it stops at the same change again, a part of the archive was really lost or deleted there. Then start Pacetion with this state |
+| PostgreSQL stops again and again | `docker compose logs postgres` says why. Often the disk is full |
+| Some files are missing | Did you go back in time? Then run the restore again with `--files`. If the bucket is new or empty: [above](#the-bucket-with-the-files-is-gone). What is missing after that is nowhere any more. Everything else works without it |
+| Nobody knows whether files are missing | The check failed, usually because of the first bucket or its key. The database is restored. Solve what the message above it says, and run `docker compose run --rm app missing-files` |
 | … of … files are not in the first bucket any more | Many files have disappeared at once, so `copy-files` deletes nothing from the backup. If the bucket is a new one, copy the files back. If people really have deleted them, run `docker compose exec copy-files pacetion-backup tidy-files --all` |
 | The bucket for backups cannot be used | If the message above it is about a stanza that does not match, the bucket belongs to another database. Use an empty bucket for a new installation |
 
@@ -328,7 +324,7 @@ If the server is gone at the same time, `./restore.sh --files` does both. `missi
 
 A backup counts only after somebody has restored it. Do this on another server, which can be small and only for this day. It needs as much disk as the real one.
 
-- [ ] Get the code and your copy of `.env`, as for a new server. This shows that you can still find them.
+- [ ] Get the code and your copy of `.env` and `plans.yaml`, as for a new server. This shows that you can still find them.
 - [ ] **Change three lines of `.env` before anything else:** `PACETION_ARCHIVE_MODE=off`, so that this server cannot write into the backup, `PACETION_S3_BUCKET` to an empty bucket for the drill, and `PACETION_SMTP_URL` to nothing.
 - [ ] Run `./restore.sh --files`.
 - [ ] Note how long it took, and from when the last change is. More than 4 hours or 5 minutes? Then find out why before anything else.

@@ -9,6 +9,10 @@
 !.env.example
 /.design-export/
 
+# The plans of a cloud that runs from this folder
+/deploy/cloud/plans/*
+!/deploy/cloud/plans/.gitkeep
+
 # Backup
 /backups/*
 !/backups/.gitkeep

@@ -17,7 +17,8 @@ Usage: pacetion-backup <command>
   restore-database [latest | time <time> | name <name>]
                      fill an empty database folder, or bring an existing one back. PostgreSQL
                      must not run. It continues with the log when it starts
-  restore-files      copy all files from the second provider to the bucket of PACETION_S3_BUCKET
+  restore-files      copy the files of all workspaces that the database has from the second provider
+                     to the bucket of PACETION_S3_BUCKET. PostgreSQL must run
 USAGE
   exit 2
 }
@@ -57,13 +58,20 @@ base() {
 
 newest_base() { pgbackrest info --output=json | jq '[.[0].backup[]? | select(.error != true) | .timestamp.stop] | max // 0'; }
 
+# went_back tells whether the newest base backup is from another timeline than the database. Every
+# restore begins a new one. An older base backup leads there, too, but only with all of the log since then.
+went_back() {
+  now_on=$(echo "SELECT substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8)" | sql) || return 1
+  [ "$(pgbackrest info --output=json | jq -r '[.[0].backup[]? | select(.error != true)] | last | .archive.start[0:8]')" != "$now_on" ]
+}
+
 every_day() {
   only_the_real_cloud
   while true; do
     pause=300
     # Until this has worked once, PostgreSQL keeps its log on the disk.
     if pgbackrest --log-level-console=warn stanza-create && newest=$(newest_base); then
-      if [ "$(($(date +%s) - newest))" -ge "$day" ]; then
+      if [ "$(($(date +%s) - newest))" -ge "$day" ] || went_back; then
         # In a process of its own, so that `set -e` works in it.
         "$0" now || say "THE BASE BACKUP FAILED, trying again in 5 minutes"
         newest=$(newest_base) || newest=0
@@ -112,6 +120,7 @@ copy_once() {
 # more. If suddenly half of the files are gone, somebody has to look first: the bucket may be a new,
 # empty one.
 tidy() {
+  only_the_real_cloud
   connect
   rclone lsf --max-depth 1 "first:$PACETION_S3_BUCKET" >/dev/null || fail "the bucket for files cannot be read"
   here=$(count "$files")
@@ -149,40 +158,95 @@ copy_files() {
   done
 }
 
+# copy_wanted copies the folders in /tmp/wanted from a place at the second provider to the first.
+copy_wanted() {
+  code=0
+  rclone lsf --dirs-only "$1" >/tmp/folders || code=$?
+  [ "$code" != 3 ] || return 0 # there is no such folder, because nobody has uploaded anything
+  [ "$code" = 0 ] || fail "the files at the second provider cannot be read"
+  tr -d / </tmp/folders | grep -vxF -f /tmp/wanted | sed 's|.*|/&/**|' >/tmp/unwanted || true
+  rclone copy --exclude-from /tmp/unwanted "$1" "$files"
+}
+
 # restore_files also brings back what people have deleted in the last days, because the database may
-# be from before that. Pacetion deletes by itself what its database does not know.
+# be from before that. In the folder of a workspace that the database has, and in the one with the
+# pictures of people, Pacetion deletes by itself what the database does not know. It never touches the
+# folder of another workspace, so those of workspaces that were deleted for good must not come back.
 restore_files() {
   connect
-  rclone copy copy:now "$files"
+  { echo people && echo "SELECT id FROM workspaces" | sql; } >/tmp/wanted || fail "the database does not answer, and only it knows which workspaces there are. Start it with: docker compose up -d postgres"
+  copy_wanted copy:now
   { rclone lsf --dirs-only copy:deleted 2>/dev/null || true; } | while read -r name; do
-    rclone copy "copy:deleted/${name%/}" "$files"
+    copy_wanted "copy:deleted/${name%/}"
   done
   say "the bucket has $(count "$files") files"
 }
 
 # Database ----------------------------------------------------------------------
 
+# epoch_of understands the moments that PostgreSQL prints, such as 2026-12-26 10:15:00.5+07.
+epoch_of() {
+  jq -enr --arg at "$1" '$at
+    | capture("^(?<day>[0-9]{4}-[0-9]{2}-[0-9]{2})[ T](?<time>[0-9]{2}:[0-9]{2}:[0-9]{2})([.][0-9]+)?(Z|(?<sign>[+-])(?<hours>[0-9]{2}):?(?<minutes>[0-9]{2})?)?$")
+    | ("\(.day)T\(.time)Z" | fromdateiso8601)
+      - (if .sign == "-" then -1 else 1 end) * ((.hours // "0" | tonumber) * 3600 + (.minutes // "0" | tonumber) * 60)'
+}
+
+# find_timeline sets $timeline to the newest one in the archive, which is where PostgreSQL goes, and
+# writes to /tmp/history where that one has left the ones before it. Somebody who goes back begins a new
+# timeline at that moment.
+find_timeline() {
+  folder=archive/$PGBACKREST_STANZA/$(pgbackrest info --output=json | jq -r '.[0].archive[-1].id // empty')
+  pgbackrest repo-ls "$folder" --filter='^[0-9A-F]{8}[.]history$' >/tmp/histories
+  timeline=$(sort /tmp/histories | tail -1 | cut -c1-8)
+  : >/tmp/history
+  [ -z "$timeline" ] || pgbackrest repo-get "$folder/$timeline.history" >/tmp/history
+  timeline=${timeline:-00000001}
+}
+
+# base_before prints the last base backup from before a moment that leads to $timeline. Those that were
+# made after somebody went back to an earlier moment do not.
+base_before() {
+  pgbackrest info --output=json | jq -r --argjson before "$1" --arg newest "$timeline" --rawfile history /tmp/history '
+    def number: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + (if $c > 96 then $c - 87 else $c - 48 end));
+    def position: split("/") | (.[0] | number) * 4294967296 + (.[1] | number);
+    ([$history | split("\n")[] | capture("^(?<key>[0-9]+)\\s+(?<at>[0-9A-F]+/[0-9A-F]+)") | {key, value: (.at | position)}] | from_entries) as $left
+    | [.[0].backup[]? | select(.error != true and .timestamp.stop <= $before)
+        | (.archive.start[0:8] | number) as $on
+        | select($on == ($newest | number) or (.lsn.stop | position) < ($left[$on | tostring] // 0))]
+    | last | .label // empty'
+}
+
 restore_database() {
   # Whoever calls this has stopped PostgreSQL. When it was killed, this file is left.
   rm -f "$data/postmaster.pid"
   install -d -m 0700 "$data"
+  find_timeline
   case "${1:-latest}" in
-    latest) set -- --type=default ;;
-    time) set -- --type=time "--target=$2" ;;
+    latest)
+      at=9999999999
+      set -- --type=default
+      ;;
+    time)
+      at=$(epoch_of "$2") || fail "write the moment like this, with the time zone: 2026-12-26 10:15:00+00"
+      at=$((at - 1)) # a base backup from the same second may be too late
+      set -- --type=time "--target=$2"
+      ;;
     name)
-      # The last base backup from before the moment. pgBackRest finds it by itself only for a time.
       at=$(date -u -D '%Y%m%d-%H%M%SZ' -d "${2#pacetion-before-upgrade-}" +%s 2>/dev/null) || fail "the name must look like pacetion-before-upgrade-20261226-030000Z"
-      label=$(pgbackrest info --output=json | jq -r --argjson at "$at" '[.[0].backup[] | select(.error != true and .timestamp.stop <= $at)] | last | .label // empty')
-      [ -n "$label" ] || fail "there is no base backup from before $2"
-      set -- --type=name "--target=$2" "--set=$label"
+      set -- --type=name "--target=$2"
       ;;
     *) usage ;;
   esac
+  # pgBackRest would take the newest one, also when it does not lead there.
+  label=$(base_before "$at")
+  [ -n "$label" ] || fail "there is no base backup from before that moment"
   [ "$1" = --type=default ] || set -- "$@" --target-action=promote
+  set -- "$@" "--set=$label"
   # Files that are the same already stay, which makes going back after a failed upgrade fast.
   [ -z "$(ls -A "$data")" ] || set -- "$@" --delta
-  # What this server has archived last, for finding out whether the log has a hole.
-  pgbackrest info --output=json | jq -r '.[0].archive[-1].max // empty' >/var/lib/postgresql/archive-reaches-to
+  # What this timeline has archived last, for finding out whether the log has a hole.
+  pgbackrest info --output=json | jq -r --arg on "$timeline" '.[0].archive[-1].max // empty | select(startswith($on))' >/var/lib/postgresql/archive-reaches-to
   pgbackrest --log-level-console=info "$@" restore
 }
 

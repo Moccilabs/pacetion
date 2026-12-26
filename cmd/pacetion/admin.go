@@ -60,6 +60,9 @@ func restoreWorkspace(ctx context.Context, slug string, stdout, stderr io.Writer
 	return nil
 }
 
+// errFilesMissing has an exit code of its own, so that a script can tell it from a check that failed.
+var errFilesMissing = errors.New("files are missing")
+
 // missingFiles names no file as people called it: whoever runs the server has no reason to read that.
 func missingFiles(ctx context.Context, stdout, stderr io.Writer) error {
 	a, err := openApp(ctx, stderr)
@@ -83,7 +86,7 @@ func missingFiles(ctx context.Context, stdout, stderr io.Writer) error {
 		return err
 	}
 	if missing > 0 {
-		return fmt.Errorf("%d of %d files are missing", missing, total)
+		return fmt.Errorf("%d of %d %w", missing, total, errFilesMissing)
 	}
 	fmt.Fprintf(stdout, "All %d files are there\n", total)
 	return nil

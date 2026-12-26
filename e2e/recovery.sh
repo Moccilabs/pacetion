@@ -2,7 +2,7 @@
 # The recovery of the cloud: runs deploy/cloud with two servers for S3, kills PostgreSQL while people
 # write, throws its volume away and restores it on empty "servers". It prints how much was lost and how
 # long it took, and fails when that is over 5 minutes or 4 hours. Also a bucket that is away, an upgrade
-# that fails, a restore to a moment, a hole in the archive, and the metrics with their alarms. Takes
+# that fails, a restore to a moment, also twice in a row, a hole in the archive, and the metrics with their alarms. Takes
 # about 20 minutes. Needs Go and curl.
 #
 # RECOVERY_MB is how much data there is (default 300), for measuring the speed.
@@ -33,7 +33,7 @@ s3_key=e2eaccesskey s3_secret=e2esecretaccesskey
 work=$(mktemp -d)
 api=http://127.0.0.1:$port/api/v1
 password="correct horse battery"
-servers="old new past hole"
+servers="old new again past hole"
 touch "$work/output"
 
 on() { cd "$work/$1"; export COMPOSE_PROJECT_NAME="$project-$1"; }
@@ -106,7 +106,13 @@ wait_for() {
 # archived checks that a segment of the log is at the second provider, and not only that PostgreSQL thinks so.
 segment() { echo "SELECT pg_walfile_name(pg_current_wal_lsn())" | sql; }
 has_base_backup() { [ "$(number 'pacetion_backup_last_success_timestamp_seconds{part="database"}')" -gt 0 ]; }
+# follows checks that a later segment is there, too.
+follows() { docker exec "$second" sh -c "ls /data/backup/database/archive/pacetion/18-1/*/" | grep -o '^[0-9A-F]\{24\}-' | sort | tail -1 | awk -v part="$1-" '{ exit !($0 > part) }'; }
 archived() { docker exec "$second" sh -c "ls /data/backup/database/archive/pacetion/18-1/*/ 2>/dev/null" | grep -q "^$1-"; }
+# base_timeline prints the timeline of the newest base backup, and has_base_of_now checks that it is the
+# one that PostgreSQL is on.
+base_timeline() { docker compose run --rm -T --no-deps --entrypoint sh backup -c 'pgbackrest info --output=json | jq -r ".[0].backup[-1].archive.start[0:8]"'; }
+has_base_of_now() { [ "$(base_timeline)" = "$(segment | cut -c1-8)" ]; }
 create_item() {
   curl -sS -o "$work/item" -w '%{http_code}' -b "$work/cookies" -H 'Content-Type: application/json' \
     -d "{\"title\":\"$1\"}" "$api/workspaces/first/projects/HAN/work-items" 2>/dev/null || true
@@ -350,12 +356,71 @@ step "the new server works and has a backup again"
 write_text "Edited after the restore" || fail "nobody can write the restored page"
 part=$(segment)
 wait_for "the new server does not send its log" "$most_lost" archived "$part"
-for _ in 1 2 3; do echo "CREATE TABLE x (); DROP TABLE x; SELECT pg_switch_wal();" | sql >/dev/null; done
-part=$(segment)
-[ "$(create_item last)" = 201 ] || fail "cannot create a work item"
-wait_for "the new server does not send its log" "$most_lost" archived "$part"
 if keep ./restore.sh; then fail "restored over a database that is in use"; fi
 grep -q "Nothing was changed" "$work/last" || fail "unhelpful refusal"
+since=$(date +%s)
+wait_for "there is no new base backup after the restore" 180 has_base_of_now
+echo "It has a base backup of its own, $(($(date +%s) - since)) seconds later"
+
+step "E17-REQ-11: the cloud goes back, and its server is lost before it has made another base backup"
+files_at=http://$(docker port "$first" 7070)/files-of-the-new-server/files
+deleted=$(attach deleted.txt "somebody deletes this file")
+stranger=00000000-0000-4000-8000-000000000001 # a workspace that was deleted for good
+s3_request -T "$work/confirmed" "$files_at/$stranger/$stranger"
+keep docker compose exec -T copy-files pacetion-backup copy-files-once || fail "cannot copy the files"
+s3_request -X DELETE "$files_at/$stranger/$stranger"
+back=$(echo "SELECT now()" | sql)
+sleep 2
+[ "$(create_item wrong-1)" = 201 ] || fail "cannot create a work item"
+curl -fsS -o /dev/null -X DELETE -b "$work/cookies" "$api/workspaces/first/attachments/$deleted" || fail "cannot delete a file"
+content_is_gone() { ! s3_request -o /dev/null "$files_at/$(workspace_id)/$deleted"; }
+workspace_id() { echo "SELECT id FROM workspaces WHERE slug = 'first'" | sql; }
+wait_for "the content of a deleted file stays" 60 content_is_gone
+# This base backup does not lead to what comes now.
+keep docker compose exec -T backup pacetion-backup now || fail "cannot make a base backup"
+keep ./restore.sh --replace --files --to-time "$back" || fail "the restore failed"
+! s3_request -o /dev/null "$files_at/$stranger/$stranger" 2>/dev/null || fail "files of a workspace came back that nobody has"
+keep docker compose up --detach --wait app worker collab || fail "the server does not start"
+[ -z "$(titles wrong)" ] || fail "there is something from after the moment"
+sign_in || fail "nobody can sign in"
+[ "$(download "$deleted")" = "somebody deletes this file" ] || fail "the deleted file did not come back"
+[ "$(create_item back-1)" = 201 ] || fail "cannot create a work item after going back"
+part=$(segment)
+wait_for "the log does not arrive after going back" "$most_lost" archived "$part"
+later=$(echo "SELECT now()" | sql)
+for _ in 1 2; do
+  echo "CREATE TABLE x (); DROP TABLE x; SELECT pg_switch_wal();" | sql >/dev/null
+done
+wait_for "the log does not arrive after going back" "$most_lost" follows "$part"
+echo "The newest base backup is from timeline $(base_timeline), and the cloud is on $(segment | cut -c1-8)"
+! has_base_of_now || fail "this has to show what happens without a base backup"
+docker compose kill --signal KILL postgres
+remove_all
+
+add_server again
+set_on again PACETION_S3_BUCKET=files-of-the-new-server
+on again
+# A provider that has a part, but does not give it at the moment.
+docker exec "$second" sh -c "mkdir /data/away && mv /data/backup/database/archive/pacetion/18-1/*/$part-* /data/away/"
+code=0
+keep ./restore.sh || code=$?
+[ "$code" = 3 ] || fail "the exit code is $code instead of 3"
+grep "^THE LOG STOPPED TOO EARLY: the state is from 20" "$work/last" || fail "the output does not say up to when"
+[ -z "$(titles back)" ] || fail "nothing is missing"
+docker exec "$second" sh -c "mv /data/away/* /data/backup/database/archive/pacetion/18-1/$(echo "$part" | cut -c1-16)/"
+keep ./restore.sh --replace || fail "the second attempt failed"
+[ "$(titles back)" = back-1 ] || fail "what was written after going back is missing"
+[ -z "$(titles wrong)" ] || fail "the restore took a base backup from before going back"
+echo "After going back, the newest state came back from a base backup that is older"
+start
+since=$(date +%s)
+wait_for "there is no base backup after going back" 180 has_base_of_now
+echo "The cloud made a base backup by itself, $(($(date +%s) - since)) seconds after the start"
+sign_in || fail "nobody can sign in"
+for _ in 1 2 3; do echo "CREATE TABLE x (); DROP TABLE x; SELECT pg_switch_wal();" | sql >/dev/null; done
+part=$(segment)
+[ "$(create_item last-1)" = 201 ] || fail "cannot create a work item"
+wait_for "the new server does not send its log" "$most_lost" archived "$part"
 docker compose stop
 
 step "E17-REQ-11: back to the moment before the mistake, on a server that only tries it out"
@@ -371,10 +436,18 @@ grep -e '^The last change' -e '^This server only' "$work/last"
 grep -q "sends nothing to the backup" "$work/last" || fail "no warning that this is a trial"
 if keep docker compose run --rm -T --no-deps backup now; then fail "a trial wrote a backup"; fi
 if keep docker compose run --rm -T --no-deps copy-files copy-files-once; then fail "a trial copied files"; fi
+if keep docker compose run --rm -T --no-deps copy-files tidy-files --all; then fail "a trial deleted files"; fi
 echo "SELECT pg_switch_wal()" | sql >/dev/null
 sleep 3
 backup_listing >"$work/listing-after"
 same "$work/listing" "$work/listing-after" "the trial changed the backup"
+# A moment after the cloud had gone back. This time nobody can look for the files.
+set_on past PACETION_S3_SECRET_KEY=wrong
+keep ./restore.sh --replace --to-time "$later" || fail "the restore to a moment after going back failed"
+[ "$(titles back)" = back-1 ] && [ -z "$(titles wrong)" ] || fail "this is another moment"
+grep "^NOBODY KNOWS WHETHER FILES ARE MISSING" "$work/last" || fail "the output says something about files that nobody has looked for"
+! grep "^SOME FILES ARE MISSING" "$work/last" || fail "the output says that files are missing"
+set_on past "PACETION_S3_SECRET_KEY=$s3_secret"
 # To a moment before the newer base backups, so that all of the data comes from the log. That is also
 # before the upgrade.
 keep ./restore.sh --replace --to-time "$filled" || fail "the restore from the older base backup failed"
@@ -397,7 +470,7 @@ on hole
 code=0
 keep ./restore.sh || code=$?
 [ "$code" = 3 ] || fail "the exit code is $code instead of 3"
-grep "^THE LOG HAS A HOLE: the state is from 20" "$work/last" || fail "the output does not say up to when"
+grep "^THE LOG STOPPED TOO EARLY: the state is from 20" "$work/last" || fail "the output does not say up to when"
 [ -z "$(titles last)" ] || fail "nothing is missing"
 
 step "no secrets in the output"

@@ -60,12 +60,18 @@ x-app: &app
     PACETION_S3_BUCKET: ${PACETION_S3_BUCKET:?set it in .env, see docs/cloud.md}
     PACETION_S3_ACCESS_KEY: ${PACETION_S3_ACCESS_KEY:?set it in .env, see docs/cloud.md}
     PACETION_S3_SECRET_KEY: ${PACETION_S3_SECRET_KEY:?set it in .env, see docs/cloud.md}
+    PACETION_CLOUD_PLANS_FILE: ${PACETION_CLOUD_PLANS_FILE:-}
+    PACETION_BILLING_PROVIDER: ${PACETION_BILLING_PROVIDER:-}
+    PACETION_BILLING_SECRET_KEY: ${PACETION_BILLING_SECRET_KEY:-}
+    PACETION_BILLING_WEBHOOK_SECRET: ${PACETION_BILLING_WEBHOOK_SECRET:-}
+    PACETION_ALLOWED_PRIVATE_ADDRESSES: ${PACETION_ALLOWED_PRIVATE_ADDRESSES:-}
     # On port 8090, which nothing here publishes.
     PACETION_METRICS: "true"
     PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
   volumes:
     # Exports and imports, which both of them read. They are temporary and in no backup.
     - data:/var/lib/pacetion
+    - ./plans:/etc/pacetion:ro
   stop_grace_period: 30s
 
 services:
@@ -80,7 +86,8 @@ services:
       - postgres
       - -carchive_mode=${PACETION_ARCHIVE_MODE:-on}
       - -carchive_timeout=60
-      - -carchive_command=pgbackrest archive-push %p
+      # Only ./restore.sh sets the variable, until it knows that it has found the whole log.
+      - -carchive_command=${PACETION_ARCHIVE_COMMAND:-pgbackrest archive-push %p}
       - -cwal_compression=zstd
     volumes:
       - postgres:/var/lib/postgresql

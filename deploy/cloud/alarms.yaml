@@ -20,6 +20,7 @@ groups:
       # What waits stays on the disk. Set this to a quarter of what is free there.
       - alert: PacetionArchiveFillsTheDisk
         expr: pacetion_wal_archive_waiting_bytes > 5e9
+        for: 5m
         labels: { severity: urgent }
         annotations:
           summary: The disk of the database fills up with write-ahead log

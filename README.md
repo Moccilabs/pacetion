@@ -361,7 +361,7 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion restore <file>` | Puts a backup into an empty installation. `-replace` gives up what is in the installation now. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
 | `pacetion reset-password <email>` | Prints a link with which this user can choose a new password. It works once, for 1 hour. Use it when someone forgot their password and the installation sends no email |
 | `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
-| `pacetion missing-files` | After a restore: lists the uploaded files whose content is not on the disk or in the bucket, without their names. The exit code is 1 if there are any |
+| `pacetion missing-files` | After a restore: lists the uploaded files whose content is not on the disk or in the bucket, without their names. The exit code is 3 if there are any, and 1 if the check itself failed |
 | `pacetion cloud stats` | Counts who pays and who stays, in [cloud mode](docs/cloud.md#numbers) |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
 | `pacetion active-members` | Prints how many members were active last week, for each workspace and in total. `-week 2026-12-14` takes the week with this day. Someone is active who created, changed or commented on a work item. Guests are left out |

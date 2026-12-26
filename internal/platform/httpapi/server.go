@@ -39,7 +39,7 @@ type Options struct {
 	CrossOrigin string
 	// Policy is the Content-Security-Policy, or empty for the one that allows no other server.
 	Policy string
-	// Observe hears of every request when it is over, if it is set. See Observer.
+	// Observe hears of requests when they are over, if it is set. See Observer.
 	Observe Observer
 	// Raw has what answers GET but is no operation of the API, such as a WebSocket, by its path.
 	Raw map[string]http.Handler

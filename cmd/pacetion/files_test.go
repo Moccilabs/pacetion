@@ -614,8 +614,13 @@ func TestMissingFilesCommand(t *testing.T) {
 	}
 	stdout.Reset()
 	err := run(t.Context(), []string{"missing-files"}, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "1 of 1 files are missing") {
+	if !errors.Is(err, errFilesMissing) || !strings.Contains(err.Error(), "1 of 1 files are missing") {
 		t.Errorf("got %v", err)
+	}
+	// Whoever cannot look must not say that files are missing.
+	t.Setenv("PACETION_SECRET_KEY", "")
+	if err := run(t.Context(), []string{"missing-files"}, io.Discard, &stderr); err == nil || errors.Is(err, errFilesMissing) {
+		t.Errorf("without a key: got %v", err)
 	}
 	if text := stdout.String(); !strings.Contains(text, "work_item") || !strings.Contains(text, "42") || strings.Contains(text, "salaries") {
 		t.Errorf("got %q", text)

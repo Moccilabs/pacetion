@@ -22,7 +22,7 @@ var (
 	jobs         = describe("jobs", "Background jobs by state. Those that failed for good stay for 7 days.", "state")
 	oldestJob    = describe("jobs_oldest_waiting_seconds", "How long the job has waited that waits the longest.")
 	archiveOn    = describe("wal_archive_enabled", "Whether PostgreSQL sends its write-ahead log anywhere.")
-	archiveLag   = describe("wal_archive_lag_seconds", "The age of the oldest change that is not in the archive: what would be lost now.")
+	archiveLag   = describe("wal_archive_lag_seconds", "The age of the oldest change that is not in the archive: what would be lost now. Until the first part arrives after a start of PostgreSQL, it counts from that start.")
 	archiveBytes = describe("wal_archive_waiting_bytes", "How much of the write-ahead log is not in the archive and waits on the disk.")
 	archiveFails = describe("wal_archive_failures_total", "How often sending a part of the write-ahead log has failed.")
 	backupAt     = describe("backup_last_success_timestamp_seconds", "When a part of the backup was last complete, or 0 if it never was.", "part")
@@ -100,7 +100,7 @@ type numbers struct {
 	Written     int64
 	SegmentSize int64
 	Archived    *string
-	// ArchivedAt is when that part arrived, or else when the server started.
+	// ArchivedAt is when that part arrived, or else when PostgreSQL started.
 	ArchivedAt time.Time
 }
 

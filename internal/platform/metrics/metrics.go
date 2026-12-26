@@ -45,7 +45,7 @@ func New(pool *pgxpool.Pool, collab func(context.Context) bool, log *slog.Logger
 		// Few buckets, because every operation has its own: around the goal of 200 ms and the limit of
 		// 500 ms (OKR-5).
 		durations: prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Name: "pacetion_http_request_duration_seconds", Help: "How long the server took to answer, by operation. Without connections that stay open.",
+			Name: "pacetion_http_request_duration_seconds", Help: "How long the server took to answer, by operation. Without downloads and connections that stay open.",
 			Buckets: []float64{.025, .05, .1, .2, .5, 1, 2.5, 10},
 		}, []string{"method", "route"}),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{

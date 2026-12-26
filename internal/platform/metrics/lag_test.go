@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -14,6 +15,7 @@ func TestSegmentEnd(t *testing.T) {
 		"0000000200000003000000FF":                 4 << 32,
 		"00000001000000000000000A.00000028.backup": 11 * segment,
 		"00000002.history":                         0,
+		"000000010000000000000001.partial":         0,
 		"":                                         0,
 	} {
 		if got := segmentEnd(name, segment); got != want {
@@ -46,7 +48,8 @@ func TestLag(t *testing.T) {
 		},
 		"the app starts while the archive stands still": {{1000, 500, 100, 0, 1000}, {1015, 600, 100, 0, 1015}, {1030, 600, 600, 1029, 0}},
 		"the history of a timeline has no position":     {{0, 100, 100, 0, 0}, {15, 150, 0, 14, 15}, {30, 150, 150, 29, 0}},
-		"an earlier state was restored":                 {{0, 900, 900, 0, 0}, {15, 300, 0, 10, 5}, {30, 310, 310, 29, 0}},
+		// PostgreSQL started at 10, and says nothing about its archive.
+		"an earlier state was restored": {{0, 900, 900, 0, 0}, {15, 300, 0, 10, 0}, {20, 305, 0, 10, 10}, {30, 310, 310, 29, 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -59,6 +62,38 @@ func TestLag(t *testing.T) {
 				if (waiting > 0) != (s.want > 0) {
 					t.Errorf("after %d s: %d bytes wait", s.at, waiting)
 				}
+			}
+		})
+	}
+}
+
+// After a crash PostgreSQL has forgotten its last part, and after a restore the last one is the history of
+// a timeline. An app that starts then must not think that the whole log waits.
+func TestLagOfANewProcessWithoutAPosition(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	const written = 700 << 30
+	history := "00000003.history"
+	for name, last := range map[string]*string{"nothing arrived yet": nil, "a history arrived": &history} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var l lag
+			for _, s := range []struct {
+				at      time.Duration
+				written int64
+				behind  time.Duration
+				waiting int64
+			}{{5 * time.Second, written, 0, 0}, {20 * time.Second, written + 100, 20 * time.Second, 100}, {200 * time.Second, written + 300, 200 * time.Second, 300}} {
+				p := numbers{Written: s.written, SegmentSize: segment, Archived: last, ArchivedAt: start}.position()
+				if behind, waiting := l.observe(start.Add(s.at), p); behind != s.behind || waiting != s.waiting {
+					t.Errorf("after %s: %s and %d bytes, want %s and %d", s.at, behind, waiting, s.behind, s.waiting)
+				}
+			}
+			// The first part arrives, and from then on its position counts.
+			arrived := fmt.Sprintf("00000003%08X%08X", written>>32, 0)
+			p := numbers{Written: written + segment + 50, SegmentSize: segment, Archived: &arrived, ArchivedAt: start.Add(210 * time.Second)}.position()
+			if behind, waiting := l.observe(start.Add(215*time.Second), p); behind != 15*time.Second || waiting != 50 {
+				t.Errorf("after the first part: %s and %d bytes", behind, waiting)
 			}
 		})
 	}

@@ -36,7 +36,15 @@ func TestMetricsOfRequests(t *testing.T) {
 	tm.rafi.get(acme+"/projects/NOPE").want(t, http.StatusNotFound, "not_found")
 	tm.rafi.get("/healthz")
 
+	// How fast a download is says more about the connection of the visitor.
+	file := tm.rafi.attach(item, "plan.txt", "content").want(t, http.StatusCreated, "").body
+	tm.rafi.get(acme+"/attachments/"+file["id"].(string)+"/file").want(t, http.StatusOK, "")
+	tm.rafi.get(acme+"/attachments/"+tm.id(t, "rafi@company.com")+"/file").want(t, http.StatusNotFound, "not_found")
+
 	text := tm.numbers(t)
+	if count := regexp.MustCompile(`duration_seconds_count\{method="GET",route="[^"]*/attachments/\{[a-z]+\}/file"\} (.*)`).FindStringSubmatch(text); len(count) != 2 || count[1] != "1" {
+		t.Errorf("of a download and a 404, %q are counted", count)
+	}
 	const read = `pacetion_http_request_duration_seconds_count{method="GET",route="/api/v1/workspaces/{slug}/work-items/{item}"} `
 	if !regexp.MustCompile(regexp.QuoteMeta(read) + `[1-9]`).MatchString(text) {
 		t.Errorf("there is no line %s in\n%s", read, text)

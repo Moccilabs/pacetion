@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -26,9 +27,10 @@ func (n numbers) position() position {
 
 // segmentEnd returns where a file of the write-ahead log ends. Its name has the timeline, the upper 32
 // bits of the position and the number of the segment below that, each with 8 hexadecimal digits. It
-// returns 0 for the history of a timeline, which has no position.
+// returns 0 for the history of a timeline, which has no position, and for the last part of a timeline that
+// was left, because the new one goes on in the middle of it.
 func segmentEnd(name string, size int64) int64 {
-	if len(name) < 24 {
+	if len(name) < 24 || strings.HasSuffix(name, ".partial") {
 		return 0
 	}
 	high, err1 := strconv.ParseInt(name[8:16], 16, 64)
@@ -44,7 +46,8 @@ func segmentEnd(name string, size int64) int64 {
 // moment, or after a quiet night. So this remembers when the log had reached which position.
 type lag struct {
 	mu       sync.Mutex
-	archived int64
+	archived int64    // 0 while nobody knows how far the archive reaches
+	first    int64    // how far the log reached at the first call
 	seen     []sample // from old to new
 }
 
@@ -55,6 +58,10 @@ type sample struct {
 
 // observe returns the age of the oldest change that is not in the archive, and how many bytes wait. The
 // age is at most too high by the time since the call before.
+//
+// After a crash or a restore, PostgreSQL does not know how far its archive reaches until the next part
+// arrives. Until then, only what was written since the first call waits, and its age counts from the
+// start of the server.
 func (l *lag) observe(now time.Time, p position) (behind time.Duration, waiting int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -65,6 +72,7 @@ func (l *lag) observe(now time.Time, p position) (behind time.Duration, waiting 
 	if len(l.seen) == 0 {
 		// The process has just started. What is not in the archive is from after the last part.
 		l.seen = append(l.seen, sample{at: p.archivedAt})
+		l.first = p.written
 	}
 	// The history of a timeline says nothing about the position, so the last one that is known counts.
 	l.archived = max(l.archived, p.archived)
@@ -80,10 +88,14 @@ func (l *lag) observe(now time.Time, p position) (behind time.Duration, waiting 
 	if len(l.seen) > maxSamples {
 		l.thin()
 	}
-	if p.written <= l.archived {
+	known := l.archived
+	if known == 0 {
+		known = l.first
+	}
+	if p.written <= known {
 		return 0, 0
 	}
-	return max(now.Sub(l.seen[0].at), 0), p.written - l.archived
+	return max(now.Sub(l.seen[0].at), 0), p.written - known
 }
 
 // thin forgets every other sample, but not the oldest one.

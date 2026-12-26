@@ -99,10 +99,11 @@ func (walArchive) mark(ctx context.Context, pool *pgxpool.Pool, name string) err
 		return fmt.Errorf("end the segment of the write-ahead log: %w", err)
 	}
 	for deadline := time.Now().Add(archiveWait); ; {
-		// The end of the name is the position. The first 8 digits are the timeline.
+		// The end of the name is the position. The first 8 digits are the timeline. After a restore, the
+		// last part of the old one has the same position, but not what was written since.
 		var arrived bool
 		var failures int64
-		if err := pool.QueryRow(ctx, `SELECT coalesce(length(last_archived_wal) >= 24 AND substr(last_archived_wal, 9, 16) >= substr($1, 9, 16), false), failed_count
+		if err := pool.QueryRow(ctx, `SELECT coalesce(length(last_archived_wal) >= 24 AND last_archived_wal NOT LIKE '%.partial' AND substr(last_archived_wal, 9, 16) >= substr($1, 9, 16), false), failed_count
 			FROM pg_stat_archiver`, segment).Scan(&arrived, &failures); err != nil {
 			return fmt.Errorf("look at the archive: %w", err)
 		}
