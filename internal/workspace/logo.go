@@ -92,7 +92,7 @@ func (s *Service) saveLogo(ctx context.Context, tx pgx.Tx, q *store.Queries, act
 	if err != nil {
 		return Workspace{}, err
 	}
-	return fromRow(saved, actor.Role), s.publishWorkspace(ctx, tx, event.WorkspaceUpdated, row.ID, actor.UserID,
+	return fromRow(saved, actor.Role), s.publishWorkspace(ctx, tx, event.WorkspaceUpdated, row.ID, row.Name, actor.UserID,
 		map[string]event.Change{"logo_id": {Old: row.LogoID, New: logo}})
 }
 

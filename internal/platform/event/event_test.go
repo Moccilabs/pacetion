@@ -115,7 +115,9 @@ func TestDispatchReachesEveryConsumerOnce(t *testing.T) {
 			return nil
 		}}
 	}
-	f := setup(t, record("steady"), record("flaky"))
+	picky := record("picky")
+	picky.Wants = func(t event.Type, imported bool) bool { return t == "thing.deleted" || imported }
+	f := setup(t, record("steady"), record("flaky"), picky)
 	if err := f.jobs.Start(context.WithoutCancel(t.Context())); err != nil {
 		t.Fatal(err)
 	}

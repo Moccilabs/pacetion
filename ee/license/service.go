@@ -93,6 +93,16 @@ func (s *Service) State(ctx context.Context, _ uuid.UUID, feature entitlement.Fe
 	return i.featureState(feature), nil
 }
 
+// Ended returns when the license ended, or nil if there is none or it is valid.
+func (s *Service) Ended(ctx context.Context) (*time.Time, error) {
+	i, err := s.current(ctx)
+	if err != nil || i.state() != entitlement.Ended {
+		return nil, err
+	}
+	at := i.Ends.UTC()
+	return &at, nil
+}
+
 // Forget makes the next question read the license again.
 func (s *Service) Forget() {
 	s.mu.Lock()
@@ -149,6 +159,15 @@ func (s *Service) read(ctx context.Context, tx pgx.Tx) (*installed, error) {
 var errVersionConflict = httpapi.NewProblem(http.StatusConflict, "version_conflict",
 	"Someone else saved a license key in the meantime. Check the current license, then try again.")
 
+// changesOf says what a new license changes. The key itself only counts as changed.
+func changesOf(present *installed, license License) map[string]event.Change {
+	validUntil, features := event.Change{New: license.Ends.UTC().Format(time.DateOnly)}, event.Change{New: license.Features}
+	if present.valid {
+		validUntil.Old, features.Old = present.Ends.UTC().Format(time.DateOnly), present.Features
+	}
+	return map[string]event.Change{"key": {}, "valid_until": validUntil, "features": features}
+}
+
 // newKey is what an admin pasted.
 type newKey struct {
 	Text        string
@@ -193,7 +212,7 @@ func (s *Service) install(ctx context.Context, userID uuid.UUID, in newKey) (*in
 		if err := q.StartClock(ctx); err != nil {
 			return fmt.Errorf("start the clock: %w", err)
 		}
-		if err := event.Record(ctx, tx, event.LicenseInstalled, userID); err != nil {
+		if err := event.RecordChanges(ctx, tx, event.LicenseInstalled, userID, changesOf(present, license)); err != nil {
 			return err
 		}
 		if err := event.AnnounceLicenseChanged(ctx, tx); err != nil {

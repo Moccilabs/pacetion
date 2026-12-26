@@ -165,6 +165,7 @@ func exportedData(files *storage.Store) *export.Registry {
 	} {
 		register(r)
 	}
+	exportPaidData(r)
 	return r
 }
 
@@ -300,6 +301,13 @@ func (a *app) registerInstance(api huma.API) {
 			return nil, err
 		}
 		features = append(features, signIn...)
+		if a.paid != nil {
+			paid, err := a.paid.Features(ctx)
+			if err != nil {
+				return nil, err
+			}
+			features = append(features, paid...)
+		}
 		return &instanceOutput{Body: instanceBody{
 			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired, MaxFileBytes: a.cfg.MaxFileBytes,
 		}}, nil

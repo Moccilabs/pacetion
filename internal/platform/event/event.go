@@ -19,7 +19,7 @@ import (
 )
 
 // Type names an event as "<subject>.<what happened>". Names are part of the API
-// for webhooks and live updates, so they never change.
+// for webhooks and live updates, so they never change. registry.go says more about each.
 type Type string
 
 const (
@@ -170,6 +170,8 @@ type Change struct {
 	// The categories that the statuses in Old and New had: a status can get another one later.
 	OldCategory string `json:"old_category,omitempty"`
 	NewCategory string `json:"new_category,omitempty"`
+	// Secret stands instead of all of these in what a Recorder gets.
+	Secret bool `json:"secret,omitempty"`
 }
 
 // Event is one change in a workspace.
@@ -184,6 +186,9 @@ type Event struct {
 	ActorID        uuid.UUID // empty when the system acted
 	SubjectType    string
 	SubjectID      uuid.UUID
+	// SubjectName is what people call the subject, for a Recorder that cannot look it up: because it
+	// is gone, or because Changes does not say it. It is not stored with the event.
+	SubjectName string
 	// SubjectVersion is the version that the subject got with this change. It is 0 for
 	// subjects that refuse every change based on an old version, and makes ChangedSince work.
 	SubjectVersion int32
@@ -234,10 +239,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 		if err != nil {
 			return err
 		}
-		if e.Changes == nil {
-			e.Changes = map[string]Change{}
-		}
-		changes, err := json.Marshal(e.Changes)
+		changes, err := json.Marshal(workspaceKinds[e.Type].stored(e.Changes))
 		if err != nil {
 			return fmt.Errorf("encode changes of %s: %w", e.Type, err)
 		}
@@ -258,7 +260,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			}
 			rows.Queue(notify, string(signal))
 		}
-		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id}
+		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id, Type: e.Type, Imported: e.ImportID != uuid.Nil}
 		if e.ImportID != uuid.Nil {
 			// Thousands at once: what people do meanwhile goes first.
 			jobs[n].InsertOpts = &river.InsertOpts{Priority: 4}
@@ -270,7 +272,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 	if _, err := p.jobs.InsertManyTx(ctx, tx, jobs); err != nil {
 		return fmt.Errorf("queue dispatch of %s: %w", events[0].Type, err)
 	}
-	return nil
+	return recordWorkspace(ctx, tx, events)
 }
 
 // ChangedSince returns the fields of a subject that changed after the version since, up to
@@ -343,14 +345,14 @@ func RecordChanges(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(changes)
+	encoded, err := json.Marshal(instanceKinds[t].stored(changes))
 	if err != nil {
 		return fmt.Errorf("encode changes of %s: %w", t, err)
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO instance_events (id, type, actor_id, changes) VALUES ($1, $2, $3, $4)", id, t, nullable(actorID), encoded); err != nil {
 		return fmt.Errorf("record %s: %w", t, err)
 	}
-	return nil
+	return recordInstance(ctx, tx, InstanceEvent{Type: t, ActorID: actorID, Changes: changes})
 }
 
 func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {

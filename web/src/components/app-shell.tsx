@@ -25,7 +25,7 @@ import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
 import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
-import { installationParts, type PaidParts } from "../paid";
+import { installationParts, type PaidParts, type WorkspacePages, workspacePages } from "../paid";
 import { can } from "../roles";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { useSignOut } from "../session";
@@ -56,6 +56,7 @@ type ShellProps = {
 export function AppShell({ user, workspace, title, section = "home", project, parent, actions, children }: ShellProps) {
   const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
   const parts = installationParts(instance, user);
+  const pages = workspacePages(instance, user, workspace);
   return (
     <NewWorkItemProvider user={user} workspace={workspace} project={project}>
       <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
@@ -63,9 +64,9 @@ export function AppShell({ user, workspace, title, section = "home", project, pa
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
           {parts && <parts.InstallationNotice workspace={workspace} />}
           <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
-          <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} />
+          <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
           <div className="flex min-h-0 flex-1">
-            <Sidebar workspace={workspace} section={section} project={project} parts={parts} className="hidden border-r border-border md:flex" />
+            <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
             <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
           </div>
         </div>
@@ -168,12 +169,14 @@ type SidebarProps = {
   section: Section;
   project: Project | undefined;
   parts: PaidParts | undefined;
+  /** Those of the paid features about this workspace. */
+  pages: WorkspacePages;
   /** On a phone the sidebar also has to lead to what the rail shows on larger screens. */
   withRail?: boolean;
   className?: string;
 };
 
-function Sidebar({ workspace, section, project, parts, withRail = false, className }: SidebarProps) {
+function Sidebar({ workspace, section, project, parts, pages, withRail = false, className }: SidebarProps) {
   return (
     <nav
       aria-label={section === "settings" ? "Settings" : workspace.name}
@@ -215,22 +218,13 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
                 Labels
               </SidebarLink>
               <ImportLink workspace={workspace} />
+              <PaidLinks workspace={workspace} pages={pages} />
             </div>
           )}
           {parts && (
             <div className="mt-3 flex flex-col gap-0.5">
               <SidebarHeading>Installation</SidebarHeading>
-              {Object.entries(parts.installationPages).map(([name, { title, icon }]) => (
-                <Link
-                  key={name}
-                  to="/$slug/settings/$page"
-                  params={{ slug: workspace.slug, page: name }}
-                  className={`${sidebarLink} aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
-                >
-                  <Icon icon={icon} />
-                  {title}
-                </Link>
-              ))}
+              <PaidLinks workspace={workspace} pages={Object.entries(parts.installationPages)} />
             </div>
           )}
           <ProjectLinks workspace={workspace} settings />
@@ -283,6 +277,21 @@ function ImportLink({ workspace }: { workspace: Workspace }) {
       Import & export
     </SidebarLink>
   );
+}
+
+function PaidLinks({ workspace, pages }: { workspace: Workspace; pages: [name: string, { title: string; icon: IconSvgElement }][] }) {
+  return pages.map(([name, { title, icon }]) => (
+    <Link
+      key={name}
+      to="/$slug/settings/$page"
+      params={{ slug: workspace.slug, page: name }}
+      activeOptions={{ includeSearch: false }}
+      className={`${sidebarLink} aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
+    >
+      <Icon icon={icon} />
+      {title}
+    </Link>
+  ));
 }
 
 function NewWorkItemButton() {
@@ -391,7 +400,7 @@ function SidebarLink({ to, workspace, icon, withSubpages = false, children }: Si
   );
 }
 
-function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellProps, "workspace" | "title" | "project"> & { section: Section; parts: PaidParts | undefined }) {
+function MobileTopBar({ workspace, title, section, project, parts, pages }: Pick<ShellProps, "title"> & SidebarProps) {
   const drawer = useRef<HTMLDialogElement>(null);
   const close = () => drawer.current?.close();
   return (
@@ -416,7 +425,7 @@ function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellP
         }}
         className="open:animate-sheet m-0 h-dvh max-h-none border-r border-border bg-background text-foreground backdrop:bg-overlay"
       >
-        <Sidebar workspace={workspace} section={section} project={project} parts={parts} withRail />
+        <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} withRail />
       </dialog>
     </header>
   );

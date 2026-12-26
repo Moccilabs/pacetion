@@ -32,7 +32,12 @@ type Table struct {
 	Order string
 	// Where finds the rows of the workspace $1. Without it, that is workspace_id = $1.
 	Where string
+	// When tells whether this installation has such data at all. Without it, it always does.
+	When Condition
 }
+
+// Condition looks at the installation from inside the workspace that is exported.
+type Condition func(ctx context.Context, tx pgx.Tx) (bool, error)
 
 // View becomes json/<Name>.json too, for data that no single table of the workspace has.
 type View struct {
@@ -49,6 +54,8 @@ type Sheet struct {
 	// Rows calls write once per row. projectID is only set for a sheet per project. It must
 	// not keep all rows in memory.
 	Rows func(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, write func(cells ...Cell) error) error
+	// When is the same as in Table.
+	When Condition
 }
 
 // Files are what people have uploaded. Each becomes one file in a folder of its own.
@@ -105,6 +112,10 @@ func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceI
 	if _, err := tx.Exec(ctx, "SELECT set_config('TimeZone', 'UTC', true)"); err != nil {
 		return nil, err
 	}
+	r, err := r.applicable(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	z := &archive{zip: zip.NewWriter(w), at: at}
 	counts := map[string]int{}
 	queries := map[string]string{}
@@ -150,6 +161,36 @@ func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceI
 		return nil, err
 	}
 	return counts, z.zip.Close()
+}
+
+// applicable returns the registry without what this installation does not have, so that the export
+// does not mention it either.
+func (r *Registry) applicable(ctx context.Context, tx pgx.Tx) (*Registry, error) {
+	tables, sheets := map[string]Table{}, []Sheet(nil)
+	for name, t := range r.tables {
+		if ok, err := t.When.holds(ctx, tx); err != nil {
+			return nil, fmt.Errorf("export %s: %w", name, err)
+		} else if ok {
+			tables[name] = t
+		}
+	}
+	for _, s := range r.sheets {
+		if ok, err := s.When.holds(ctx, tx); err != nil {
+			return nil, fmt.Errorf("export %s: %w", s.Name, err)
+		} else if ok {
+			sheets = append(sheets, s)
+		}
+	}
+	applicable := *r
+	applicable.tables, applicable.sheets = tables, sheets
+	return &applicable, nil
+}
+
+func (c Condition) holds(ctx context.Context, tx pgx.Tx) (bool, error) {
+	if c == nil {
+		return true, nil
+	}
+	return c(ctx, tx)
 }
 
 func (t Table) query() string {

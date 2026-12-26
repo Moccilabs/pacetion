@@ -127,7 +127,7 @@ func (s *Service) deleteExpired(ctx context.Context, tx pgx.Tx, workspaceID uuid
 	}
 	slog.InfoContext(ctx, "deleted an archived project", "workspace_id", workspaceID, "project_id", p.ID)
 	return true, s.events.Publish(ctx, tx, event.Event{
-		WorkspaceID: workspaceID, ProjectID: p.ID, Type: event.ProjectDeleted, SubjectType: "project", SubjectID: p.ID,
+		WorkspaceID: workspaceID, ProjectID: p.ID, Type: event.ProjectDeleted, SubjectType: "project", SubjectID: p.ID, SubjectName: p.Name,
 		Changes: map[string]event.Change{"identifier": {Old: p.Identifier}},
 	})
 }

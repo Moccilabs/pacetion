@@ -160,3 +160,15 @@ sql:
         omit_unused_structs: true
         emit_pointers_for_null_types: true
         overrides: *types
+  - name: audit
+    engine: postgresql
+    schema: migrations
+    queries: ee/audit/queries.sql
+    gen:
+      go:
+        package: store
+        out: ee/audit/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true
+        overrides: *types

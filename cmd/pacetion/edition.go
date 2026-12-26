@@ -13,6 +13,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/entitlement"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
+	"github.com/Moccilabs/pacetion/internal/platform/export"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
@@ -28,6 +29,11 @@ var (
 	// have explained what is wrong with them.
 	paidCommands = map[string]func(ctx context.Context, args []string, stdout, stderr io.Writer) error{}
 	paidUsage    string
+	// exportPaidData adds the tables of the code in ee/ to the export of a workspace. The core has
+	// them too, because all editions share one schema, but never fills them.
+	exportPaidData = func(r *export.Registry) {
+		r.LeaveOut("audit_entries", "the audit log, which only the paid edition keeps and exports")
+	}
 	// paidCrossOrigin is the path where identity providers of other sites send people back to.
 	paidCrossOrigin string
 )
@@ -46,6 +52,8 @@ type paidDeps struct {
 type paidParts interface {
 	// Source knows which paid features are allowed.
 	entitlement.Source
+	// Features lists what of this is on in this installation, for GET /instance.
+	Features(ctx context.Context) ([]string, error)
 	// Forget is called when the license may have changed.
 	Forget()
 	// SignIn proves who people are instead of a password.

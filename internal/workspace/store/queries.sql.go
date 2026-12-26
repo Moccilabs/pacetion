@@ -254,7 +254,7 @@ UPDATE invites i SET expires_at = now()
 FROM invites before
 WHERE i.workspace_id = $1 AND i.role = ANY ($2::text[]) AND i.expires_at > now()
   AND before.id = i.id
-RETURNING i.id, before.expires_at AS old_expires_at, i.expires_at
+RETURNING i.id, i.email, before.expires_at AS old_expires_at, i.expires_at
 `
 
 type ExpireInvitesParams struct {
@@ -264,6 +264,7 @@ type ExpireInvitesParams struct {
 
 type ExpireInvitesRow struct {
 	ID           uuid.UUID
+	Email        string
 	OldExpiresAt time.Time
 	ExpiresAt    time.Time
 }
@@ -277,7 +278,12 @@ func (q *Queries) ExpireInvites(ctx context.Context, arg ExpireInvitesParams) ([
 	var items []ExpireInvitesRow
 	for rows.Next() {
 		var i ExpireInvitesRow
-		if err := rows.Scan(&i.ID, &i.OldExpiresAt, &i.ExpiresAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.OldExpiresAt,
+			&i.ExpiresAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -566,6 +572,61 @@ func (q *Queries) ListInvites(ctx context.Context, arg ListInvitesParams) ([]Lis
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastingWorkspaceIDs = `-- name: ListLastingWorkspaceIDs :many
+SELECT id FROM workspaces WHERE archived_at IS NULL OR archived_at > now() - $1::interval
+`
+
+// Also of archived ones that can come back, but not of those that are purged.
+func (q *Queries) ListLastingWorkspaceIDs(ctx context.Context, retention time.Duration) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listLastingWorkspaceIDs, retention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastingWorkspaceIDsOfUser = `-- name: ListLastingWorkspaceIDsOfUser :many
+SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.user_id = $1 AND (w.archived_at IS NULL OR w.archived_at > now() - $2::interval)
+`
+
+type ListLastingWorkspaceIDsOfUserParams struct {
+	UserID    uuid.UUID
+	Retention time.Duration
+}
+
+func (q *Queries) ListLastingWorkspaceIDsOfUser(ctx context.Context, arg ListLastingWorkspaceIDsOfUserParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listLastingWorkspaceIDsOfUser, arg.UserID, arg.Retention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var workspace_id uuid.UUID
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
