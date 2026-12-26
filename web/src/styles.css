@@ -71,6 +71,12 @@
   --tile-pink-to: #db2777;
   --tile-gray-from: #71717a;
   --tile-gray-to: #3f3f46;
+  --payment-card-from: #18181b;
+  --payment-card-to: #3f3f46;
+  --payment-card-glow: #6366f166;
+  --payment-card-muted: #ffffffb3;
+  --chip-from: #fde68a;
+  --chip-to: #d97706;
   --destructive-border: #ef444433;
   --danger-border: #ef444466;
   --warning-border: #f59e0b4d;
@@ -127,6 +133,7 @@
   --color-violet: var(--violet);
   --color-violet-muted: var(--violet-muted);
   --color-on-brand: var(--on-brand);
+  --color-payment-card-muted: var(--payment-card-muted);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -235,6 +242,20 @@
 
 @utility bg-onboarding {
   background: radial-gradient(ellipse 60% 45% at 50% 0%, var(--glow), transparent) var(--sidebar);
+}
+
+@utility bg-current-plan {
+  background: radial-gradient(ellipse 60% 100% at 100% 0%, var(--glow), transparent 60%) var(--background);
+}
+
+@utility bg-payment-card {
+  background:
+    radial-gradient(ellipse 70% 80% at 100% 0%, var(--payment-card-glow), transparent),
+    linear-gradient(105deg, var(--payment-card-from) 9%, var(--payment-card-to) 91%);
+}
+
+@utility bg-chip {
+  background-image: linear-gradient(127deg, var(--chip-from) 15%, var(--chip-to) 85%);
 }
 
 /* The bar of a <progress>. */

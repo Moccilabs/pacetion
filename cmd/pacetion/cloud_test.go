@@ -535,7 +535,7 @@ func TestEveryOperationIsDecidedForTheCloud(t *testing.T) {
 		}
 	}
 	for name := range clerk.Operations {
-		if _, exists := all[name]; !exists && newPaidParts != nil && !strings.HasPrefix(name, "probe-paid-") && name != "receive-payment-report" {
+		if _, exists := all[name]; !exists && newPaidParts != nil && !strings.HasPrefix(name, "probe-paid-") && name != "receive-payment-report" && name != "receive-billing-report" {
 			t.Errorf("internal/identity/clerk/operations.go decides about the operation %q, which does not exist (any more)", name)
 		}
 	}

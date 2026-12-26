@@ -1,7 +1,7 @@
 import { Tick02Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { Workspace } from "../../api/client";
-import { rolesQuery } from "../../api/queries";
+import { instanceQuery, rolesQuery } from "../../api/queries";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
 import { Cell, type Column, Row, Table } from "../../components/table";
@@ -26,10 +26,12 @@ const labels: Record<string, string> = {
   "member.view": "See members",
   "member.manage": "Invite & remove members, change roles",
   "owner.manage": "Add, change & remove owners",
+  "billing.manage": "Manage the plan & payments",
 };
 
 export function RolePermissions({ workspace }: { workspace: Workspace }) {
   const { data, error } = useQuery(rolesQuery(workspace.slug));
+  const hasPlans = useQuery(instanceQuery).data?.features.includes("billing");
   const list = data ?? [];
   const columns: Column[] = [
     { name: "Permission" },
@@ -56,7 +58,7 @@ export function RolePermissions({ workspace }: { workspace: Workspace }) {
       )}
       {data && (
         <Table label="Role permissions" columns={columns} minWidth={680} plain>
-          {Object.entries(labels).map(([permission, label]) => (
+          {Object.entries(labels).filter(([permission]) => hasPlans || permission !== "billing.manage").map(([permission, label]) => (
             <Row key={permission} className="h-11">
               <Cell>{label}</Cell>
               {list.map(({ role, permissions }) => (

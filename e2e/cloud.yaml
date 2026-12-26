@@ -1,5 +1,6 @@
-# An installation in cloud mode, and a server that acts as Clerk. e2e/run.sh builds that from
-# cmd/fake-clerk. docs/cloud.md says where the values come from for a real one.
+# An installation in cloud mode, and servers that act as Clerk and as the payment provider. e2e/run.sh
+# builds them from cmd/fake-clerk and ee/billing/fake-payments. docs/cloud.md says where the values
+# come from for a real one.
 services:
   app:
     environment:
@@ -7,9 +8,15 @@ services:
       PACETION_CLERK_SECRET_KEY: sk_test_fake
       PACETION_CLERK_WEBHOOK_SECRET: whsec_ZmFrZSBjbGVyayB3ZWJob29rIHNlY3JldA==
       PACETION_CLERK_API_URL: https://clerk.cloud.example
+      PACETION_CLOUD_PLANS_FILE: /plans.yaml
+      PACETION_BILLING_PROVIDER: fake
+      PACETION_BILLING_API_URL: https://payments.cloud.example
+      PACETION_BILLING_SECRET_KEY: fake_sk_test
+      PACETION_BILLING_WEBHOOK_SECRET: fake_whsec_test
       SSL_CERT_FILE: /certificates/cloud.pem
     volumes:
       - ${E2E_CERTIFICATES}/cloud.pem:/certificates/cloud.pem:ro
+      - ./e2e/plans.yaml:/plans.yaml:ro
   clerk:
     image: ${PACETION_IMAGE}
     dns: 127.0.0.1
@@ -29,3 +36,22 @@ services:
     networks:
       default:
         aliases: [clerk.cloud.example]
+  payments:
+    image: ${PACETION_IMAGE}
+    dns: 127.0.0.1
+    user: root
+    entrypoint: /opt/tools/fake-payments
+    command: []
+    environment:
+      FAKE_PAYMENTS_URL: https://payments.cloud.example
+      FAKE_PAYMENTS_CERTIFICATE: /certificates/cloud.pem
+      FAKE_PAYMENTS_KEY: /certificates/cloud.key
+      FAKE_PAYMENTS_WEBHOOK_URL: http://app:8080/api/v1/billing/reports
+    volumes:
+      - ${E2E_TOOLS}:/opt/tools:ro
+      - ${E2E_CERTIFICATES}:/certificates:ro
+    ports:
+      - "127.0.0.1:0:443"
+    networks:
+      default:
+        aliases: [payments.cloud.example]

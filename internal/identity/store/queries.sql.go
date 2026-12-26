@@ -72,6 +72,17 @@ func (q *Queries) CountIdentityUsers(ctx context.Context, provider string) (int6
 	return count, err
 }
 
+const countOpenAccounts = `-- name: CountOpenAccounts :one
+SELECT count(*) FROM users WHERE id = ANY($1::uuid[]) AND closed_at IS NULL
+`
+
+func (q *Queries) CountOpenAccounts(ctx context.Context, ids []uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenAccounts, ids)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createDemoUsers = `-- name: CreateDemoUsers :exec
 INSERT INTO users (id, name, email, title, password_hash)
 SELECT unnest($1::uuid[]), unnest($2::text[]), unnest($3::text[]), unnest($4::text[]), ''

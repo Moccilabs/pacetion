@@ -59,7 +59,7 @@ export const auditLogQuery = (slug: string, filter: AuditFilter) =>
       try {
         return (await paidApi.GET("/api/v1/workspaces/{slug}/audit-log", { params: { path: { slug }, query }, signal })).data!;
       } catch (error) {
-        if (error instanceof ApiError && error.code === "license_required") return null;
+        if (error instanceof ApiError && (error.code === "license_required" || error.code === "plan_feature")) return null;
         throw error;
       }
     },

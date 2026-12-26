@@ -12,6 +12,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/quota"
 	"github.com/Moccilabs/pacetion/internal/project/store"
 )
 
@@ -108,11 +109,18 @@ func (s *Service) create(ctx context.Context, actor authz.Actor, in settings) (p
 		if err := in.checkLead(c); err != nil {
 			return invalid(err)
 		}
+		room, err := s.limits.Hold(ctx, c.tx, actor.WorkspaceID, quota.Projects)
+		if err != nil {
+			return err
+		}
 		row, err := c.q.CreateProject(ctx, store.CreateProjectParams{
 			ID: id, WorkspaceID: actor.WorkspaceID, Name: *in.Name, Identifier: *in.Identifier, Description: *in.Description,
 			LeadID: in.Lead.Value, Visibility: string(*in.Visibility),
 		})
 		if err != nil {
+			return err
+		}
+		if err := room.Check(ctx); err != nil {
 			return err
 		}
 		if err := reserve(ctx, c.q, row); err != nil {
@@ -279,12 +287,19 @@ func (s *Service) archive(ctx context.Context, actor authz.Actor, ref string) er
 func (s *Service) restore(ctx context.Context, actor authz.Actor, ref string) (p Project, err error) {
 	err = s.changeProject(ctx, actor, ref, nil, true, func(c change, row store.Project) error {
 		if row.ArchivedAt != nil {
+			room, err := s.limits.Hold(ctx, c.tx, row.WorkspaceID, quota.Projects)
+			if err != nil {
+				return err
+			}
 			restored, err := c.q.RestoreProject(ctx, store.RestoreProjectParams{WorkspaceID: row.WorkspaceID, ID: row.ID, Retention: retention})
 			if err != nil {
 				return err
 			}
 			if restored == 0 { // too late
 				return httpapi.NotFound()
+			}
+			if err := room.Check(ctx); err != nil {
+				return err
 			}
 			if err := s.publish(ctx, c.tx, c.actor, row.ID, event.ProjectRestored, "project", row.ID,
 				map[string]event.Change{"archived_at": {Old: row.ArchivedAt.UTC()}}); err != nil {

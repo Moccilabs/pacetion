@@ -4493,6 +4493,25 @@ export interface components {
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
+        PlanLimit: {
+            /** @enum {string} */
+            kind: "seats" | "projects" | "storage";
+            /**
+             * Format: int64
+             * @description In bytes for storage.
+             */
+            max: number;
+            /**
+             * @description The name of the plan.
+             * @example Free
+             */
+            plan: string;
+            /**
+             * Format: int64
+             * @description What the workspace has. It can be more than the limit when the plan was a larger one before.
+             */
+            used: number;
+        };
         PreviewItemBody: {
             assignee?: components["schemas"]["ImportPersonBody"];
             /** @description The name of someone without an account. */
@@ -4527,6 +4546,8 @@ export interface components {
             detail?: string;
             /** @description The fields that failed validation, or the things in a list that the problem is about. */
             errors?: components["schemas"]["FieldProblem"][];
+            /** @description With plan_limit: the limit that is reached. */
+            limit?: components["schemas"]["PlanLimit"];
             /** @description Find the request in the server log with this ID. */
             request_id?: string;
             /**

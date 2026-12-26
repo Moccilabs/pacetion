@@ -34,6 +34,10 @@ const (
 	WorkspaceArchived Type = "workspace.archived"
 	WorkspaceRestored Type = "workspace.restored"
 
+	// BillingChanged is about the plan of a workspace in the cloud, and whether it is paid for. It has
+	// no actor: the payment provider has reported it.
+	BillingChanged Type = "billing.changed"
+
 	// InviteCreated and InviteRevoked are about one address. An invite that is replaced
 	// by a newer one counts as revoked; one that is accepted leads to MemberJoined.
 	InviteCreated Type = "invite.created"

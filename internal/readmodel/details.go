@@ -179,8 +179,8 @@ func (s *Service) workItemDetails(ctx context.Context, actor authz.Actor, ref st
 			return err
 		}
 		body.Project = itemProjectBody{ID: row.ProjectID, Identifier: row.Identifier, Name: row.ProjectName}
-		body.WorkItem = toWorkItem(actor, store.FindProjectRow{ID: row.ProjectID, Identifier: row.Identifier}, store.ListWorkItemsRow{
-			ID: row.ID, Number: row.Number, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority, AssigneeID: row.AssigneeID,
+		body.WorkItem = toWorkItem(actor, store.DescribeWorkItemsRow{
+			ID: row.ID, ProjectID: row.ProjectID, Identifier: row.Identifier, Number: row.Number, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority, AssigneeID: row.AssigneeID,
 			AssigneeText: row.AssigneeText, AssigneeName: row.AssigneeName, DueDate: row.DueDate, Estimate: row.Estimate, ParentID: row.ParentID, CycleID: row.CycleID,
 			CreatedBy: row.CreatedBy, CreatorName: row.CreatorName, Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			LabelIds: row.LabelIds, CommentCount: row.CommentCount, SubTaskCount: row.SubTaskCount, DoneSubTaskCount: row.DoneSubTaskCount,
@@ -277,6 +277,9 @@ func (s *Service) neighbors(ctx context.Context, actor authz.Actor, in *neighbor
 		}
 		params.Assignees, params.Unassigned, params.Cycles, params.NoCycle, params.OnlyIds = f.people, f.nobody, f.cycles, f.noCycle, f.only
 		params.Today, params.WeekStart = f.calendar.Today, f.calendar.WeekStart
+		if err := q.PlanForValues(ctx); err != nil {
+			return err
+		}
 		row, err := q.PlaceWorkItem(ctx, params)
 		if err != nil {
 			return err

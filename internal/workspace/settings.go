@@ -129,6 +129,10 @@ func (s *Service) transferOwnership(ctx context.Context, actor authz.Actor, user
 		if err := s.requireOpen(ctx, tx, userID); err != nil {
 			return err
 		}
+		seats, err := s.holdSeats(ctx, tx, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
 		if err := s.expireInvites(ctx, tx, q, actor, lostRoles(actor.WorkspaceID, actor.Role, authz.Admin)); err != nil {
 			return err
 		}
@@ -152,7 +156,10 @@ func (s *Service) transferOwnership(ctx context.Context, actor authz.Actor, user
 				return err
 			}
 		}
-		return nil
+		if takesSeat(authz.Role(member.Role)) {
+			return nil
+		}
+		return seats.Check(ctx)
 	})
 }
 

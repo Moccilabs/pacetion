@@ -1,4 +1,4 @@
-import { ApiError, type Attachment, type PageFile } from "./client";
+import { type Attachment, type PageFile, refused } from "./client";
 
 /** What a request needs to send a file as it is, instead of JSON. */
 export const fileBody = async (file: File, type = "application/octet-stream") => ({
@@ -36,7 +36,7 @@ export const sendPageFile = (slug: string, page: string, file: File, onProgress:
 /** This is not fetch, which cannot tell how much of a request has been sent. */
 function send<Sent>(url: string, file: File, onProgress: OnProgress): Sending<Sent> {
   const request = new XMLHttpRequest();
-  const failed = (status: number, problem: object) => new ApiError(new Request(new URL(url, window.location.origin), { method: "POST" }), status, problem);
+  const failed = (status: number, problem: object) => refused(new Request(new URL(url, window.location.origin), { method: "POST" }), status, problem);
   const done = new Promise<Sent>((resolve, reject) => {
     request.upload.addEventListener("progress", ({ loaded }) => onProgress(loaded));
     request.addEventListener("load", () => {

@@ -24,6 +24,8 @@ type WorkspacePage = {
   permission: Permission;
   /** The server lists its name in the features of the instance once there was a license for it. */
   feature: string;
+  /** Only the cloud has it. */
+  cloud?: true;
   Component: ComponentType<PageProps>;
 };
 
@@ -45,6 +47,8 @@ export type PaidParts = {
   /** Above every page of a workspace, for the admins of the installation. */
   InstallationNotice: ComponentType<{ workspace: Workspace }>;
   signIn: SignInMethod;
+  /** Explains what the plan of the workspace refuses, in the cloud. */
+  PlanNotice: ComponentType<{ workspace: Workspace }>;
 };
 
 // The only place in the core that knows of ee/ (AD-7). Without that directory, the list is empty
@@ -58,21 +62,26 @@ export function installationParts(instance: Instance | undefined, user: User): P
 
 export type WorkspacePages = [name: string, WorkspacePage][];
 
-/** None in the cloud, which has no licenses. */
-const pagesOf = (instance: Instance | undefined) => (instance?.edition === "enterprise" && !isCloud(instance) ? found["./ee/index.ts"]?.workspacePages : undefined);
+/** The cloud has no licenses that could be missing: it has a page, or nobody hears of it. */
+function pagesOf(instance: Instance | undefined): WorkspacePages {
+  if (instance?.edition !== "enterprise") return [];
+  const all = Object.entries(found["./ee/index.ts"]?.workspacePages ?? {});
+  return all.filter(([, page]) => (isCloud(instance) ? instance.features.includes(page.feature) : !page.cloud));
+}
 
 /** The pages about the workspace that the menu offers. Without a license, only an admin of the installation can do something about that. */
 export function workspacePages(instance: Instance | undefined, user: User, workspace: Workspace): WorkspacePages {
-  const pages = pagesOf(instance);
-  return Object.entries(pages ?? {}).filter(([, page]) => can(workspace, page.permission) && (user.is_instance_admin || instance!.features.includes(page.feature)));
+  return pagesOf(instance).filter(([, page]) => can(workspace, page.permission) && (user.is_instance_admin || instance!.features.includes(page.feature)));
 }
 
 /** One of them by its address, for everyone who may open it. The page itself explains that it needs a license. */
 export function workspacePage(instance: Instance, workspace: Workspace, name: string): WorkspacePage | undefined {
-  const pages = pagesOf(instance);
-  const page = pages && Object.hasOwn(pages, name) ? pages[name] : undefined;
+  const page = pagesOf(instance).find(([other]) => other === name)?.[1];
   return page && can(workspace, page.permission) ? page : undefined;
 }
+
+/** Undefined where workspaces have no plans. */
+export const planNotice = (instance: Instance | undefined) => (instance?.features.includes("billing") ? found["./ee/index.ts"]?.PlanNotice : undefined);
 
 /** What the sign-in page needs of a SignInMethod. */
 export type SSO = Pick<SignInMethod, "Button"> & {

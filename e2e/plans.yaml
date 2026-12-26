@@ -1,0 +1,25 @@
+# The plans of the installation in cloud mode. They are those of the design, and are not final.
+currency: USD
+plans:
+  - id: free
+    name: Free
+    description: For individuals and small teams getting started.
+    price: 0
+    limits: { seats: 10, projects: 3, storage: 5 GB }
+  - id: pro
+    name: Pro
+    description: For growing teams that ship every sprint.
+    price: 800
+    billed: yearly
+    product: prod_pro
+    popular: true
+    limits: { seats: unlimited, projects: unlimited, storage: 100 GB }
+    features: [integrations]
+  - id: business
+    name: Business
+    description: For organizations with security needs.
+    price: 1600
+    billed: yearly
+    product: prod_business
+    limits: { seats: unlimited, projects: unlimited, storage: 1 TB }
+    features: [integrations, audit_log]

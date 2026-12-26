@@ -5,8 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"time"
 
@@ -319,7 +319,7 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 		}
 		params.OnlyParent = &parent
 	}
-	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
+	err = s.db.InSnapshot(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		p, err := findProject(ctx, q, actor, in.Project)
 		if err != nil {
@@ -332,6 +332,9 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 		}
 		params.Assignees, params.Unassigned, params.Cycles, params.NoCycle, params.OnlyIds = f.people, f.nobody, f.cycles, f.noCycle, f.only
 		params.Today, params.WeekStart = f.calendar.Today, f.calendar.WeekStart
+		if err := q.PlanForValues(ctx); err != nil {
+			return err
+		}
 		rows, err := q.ListWorkItems(ctx, params)
 		if err != nil {
 			return err
@@ -343,19 +346,36 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 				return err
 			}
 		}
-		body.Items = make([]ListedWorkItemBody, len(rows))
+		ids := make([]uuid.UUID, len(rows))
 		for n, row := range rows {
-			body.Items[n] = toWorkItem(actor, p, row)
+			ids[n] = row.ID
 		}
-		return nil
+		if err := q.PlanOnce(ctx); err != nil {
+			return err
+		}
+		found, err := describeItems(ctx, q, actor, ids)
+		body.Items = make([]ListedWorkItemBody, len(found))
+		for n, row := range found {
+			body.Items[n] = toWorkItem(actor, row)
+		}
+		return err
 	})
 	return body, err
 }
 
-func toWorkItem(actor authz.Actor, p store.FindProjectRow, row store.ListWorkItemsRow) ListedWorkItemBody {
-	resource := authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID}
+// describeItems says what a page of a list shows of its work items. It has to be in the snapshot in which
+// the IDs were found, after PlanOnce.
+func describeItems(ctx context.Context, q *store.Queries, actor authz.Actor, ids []uuid.UUID) ([]store.DescribeWorkItemsRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return q.DescribeWorkItems(ctx, store.DescribeWorkItemsParams{WorkspaceID: actor.WorkspaceID, Ids: ids})
+}
+
+func toWorkItem(actor authz.Actor, row store.DescribeWorkItemsRow) ListedWorkItemBody {
+	resource := authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: row.ProjectID}
 	body := ListedWorkItemBody{
-		ID: row.ID, Code: fmt.Sprintf("%s-%d", p.Identifier, row.Number), Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
+		ID: row.ID, Code: code(row.Identifier, row.Number), Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
 		AssigneeText: row.AssigneeText, LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, ParentID: row.ParentID, CycleID: row.CycleID, Version: row.Version,
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),
 		WorkItemCounts: WorkItemCounts{CommentCount: row.CommentCount, SubTaskCount: row.SubTaskCount, DoneSubTaskCount: row.DoneSubTaskCount},
@@ -392,6 +412,9 @@ func (s *Service) groupWorkItems(ctx context.Context, actor authz.Actor, in *gro
 		}
 		params.Assignees, params.Unassigned, params.Cycles, params.NoCycle, params.OnlyIds = f.people, f.nobody, f.cycles, f.noCycle, f.only
 		params.Today, params.WeekStart = f.calendar.Today, f.calendar.WeekStart
+		if err := q.PlanForValues(ctx); err != nil {
+			return err
+		}
 		rows, err := q.GroupWorkItems(ctx, params)
 		if err != nil {
 			return err
@@ -400,10 +423,16 @@ func (s *Service) groupWorkItems(ctx context.Context, actor authz.Actor, in *gro
 		for n, row := range rows {
 			body.Groups[n] = workItemGroupBody{Key: row.Key, Name: row.Name, Count: int(row.Items), Estimate: int(row.Points)}
 		}
-		total, err := q.CountWorkItems(ctx, store.CountWorkItemsParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID})
-		body.Total = int(total)
-		if err != nil {
-			return err
+		if reflect.ValueOf(in.Filters).IsZero() && in.GroupBy != "label" {
+			for _, group := range body.Groups { // every work item is in one of them
+				body.Total += group.Count
+			}
+		} else {
+			total, err := q.CountWorkItems(ctx, store.CountWorkItemsParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID})
+			if err != nil {
+				return err
+			}
+			body.Total = int(total)
 		}
 		body.Missing, err = missingFilters(ctx, q, actor, p.ID, &in.Filters)
 		return err

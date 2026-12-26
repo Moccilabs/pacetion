@@ -55,6 +55,8 @@ const labels: Record<string, string> = {
   bot_token: "Bot token",
   repository: "Repository",
   project_id: "Project",
+  plan: "Plan",
+  status: "Payment",
   opened_status_id: "Pull request opened",
   merged_status_id: "Merged into the main branch",
   closed_status_id: "Closed without merging",
@@ -78,6 +80,7 @@ const words: Record<string, Record<string, string>> = {
     deleted: "The account was deleted",
     banned: "The account was banned",
   },
+  status: { free: "Not needed", trialing: "Trial", active: "Active", cancelled: "Cancelled", past_due: "Failed", ended: "Ended" },
   failure: { disk_full: "The server has no space left", internal: "Something went wrong" },
 };
 
@@ -198,6 +201,7 @@ const kinds: Record<string, Kind> = {
 
   "workspace.created": ["workspace_settings", "Workspace created", nameOfSubject],
   "workspace.updated": ["workspace_settings", "Workspace settings changed", changesOnly],
+  "billing.changed": ["workspace_settings", "Plan changed", changesOnly],
 
   "integration.connected": ["integrations", "Integration connected", withAccount],
   "integration.updated": ["integrations", "Integration settings changed", changedIntegration],

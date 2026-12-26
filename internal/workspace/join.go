@@ -113,6 +113,10 @@ func (s *Service) join(ctx context.Context, tx pgx.Tx, target linkTarget, userID
 	} else if err != nil {
 		return err
 	}
+	seats, err := s.holdSeats(ctx, tx, target.workspaceID)
+	if err != nil {
+		return err
+	}
 	role := joinLinkRole
 	if target.kind == joinLink {
 		locked, err := q.LockJoinLink(ctx, store.LockJoinLinkParams{WorkspaceID: target.workspaceID, ID: target.id})
@@ -153,6 +157,11 @@ func (s *Service) join(ctx context.Context, tx pgx.Tx, target linkTarget, userID
 			return s.publishRevoked(ctx, tx, actor, target.id, email, string(role))
 		}
 		return nil
+	}
+	if takesSeat(role) {
+		if err := seats.Check(ctx); err != nil { // the transaction puts the invite back
+			return err
+		}
 	}
 	return s.publishMember(ctx, tx, event.MemberJoined, target.workspaceID, userID, userID,
 		map[string]event.Change{"role": {New: role}, "via": {New: target.kind}})

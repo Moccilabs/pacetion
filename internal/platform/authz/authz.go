@@ -65,6 +65,8 @@ const (
 	MemberManage Permission = "member.manage"
 	// OwnerManage allows the same for owners, and making someone an owner.
 	OwnerManage Permission = "owner.manage"
+	// BillingManage allows seeing and changing what the workspace pays for, in the cloud.
+	BillingManage Permission = "billing.manage"
 )
 
 // Role is a named set of permissions.
@@ -84,7 +86,7 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, PageCreate, PageEdit, ViewShare, ViewManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, PageCreate, PageEdit, ViewShare, ViewManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage, BillingManage},
 	Admin: {WorkspaceView, WorkspaceManage, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
 		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, PageCreate, PageEdit, ViewShare, ViewManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
