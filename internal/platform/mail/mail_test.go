@@ -2,9 +2,12 @@ package mail
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
+	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/http/httptest"
@@ -127,6 +130,52 @@ func TestSendIsEncrypted(t *testing.T) {
 				t.Errorf("the link does not survive the encoding (%v):\n%s", err, text)
 			}
 		})
+	}
+}
+
+func TestComposeHTML(t *testing.T) {
+	t.Parallel()
+	s := sender(SchemeTLS, "127.0.0.1:465", nil)
+	page := "https://pacetion.example.com/unsubscribe/mention.abc"
+	raw, err := s.compose(Message{To: "maya@example.com", Subject: "Hi", Text: "Café", HTML: "<p>Café</p>", Unsubscribe: page})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := netmail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Header.Get("List-Unsubscribe"); got != "<"+page+">" {
+		t.Errorf("List-Unsubscribe: %s", got)
+	}
+	if got := m.Header.Get("List-Unsubscribe-Post"); got != "List-Unsubscribe=One-Click" {
+		t.Errorf("List-Unsubscribe-Post: %s", got)
+	}
+	kind, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if err != nil || kind != "multipart/alternative" {
+		t.Fatalf("Content-Type %q (%v)", kind, err)
+	}
+	parts := multipart.NewReader(m.Body, params["boundary"])
+	for _, want := range [][2]string{{"text/plain; charset=utf-8", "Café"}, {"text/html; charset=utf-8", "<p>Café</p>"}} {
+		part, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, err := io.ReadAll(part); err != nil || part.Header.Get("Content-Type") != want[0] || string(body) != want[1] {
+			t.Errorf("part %q: %q (%v), want %q", part.Header.Get("Content-Type"), body, err, want)
+		}
+	}
+	if _, err := parts.NextPart(); err != io.EOF {
+		t.Errorf("after the last part: %v", err)
+	}
+
+	for _, bad := range []string{page + "\r\nBcc: eve@example.com", page + ">, <https://eve.example.com"} {
+		if _, err := s.compose(Message{To: "maya@example.com", Unsubscribe: bad}); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if raw, err := s.compose(Message{To: "maya@example.com", Text: "Hi"}); err != nil || strings.Contains(string(raw), "List-Unsubscribe") || strings.Contains(string(raw), "multipart") {
+		t.Errorf("a plain email is\n%s (%v)", raw, err)
 	}
 }
 

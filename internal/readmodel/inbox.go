@@ -57,12 +57,13 @@ type notifiedStatusBody struct {
 
 type notificationBody struct {
 	ID           uuid.UUID            `json:"id"`
-	Reason       string               `json:"reason" enum:"mention,assignment,comment,status" doc:"The most important reason for it."`
+	Reason       string               `json:"reason" enum:"mention,assignment,comment,status,due_date" doc:"The most important reason for it. due_date is a reminder on the day before."`
 	At           time.Time            `json:"at" doc:"When it arrived, or came back after a snooze."`
 	Actor        *personBody          `json:"actor,omitempty" doc:"Who did it. Missing when the account is gone, or when the system did it."`
 	WorkItem     notifiedItemBody     `json:"work_item"`
 	Comment      *notifiedCommentBody `json:"comment,omitempty" doc:"For the reasons mention and comment. Missing when the comment is deleted."`
 	Status       *notifiedStatusBody  `json:"status,omitempty" doc:"For the reason status. Missing when the work item is deleted."`
+	DueDate      *httpapi.Date        `json:"due_date,omitempty" doc:"For the reason due_date: the date that it reminds of. The work item may have another one now."`
 	Read         bool                 `json:"read"`
 	Done         bool                 `json:"done"`
 	SnoozedUntil *time.Time           `json:"snoozed_until,omitempty" doc:"Set while it is not in the inbox because of a snooze."`
@@ -142,7 +143,7 @@ func (s *Service) listInbox(ctx context.Context, actor authz.Actor, in *listInbo
 		q := store.New(tx)
 		rows, err := q.ListNotifications(ctx, store.ListNotificationsParams{
 			WorkspaceID: actor.WorkspaceID, UserID: actor.UserID, AllProjects: scope.All, Projects: filled(scope.Projects), Tab: in.Tab,
-			HasCursor: in.Cursor != "", BeforeTime: time.UnixMicro(before.Number), BeforeID: before.ID, MaxRows: int32(in.Limit + 1),
+			Only: []uuid.UUID{}, HasCursor: in.Cursor != "", BeforeTime: time.UnixMicro(before.Number), BeforeID: before.ID, MaxRows: int32(in.Limit + 1),
 		})
 		if err != nil {
 			return err
@@ -181,7 +182,7 @@ func (s *Service) notification(ctx context.Context, actor authz.Actor, id uuid.U
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		rows, err := q.ListNotifications(ctx, store.ListNotificationsParams{
-			WorkspaceID: actor.WorkspaceID, UserID: actor.UserID, AllProjects: scope.All, Projects: filled(scope.Projects), Only: &id, MaxRows: 1,
+			WorkspaceID: actor.WorkspaceID, UserID: actor.UserID, AllProjects: scope.All, Projects: filled(scope.Projects), Only: []uuid.UUID{id}, MaxRows: 1,
 		})
 		if err != nil {
 			return err
@@ -217,7 +218,7 @@ func toNotifications(ctx context.Context, q *store.Queries, actor authz.Actor, r
 	bodies := make([]notificationBody, len(rows))
 	for n, row := range rows {
 		body := notificationBody{
-			ID: row.ID, Reason: row.Reason, At: row.ShownAt.UTC(), WorkItem: toNotifiedItem(row), Read: row.ReadAt != nil, Done: row.DoneAt != nil,
+			ID: row.ID, Reason: row.Reason, At: row.ShownAt.UTC(), WorkItem: toNotifiedItem(row), DueDate: httpapi.NewDate(row.RemindsOf), Read: row.ReadAt != nil, Done: row.DoneAt != nil,
 		}
 		if row.SnoozedUntil != nil && row.SnoozedUntil.After(time.Now()) {
 			until := row.SnoozedUntil.UTC()

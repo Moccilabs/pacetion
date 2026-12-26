@@ -162,7 +162,7 @@ FROM notifications n
 JOIN memberships m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 WHERE n.workspace_id = $1 AND n.created_at <= now() - INTERVAL '7 days' AND n.created_at > now() - INTERVAL '180 days'
-  AND p.archived_at IS NULL
+  AND n.in_app AND p.archived_at IS NULL
   AND (m.role = ANY ($2::text[]) OR p.visibility = 'workspace' AND m.role = ANY ($3::text[])
     OR p.lead_id = m.user_id OR EXISTS (
       SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = m.user_id))
@@ -207,7 +207,7 @@ SELECT count(*)::int AS everything, count(*) FILTER (WHERE n.reason = 'mention')
 FROM notifications n JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 WHERE n.workspace_id = $1 AND n.user_id = $2 AND p.archived_at IS NULL
   AND ($3::boolean OR p.id = ANY ($4::uuid[]))
-  AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND n.in_app AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
 `
 
 type CountNotificationsParams struct {
@@ -1366,6 +1366,120 @@ func (q *Queries) ListDayEnds(ctx context.Context, arg ListDayEndsParams) ([]tim
 	return items, nil
 }
 
+const listDueItems = `-- name: ListDueItems :many
+SELECT w.id, w.project_id, w.assignee_id::uuid AS assignee_id, w.due_date::date AS due_date, COALESCE(NULLIF(u.timezone, ''), ws.timezone)::text AS timezone
+FROM work_items w
+JOIN workspaces ws ON ws.id = w.workspace_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+JOIN users u ON u.id = w.assignee_id
+WHERE w.workspace_id = $1 AND w.due_date BETWEEN $2::date AND $3::date
+  AND w.archived_at IS NULL AND p.archived_at IS NULL AND ws.archived_at IS NULL AND s.category <> 'done'
+ORDER BY w.id
+`
+
+type ListDueItemsParams struct {
+	WorkspaceID uuid.UUID
+	FirstDay    pgtype.Date
+	LastDay     pgtype.Date
+}
+
+type ListDueItemsRow struct {
+	ID         uuid.UUID
+	ProjectID  uuid.UUID
+	AssigneeID uuid.UUID
+	DueDate    pgtype.Date
+	Timezone   string
+}
+
+// What is due in these days and not completed, with the timezone of whoever has it.
+func (q *Queries) ListDueItems(ctx context.Context, arg ListDueItemsParams) ([]ListDueItemsRow, error) {
+	rows, err := q.db.Query(ctx, listDueItems, arg.WorkspaceID, arg.FirstDay, arg.LastDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDueItemsRow
+	for rows.Next() {
+		var i ListDueItemsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.AssigneeID,
+			&i.DueDate,
+			&i.Timezone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listForEmail = `-- name: ListForEmail :many
+SELECT n.id, n.email_reason::text AS reason, n.shown_at
+FROM notifications n
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.awaits_email AND n.email_reason = ANY ($3::text[])
+  AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND p.archived_at IS NULL AND ($4::boolean OR p.id = ANY ($5::uuid[]))
+  AND (w.archived_at IS NULL OR w.archived_at > now() - $6::interval)
+  AND (n.email_reason NOT IN ('mention', 'comment')
+    OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
+  AND (n.email_reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
+ORDER BY n.shown_at DESC, n.id DESC
+`
+
+type ListForEmailParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Reasons     []string
+	AllProjects bool
+	Projects    []uuid.UUID
+	Retention   time.Duration
+}
+
+type ListForEmailRow struct {
+	ID      uuid.UUID
+	Reason  string
+	ShownAt time.Time
+}
+
+// What an email to one person has to say now, the latest first: what waits for one, is still unread
+// and may still be seen by them. A comment that is deleted says nothing any more, and nobody needs a
+// reminder of something that is finished, archived, due on another day or not theirs any more.
+func (q *Queries) ListForEmail(ctx context.Context, arg ListForEmailParams) ([]ListForEmailRow, error) {
+	rows, err := q.db.Query(ctx, listForEmail,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Reasons,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Retention,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListForEmailRow
+	for rows.Next() {
+		var i ListForEmailRow
+		if err := rows.Scan(&i.ID, &i.Reason, &i.ShownAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listImports = `-- name: ListImports :many
 SELECT i.id, i.file_name, i.state, i.row_count, i.created_count, i.left_out_count, i.started_at::timestamptz AS started_at, i.finished_at,
     i.started_by, COALESCE(u.name, '') AS starter_name, p.id AS project_id, p.name AS project_name, p.identifier AS project_identifier
@@ -1778,35 +1892,38 @@ func (q *Queries) ListNames(ctx context.Context, arg ListNamesParams) ([]ListNam
 }
 
 const listNotifications = `-- name: ListNotifications :many
-SELECT n.id, n.reason, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
+SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
     COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
     COALESCE((SELECT e.changes -> 'code' ->> 'old' FROM events e
         WHERE w.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = n.work_item_id AND e.type = 'work_item.deleted' LIMIT 1), '')::text AS old_code
 FROM notifications n
+CROSS JOIN LATERAL (SELECT CASE WHEN $1::boolean THEN COALESCE(n.email_reason, n.reason) ELSE n.reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
 LEFT JOIN work_item_comments c ON c.workspace_id = n.workspace_id AND c.id = n.comment_id
-LEFT JOIN events first ON n.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
-LEFT JOIN events last ON n.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
+LEFT JOIN events first ON why.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
+LEFT JOIN events last ON why.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
 LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
-WHERE n.workspace_id = $1 AND n.user_id = $2 AND p.archived_at IS NULL
-  AND ($3::boolean OR p.id = ANY ($4::uuid[]))
-  AND (n.id = $5::uuid OR $5::uuid IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
-    AND ($6::text = 'all' OR $6::text = 'unread' AND n.read_at IS NULL
-      OR $6::text = 'mentions' AND n.reason = 'mention' OR $6::text = 'assigned' AND n.reason = 'assignment'))
-  AND (NOT $7::boolean OR (n.shown_at, n.id) < ($8::timestamptz, $9::uuid))
+WHERE n.workspace_id = $2 AND n.user_id = $3 AND p.archived_at IS NULL
+  AND ($4::boolean OR p.id = ANY ($5::uuid[]))
+  AND (n.in_app OR $1::boolean)
+  AND (n.id = ANY ($6::uuid[]) OR cardinality($6::uuid[]) = 0 AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+    AND ($7::text = 'all' OR $7::text = 'unread' AND n.read_at IS NULL
+      OR $7::text = 'mentions' AND n.reason = 'mention' OR $7::text = 'assigned' AND n.reason = 'assignment'))
+  AND (NOT $8::boolean OR (n.shown_at, n.id) < ($9::timestamptz, $10::uuid))
 ORDER BY n.shown_at DESC, n.id DESC
-LIMIT $10::int
+LIMIT $11::int
 `
 
 type ListNotificationsParams struct {
+	ForEmail    bool
 	WorkspaceID uuid.UUID
 	UserID      uuid.UUID
 	AllProjects bool
 	Projects    []uuid.UUID
-	Only        *uuid.UUID
+	Only        []uuid.UUID
 	Tab         string
 	HasCursor   bool
 	BeforeTime  time.Time
@@ -1817,6 +1934,8 @@ type ListNotificationsParams struct {
 type ListNotificationsRow struct {
 	ID           uuid.UUID
 	Reason       string
+	RemindsOf    *time.Time
+	InApp        bool
 	ShownAt      time.Time
 	ReadAt       *time.Time
 	DoneAt       *time.Time
@@ -1839,10 +1958,12 @@ type ListNotificationsRow struct {
 	OldCode      string
 }
 
-// One page of the inbox of one person, the latest first, or a single notification of theirs,
-// which may be done or snoozed. Those of projects that they do not see are missing.
+// One page of the inbox of one person, the latest first, or only some notifications of theirs,
+// which may be done or snoozed. Those of projects that they do not see are missing, and unless they
+// are for an email, also those that somebody only wants by email. An email has a reason of its own.
 func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]ListNotificationsRow, error) {
 	rows, err := q.db.Query(ctx, listNotifications,
+		arg.ForEmail,
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.AllProjects,
@@ -1864,6 +1985,8 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 		if err := rows.Scan(
 			&i.ID,
 			&i.Reason,
+			&i.RemindsOf,
+			&i.InApp,
 			&i.ShownAt,
 			&i.ReadAt,
 			&i.DoneAt,

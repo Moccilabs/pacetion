@@ -317,6 +317,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop the emails that a link is about
+         * @description Needs no account. A link that this server did not make gets 400. Mail programs send a POST to the link itself instead (RFC 8058).
+         */
+        post: operations["unsubscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/unsubscribe/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See which emails a link would stop
+         * @description Needs no account, and changes nothing. A link that this server did not make gets 400.
+         */
+        post: operations["look-up-unsubscribe-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace-slug-availability": {
         parameters: {
             query?: never;
@@ -1008,6 +1048,30 @@ export interface paths {
          * @description The new role counts from the member's next request. Open invites for roles that the member can no longer give stop working, and can be renewed. The join link ends when the member can no longer invite members.
          */
         patch: operations["change-member-role"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get what you are notified of
+         * @description The settings are yours alone, and count in this workspace.
+         */
+        get: operations["get-notification-settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Choose what you are notified of
+         * @description Send only what changes. What is off is not made any more; what is in the inbox already stays there.
+         */
+        patch: operations["update-notification-settings"];
         trace?: never;
     };
     "/api/v1/workspaces/{slug}/pictures": {
@@ -1939,6 +2003,11 @@ export interface components {
             /** @description The earlier cycle. */
             from: components["schemas"]["CycleRefBody"];
         };
+        ChangeSettingsInputBody: {
+            /** @description Turns all emails off or on, and leaves the choices for each kind as they are. */
+            email_enabled?: boolean;
+            kinds?: components["schemas"]["KindChangeBody"][];
+        };
         CommentBody: {
             attachments: components["schemas"]["AttachmentBody"][];
             /** @description Missing when the account is gone. */
@@ -2103,6 +2172,12 @@ export interface components {
         EditorBody: {
             name: string;
             user_id: string;
+        };
+        EmailSettingsBody: {
+            /** @description Where emails go: the address of the account. */
+            address: string;
+            /** @description Without it, no email is sent, whatever the choices for each kind are. */
+            enabled: boolean;
         };
         ExportBody: {
             /** Format: date-time */
@@ -2457,6 +2532,23 @@ export interface components {
             name: string;
             /** Format: int64 */
             rows: number;
+        };
+        KindChangeBody: {
+            email?: boolean;
+            in_app?: boolean;
+            /** @enum {string} */
+            kind: "mention" | "assignment" | "status" | "comment" | "due_date";
+        };
+        KindSettingsBody: {
+            /** @description Whether these are sent by email when they stay unread. Missing when the installation sends no email. */
+            email?: boolean;
+            /** @description Whether these arrive in the inbox. Always for mentions. */
+            in_app: boolean;
+            /**
+             * @description The same as the reason of a notification.
+             * @enum {string}
+             */
+            kind: "mention" | "assignment" | "status" | "comment" | "due_date";
         };
         LabelBody: {
             /**
@@ -2886,13 +2978,19 @@ export interface components {
             /** @description For the reasons mention and comment. Missing when the comment is deleted. */
             comment?: components["schemas"]["NotifiedCommentBody"];
             done: boolean;
+            /**
+             * Format: date
+             * @description For the reason due_date: the date that it reminds of. The work item may have another one now.
+             * @example 2026-11-12
+             */
+            due_date?: string;
             id: string;
             read: boolean;
             /**
-             * @description The most important reason for it.
+             * @description The most important reason for it. due_date is a reminder on the day before.
              * @enum {string}
              */
-            reason: "mention" | "assignment" | "comment" | "status";
+            reason: "mention" | "assignment" | "comment" | "status" | "due_date";
             /**
              * Format: date-time
              * @description Set while it is not in the inbox because of a snooze.
@@ -2901,6 +2999,12 @@ export interface components {
             /** @description For the reason status. Missing when the work item is deleted. */
             status?: components["schemas"]["NotifiedStatusBody"];
             work_item: components["schemas"]["NotifiedItemBody"];
+        };
+        NotificationSettingsBody: {
+            /** @description Missing when the installation sends no email. */
+            email?: components["schemas"]["EmailSettingsBody"];
+            /** @description In the order in which to show them. Clients ignore kinds that they do not know. */
+            kinds: components["schemas"]["KindSettingsBody"][];
         };
         NotifiedCommentBody: {
             /** @description How the comment begins, on one line and with the names of the people in it. */
@@ -3342,6 +3446,18 @@ export interface components {
             /** @description All statuses of the project in their new order. */
             status_ids: string[];
         };
+        SubscriberBody: {
+            /** @description Who gets the emails. */
+            email: string;
+            /** @description Whether all of this still arrives in the inbox. */
+            in_inbox: boolean;
+            /** @description What the emails are about. Clients ignore kinds that they do not know. */
+            kinds: ("mention" | "assignment" | "status" | "comment" | "due_date")[];
+            /** @description Whether all of these kinds are turned off for email already. Email as a whole does not count, because it can come back on. */
+            stopped: boolean;
+            workspace_name: string;
+            workspace_slug: string;
+        };
         SubscriptionBody: {
             /** @description Whether you are notified of comments and changes of the status. Mentions and assignments arrive anyway. */
             following: boolean;
@@ -3356,6 +3472,10 @@ export interface components {
         TransferBody: {
             /** @description The member who becomes the owner. */
             user_id: string;
+        };
+        UnsubscribeInputBody: {
+            /** @description The last part of the link in the email. */
+            token: string;
         };
         UpdateCommentInputBody: {
             /** @description Plain text. Write <@ID of a person> to mention someone who can see the project. */
@@ -4469,6 +4589,108 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unsubscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnsubscribeInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriberBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "look-up-unsubscribe-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnsubscribeInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriberBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7005,6 +7227,83 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSettingsInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsBody"];
                 };
             };
             /** @description Unprocessable Entity */

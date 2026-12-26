@@ -297,6 +297,18 @@ components:
         - from
         - count
       type: object
+    ChangeSettingsInputBody:
+      additionalProperties: false
+      properties:
+        email_enabled:
+          description: Turns all emails off or on, and leaves the choices for each kind as they are.
+          type: boolean
+        kinds:
+          items:
+            $ref: "#/components/schemas/KindChangeBody"
+          maxItems: 20
+          type: array
+      type: object
     CommentBody:
       additionalProperties: false
       properties:
@@ -603,6 +615,19 @@ components:
       required:
         - user_id
         - name
+      type: object
+    EmailSettingsBody:
+      additionalProperties: false
+      properties:
+        address:
+          description: "Where emails go: the address of the account."
+          type: string
+        enabled:
+          description: Without it, no email is sent, whatever the choices for each kind are.
+          type: boolean
+      required:
+        - address
+        - enabled
       type: object
     ExportBody:
       additionalProperties: false
@@ -1349,6 +1374,46 @@ components:
       required:
         - name
         - rows
+      type: object
+    KindChangeBody:
+      additionalProperties: false
+      properties:
+        email:
+          type: boolean
+        in_app:
+          type: boolean
+        kind:
+          enum:
+            - mention
+            - assignment
+            - status
+            - comment
+            - due_date
+          type: string
+      required:
+        - kind
+      type: object
+    KindSettingsBody:
+      additionalProperties: false
+      properties:
+        email:
+          description: Whether these are sent by email when they stay unread. Missing when the installation sends no email.
+          type: boolean
+        in_app:
+          description: Whether these arrive in the inbox. Always for mentions.
+          type: boolean
+        kind:
+          description: The same as the reason of a notification.
+          enum:
+            - mention
+            - assignment
+            - status
+            - comment
+            - due_date
+          type: string
+      required:
+        - kind
+        - in_app
       type: object
     LabelBody:
       additionalProperties: false
@@ -2192,17 +2257,24 @@ components:
           description: For the reasons mention and comment. Missing when the comment is deleted.
         done:
           type: boolean
+        due_date:
+          description: "For the reason due_date: the date that it reminds of. The work item may have another one now."
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
         id:
           type: string
         read:
           type: boolean
         reason:
-          description: The most important reason for it.
+          description: The most important reason for it. due_date is a reminder on the day before.
           enum:
             - mention
             - assignment
             - comment
             - status
+            - due_date
           type: string
         snoozed_until:
           description: Set while it is not in the inbox because of a snooze.
@@ -2220,6 +2292,20 @@ components:
         - work_item
         - read
         - done
+      type: object
+    NotificationSettingsBody:
+      additionalProperties: false
+      properties:
+        email:
+          $ref: "#/components/schemas/EmailSettingsBody"
+          description: Missing when the installation sends no email.
+        kinds:
+          description: In the order in which to show them. Clients ignore kinds that they do not know.
+          items:
+            $ref: "#/components/schemas/KindSettingsBody"
+          type: array
+      required:
+        - kinds
       type: object
     NotifiedCommentBody:
       additionalProperties: false
@@ -3110,6 +3196,41 @@ components:
         - status_ids
         - order_version
       type: object
+    SubscriberBody:
+      additionalProperties: false
+      properties:
+        email:
+          description: Who gets the emails.
+          type: string
+        in_inbox:
+          description: Whether all of this still arrives in the inbox.
+          type: boolean
+        kinds:
+          description: What the emails are about. Clients ignore kinds that they do not know.
+          items:
+            enum:
+              - mention
+              - assignment
+              - status
+              - comment
+              - due_date
+            type: string
+          type: array
+        stopped:
+          description: Whether all of these kinds are turned off for email already. Email as a whole does not count, because it can come back on.
+          type: boolean
+        workspace_name:
+          type: string
+        workspace_slug:
+          type: string
+      required:
+        - email
+        - workspace_name
+        - workspace_slug
+        - kinds
+        - in_inbox
+        - stopped
+      type: object
     SubscriptionBody:
       additionalProperties: false
       properties:
@@ -3145,6 +3266,15 @@ components:
           type: string
       required:
         - user_id
+      type: object
+    UnsubscribeInputBody:
+      additionalProperties: false
+      properties:
+        token:
+          description: The last part of the link in the email.
+          type: string
+      required:
+        - token
       type: object
     UpdateCommentInputBody:
       additionalProperties: false
@@ -4316,6 +4446,82 @@ paths:
       summary: Create the first account
       tags:
         - Installation
+  /api/v1/unsubscribe:
+    post:
+      description: Needs no account. A link that this server did not make gets 400. Mail programs send a POST to the link itself instead (RFC 8058).
+      operationId: unsubscribe
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnsubscribeInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriberBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      summary: Stop the emails that a link is about
+      tags:
+        - Inbox
+  /api/v1/unsubscribe/lookup:
+    post:
+      description: Needs no account, and changes nothing. A link that this server did not make gets 400.
+      operationId: look-up-unsubscribe-link
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnsubscribeInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriberBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      summary: See which emails a link would stop
+      tags:
+        - Inbox
   /api/v1/workspace-slug-availability:
     get:
       operationId: check-workspace-slug
@@ -6828,6 +7034,79 @@ paths:
       summary: Change a member's role
       tags:
         - Members
+  /api/v1/workspaces/{slug}/notification-settings:
+    get:
+      description: The settings are yours alone, and count in this workspace.
+      operationId: get-notification-settings
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettingsBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      security:
+        - session: []
+      summary: Get what you are notified of
+      tags:
+        - Inbox
+    patch:
+      description: Send only what changes. What is off is not made any more; what is in the inbox already stays there.
+      operationId: update-notification-settings
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeSettingsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettingsBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Choose what you are notified of
+      tags:
+        - Inbox
   /api/v1/workspaces/{slug}/pictures:
     get:
       description: Guests find the people of the projects that they see. Everyone who is missing has no picture.

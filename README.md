@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, find out in an inbox what others did, see how far a project is, plan work in cycles with a burndown, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see how far a project is, plan work in cycles with a burndown, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -181,7 +181,9 @@ Open pages keep one connection to `/api/v1/workspaces/…/events` to learn of ch
 
 ### Email
 
-Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites and links for new passwords by email. Without them, whoever invites someone gets a link to pass on, and you make reset links with a [command](#commands).
+Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites, links for new passwords and unread notifications by email. Without them, whoever invites someone gets a link to pass on, and you make reset links with a [command](#commands).
+
+A notification that stays unread for 5 minutes goes out by email, together with everything else that is unread by then. Each member chooses under **Settings > Notifications** which ones that are, and can stop them with a link in every email, without signing in. When the mail server does not answer, Pacetion tries again for a day. The emails load nothing from the internet and do not report whether somebody opened them.
 
 The connection to the mail server is always encrypted: `smtp://` uses STARTTLS and fails if the server does not offer it, `smtps://` uses TLS from the start. Sign-in uses the user name and password from the URL. Write special characters in them percent-encoded, for example `%40` for `@`.
 
@@ -262,7 +264,7 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
 | `pacetion active-members` | Prints how many members were active last week, for each workspace and in total. `-week 2026-12-14` takes the week with this day. Someone is active who created, changed or commented on a work item. Guests are left out |
-| `pacetion unread-notifications` | Prints how many notifications were still unread after 7 days, for each workspace and in total. It counts what came between 180 and 7 days ago, without what nobody can open: notifications of archived projects, and of projects that the member may not see any more |
+| `pacetion unread-notifications` | Prints how many notifications in the inbox, reminders included, were still unread after 7 days, for each workspace and in total. It counts what came between 180 and 7 days ago, without those that somebody only gets by email, and without what nobody can open: notifications of archived projects, and of projects that the member may not see any more |
 
 With Compose, run them in the container of the app:
 
@@ -274,11 +276,11 @@ A deleted workspace keeps its URL and its data for 90 days. After that, a daily 
 
 The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along, so the burndown of an old cycle no longer counts them. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
 
-A notification that somebody has read is deleted after 180 days.
+A notification that somebody has read, or that they only get by email, is deleted after 180 days.
 
 ## Take your data out
 
-An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files, the notifications of each person and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
+An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files, the notifications of each person and what they chose about them, and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
 
 Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 

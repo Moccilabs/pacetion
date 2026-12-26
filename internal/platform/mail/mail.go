@@ -1,4 +1,4 @@
-// Package mail sends plain text email through the SMTP server of the installation.
+// Package mail sends email through the SMTP server of the installation.
 // SMTP is optional: without it there is no Sender, and the app shows links to copy.
 package mail
 
@@ -10,11 +10,14 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	netmail "net/mail"
 	"net/smtp"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"time"
@@ -30,9 +33,14 @@ var defaultPorts = map[string]string{SchemeSTARTTLS: "587", SchemeTLS: "465"}
 
 const sendTimeout = 30 * time.Second
 
-// Message is one plain text email.
+// Message is one email.
 type Message struct {
 	To, Subject, Text string
+	// HTML says the same as Text, for mail programs that can show it. It is empty in most emails.
+	HTML string
+	// Unsubscribe is empty or, for an email that people can turn off, the address of a page to do
+	// so. The same address accepts a POST, with which mail programs do it in one click (RFC 8058).
+	Unsubscribe string
 	// ID is empty or, for an email that must not arrive twice, the same on every attempt to send
 	// it. Mail programs then show it once.
 	ID string
@@ -144,8 +152,7 @@ func (s *Sender) compose(m Message) ([]byte, error) {
 	if id == "" {
 		id = strings.ToLower(rand.Text())
 	}
-	var b bytes.Buffer
-	for _, header := range [][2]string{
+	headers := [][2]string{
 		{"From", s.from.String()},
 		{"To", (&netmail.Address{Address: m.To}).String()},
 		// Also encodes line breaks, so a name cannot add headers.
@@ -153,16 +160,56 @@ func (s *Sender) compose(m Message) ([]byte, error) {
 		{"Date", time.Now().UTC().Format(time.RFC1123Z)},
 		{"Message-ID", "<" + id + "@" + s.domain() + ">"},
 		{"MIME-Version", "1.0"},
-		{"Content-Type", "text/plain; charset=utf-8"},
-		{"Content-Transfer-Encoding", "quoted-printable"},
 		{"Auto-Submitted", "auto-generated"},
-	} {
-		b.WriteString(header[0] + ": " + header[1] + "\r\n")
 	}
+	if m.Unsubscribe != "" {
+		if strings.ContainsFunc(m.Unsubscribe, func(c rune) bool { return c <= ' ' || c >= 0x7f || c == '<' || c == '>' }) {
+			return nil, errors.New("the address to unsubscribe is no URL")
+		}
+		headers = append(headers, [2]string{"List-Unsubscribe", "<" + m.Unsubscribe + ">"}, [2]string{"List-Unsubscribe-Post", "List-Unsubscribe=One-Click"})
+	}
+	var b bytes.Buffer
+	write := func(headers ...[2]string) {
+		for _, header := range headers {
+			b.WriteString(header[0] + ": " + header[1] + "\r\n")
+		}
+	}
+	write(headers...)
+	if m.HTML == "" {
+		write(contentHeaders("text/plain")...)
+		b.WriteString("\r\n")
+		err := writeQuoted(&b, m.Text)
+		return b.Bytes(), err
+	}
+	parts := multipart.NewWriter(&b)
+	write([2]string{"Content-Type", "multipart/alternative; boundary=" + parts.Boundary()})
 	b.WriteString("\r\n")
-	w := quotedprintable.NewWriter(&b)
-	if _, err := w.Write([]byte(m.Text)); err != nil {
-		return nil, err
+	// The last one is the best one, for mail programs that can show both.
+	for _, part := range [][2]string{{"text/plain", m.Text}, {"text/html", m.HTML}} {
+		header := textproto.MIMEHeader{}
+		for _, h := range contentHeaders(part[0]) {
+			header.Set(h[0], h[1])
+		}
+		w, err := parts.CreatePart(header)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeQuoted(w, part[1]); err != nil {
+			return nil, err
+		}
 	}
-	return b.Bytes(), w.Close()
+	err := parts.Close()
+	return b.Bytes(), err
+}
+
+func contentHeaders(kind string) [][2]string {
+	return [][2]string{{"Content-Type", kind + "; charset=utf-8"}, {"Content-Transfer-Encoding", "quoted-printable"}}
+}
+
+func writeQuoted(to io.Writer, text string) error {
+	w := quotedprintable.NewWriter(to)
+	if _, err := io.WriteString(w, text); err != nil {
+		return err
+	}
+	return w.Close()
 }

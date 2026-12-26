@@ -36,6 +36,10 @@ export type Burndown = components["schemas"]["BurndownBody"];
 export type Person = components["schemas"]["PersonBody"];
 /** What tells the user that somebody else did something. */
 export type Notification = components["schemas"]["NotificationBody"];
+/** What the user hears about, and where. */
+export type NotificationSettings = components["schemas"]["NotificationSettingsBody"];
+/** Who a link to stop emails is for, and what those are about. */
+export type Subscriber = components["schemas"]["SubscriberBody"];
 export type InboxCounts = components["schemas"]["InboxCountsBody"];
 export type Import = components["schemas"]["ImportBody"];
 export type ImportMapping = components["schemas"]["ImportMappingBody"];

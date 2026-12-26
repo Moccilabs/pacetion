@@ -163,6 +163,21 @@ export const resetLinkQuery = (token: string) =>
     },
   });
 
+/** What a link to stop emails is about. Null when it does not work. */
+export const unsubscribeQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["unsubscribe", token],
+    queryFn: async ({ signal }) => {
+      try {
+        return (await api.POST("/api/v1/unsubscribe/lookup", { body: { token }, signal })).data!;
+      } catch (error) {
+        // 422: longer than any token.
+        if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return null;
+        throw error;
+      }
+    },
+  });
+
 /** Whether this installation sends invites by email. Without it, people pass the links on. */
 export function useSendsEmail(): boolean {
   return useQuery({ ...instanceQuery, staleTime: 60_000 }).data?.features.includes("email") ?? false;
@@ -284,6 +299,13 @@ export const subscriptionQuery = (slug: string, item: string) =>
   queryOptions({
     queryKey: inboxKey(slug, "subscription", item),
     queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/subscription", { params: { path: { slug, item } }, signal })).data!,
+  });
+
+/** What the user hears about, and where. */
+export const notificationSettingsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "settings"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/notification-settings", { params: { path: { slug } }, signal })).data!,
   });
 
 /** The projects that the user may import into. */

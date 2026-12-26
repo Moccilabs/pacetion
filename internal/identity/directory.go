@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,16 @@ type Directory struct{}
 func (Directory) Email(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, error) {
 	user, err := store.New(tx).GetUser(ctx, id)
 	return user.Email, err
+}
+
+// Contact returns the address of one account, and the timezone that its owner has chosen, or "".
+// Without the account both are empty.
+func (Directory) Contact(ctx context.Context, tx pgx.Tx, id uuid.UUID) (email, timezone string, err error) {
+	user, err := store.New(tx).GetUser(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", nil
+	}
+	return user.Email, user.Timezone, err
 }
 
 // IDsByEmail finds accounts by normalized address. Addresses without an account are missing.

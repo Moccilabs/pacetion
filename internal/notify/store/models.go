@@ -27,4 +27,9 @@ type Notification struct {
 	FirstReadAt  *time.Time
 	DoneAt       *time.Time
 	SnoozedUntil *time.Time
+	DueDate      *time.Time
+	InApp        bool
+	EmailReason  *string
+	AwaitsEmail  bool
+	EmailedAt    *time.Time
 }

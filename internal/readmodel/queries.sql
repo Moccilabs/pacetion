@@ -547,24 +547,27 @@ WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestampt
   AND subject_type = 'work_item' AND actor_id IS NOT NULL;
 
 -- name: ListNotifications :many
--- One page of the inbox of one person, the latest first, or a single notification of theirs,
--- which may be done or snoozed. Those of projects that they do not see are missing.
-SELECT n.id, n.reason, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
+-- One page of the inbox of one person, the latest first, or only some notifications of theirs,
+-- which may be done or snoozed. Those of projects that they do not see are missing, and unless they
+-- are for an email, also those that somebody only wants by email. An email has a reason of its own.
+SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
     COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
     COALESCE((SELECT e.changes -> 'code' ->> 'old' FROM events e
         WHERE w.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = n.work_item_id AND e.type = 'work_item.deleted' LIMIT 1), '')::text AS old_code
 FROM notifications n
+CROSS JOIN LATERAL (SELECT CASE WHEN sqlc.arg(for_email)::boolean THEN COALESCE(n.email_reason, n.reason) ELSE n.reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
 LEFT JOIN work_item_comments c ON c.workspace_id = n.workspace_id AND c.id = n.comment_id
-LEFT JOIN events first ON n.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
-LEFT JOIN events last ON n.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
+LEFT JOIN events first ON why.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
+LEFT JOIN events last ON why.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
 LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
 WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (n.id = sqlc.narg(only)::uuid OR sqlc.narg(only)::uuid IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND (n.in_app OR sqlc.arg(for_email)::boolean)
+  AND (n.id = ANY (sqlc.arg(only)::uuid[]) OR cardinality(sqlc.arg(only)::uuid[]) = 0 AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
     AND (sqlc.arg(tab)::text = 'all' OR sqlc.arg(tab)::text = 'unread' AND n.read_at IS NULL
       OR sqlc.arg(tab)::text = 'mentions' AND n.reason = 'mention' OR sqlc.arg(tab)::text = 'assigned' AND n.reason = 'assignment'))
   AND (NOT sqlc.arg(has_cursor)::boolean OR (n.shown_at, n.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid))
@@ -578,7 +581,37 @@ SELECT count(*)::int AS everything, count(*) FILTER (WHERE n.reason = 'mention')
 FROM notifications n JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now());
+  AND n.in_app AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now());
+
+-- name: ListForEmail :many
+-- What an email to one person has to say now, the latest first: what waits for one, is still unread
+-- and may still be seen by them. A comment that is deleted says nothing any more, and nobody needs a
+-- reminder of something that is finished, archived, due on another day or not theirs any more.
+SELECT n.id, n.email_reason::text AS reason, n.shown_at
+FROM notifications n
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND n.awaits_email AND n.email_reason = ANY (sqlc.arg(reasons)::text[])
+  AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND p.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+  AND (w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval)
+  AND (n.email_reason NOT IN ('mention', 'comment')
+    OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
+  AND (n.email_reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
+ORDER BY n.shown_at DESC, n.id DESC;
+
+-- name: ListDueItems :many
+-- What is due in these days and not completed, with the timezone of whoever has it.
+SELECT w.id, w.project_id, w.assignee_id::uuid AS assignee_id, w.due_date::date AS due_date, COALESCE(NULLIF(u.timezone, ''), ws.timezone)::text AS timezone
+FROM work_items w
+JOIN workspaces ws ON ws.id = w.workspace_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+JOIN users u ON u.id = w.assignee_id
+WHERE w.workspace_id = @workspace_id AND w.due_date BETWEEN sqlc.arg(first_day)::date AND sqlc.arg(last_day)::date
+  AND w.archived_at IS NULL AND p.archived_at IS NULL AND ws.archived_at IS NULL AND s.category <> 'done'
+ORDER BY w.id;
 
 -- name: CountLongUnread :one
 -- Of the notifications of present members that are older than a week, how many were not read
@@ -590,7 +623,7 @@ FROM notifications n
 JOIN memberships m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 WHERE n.workspace_id = @workspace_id AND n.created_at <= now() - INTERVAL '7 days' AND n.created_at > now() - INTERVAL '180 days'
-  AND p.archived_at IS NULL
+  AND n.in_app AND p.archived_at IS NULL
   AND (m.role = ANY (sqlc.arg(all_roles)::text[]) OR p.visibility = 'workspace' AND m.role = ANY (sqlc.arg(open_roles)::text[])
     OR p.lead_id = m.user_id OR EXISTS (
       SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = m.user_id));
