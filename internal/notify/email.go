@@ -47,6 +47,9 @@ type Reader interface {
 	// Unread returns what waits for an email to the actor about one of these kinds, is still unread
 	// and may be seen by them now, the latest first: all of it, and the content of the first ones.
 	Unread(ctx context.Context, tx pgx.Tx, actor authz.Actor, kinds []string, limit int) ([]Waiting, []Unread, error)
+	// ToSlack returns the content of a notification that waits for a direct message to the actor. It is
+	// nil unless it is about one of these kinds, still unread, and may be seen by them now.
+	ToSlack(ctx context.Context, tx pgx.Tx, actor authz.Actor, kinds []string, id uuid.UUID) (*Unread, error)
 	// DueItems returns the work items that are due in these days, not completed, and have an assignee.
 	DueItems(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, first, last time.Time) ([]DueItem, error)
 	// EndingCycles returns the cycles that end in these days and are not completed, once for each
@@ -237,13 +240,8 @@ func (w *emailWorker) write(ctx context.Context, tx pgx.Tx, workspaceID, userID 
 	if chosen != "" {
 		timezone = chosen
 	}
-	at, err := time.LoadLocation(timezone)
-	if err != nil {
-		at = time.UTC
-	}
-	year, month, day := time.Now().In(at).Date()
 	l := &letter{
-		To: email, Workspace: name, Slug: slug, Today: time.Date(year, month, day, 0, 0, 0, 0, time.UTC), Waiting: waiting, Listed: listed,
+		To: email, Workspace: name, Slug: slug, Today: today(timezone), Waiting: waiting, Listed: listed,
 		links: w.Links, target: unsubscribeTarget{WorkspaceID: workspaceID, UserID: userID},
 	}
 	for _, kind := range kinds {
@@ -300,8 +298,8 @@ func (l *letter) data() emailData {
 		d.Title = "1 unread notification in " + l.Workspace
 	}
 	for _, u := range l.Listed {
-		lead, detail := l.words(u)
-		d.Entries = append(d.Entries, emailEntry{Lead: lead, Item: strings.TrimSpace(u.Code + " " + u.Title), Detail: detail, URL: l.links.about(l.Slug, u)})
+		lead, detail := words(u, l.Today)
+		d.Entries = append(d.Entries, emailEntry{Lead: lead, Item: u.item(), Detail: detail, URL: l.links.about(l.Slug, u)})
 	}
 	for _, kind := range l.target.Kinds {
 		target := l.target
@@ -314,8 +312,11 @@ func (l *letter) data() emailData {
 // stopNames is what the email calls the kinds.
 var stopNames = map[string]string{mention: "mentions", assignment: "assignments", status: "status changes", comment: "comments", dueDate: "due dates", cycleEnds: "cycle reminders"}
 
+// item names what a notification is about: a work item by its code and title, or a cycle.
+func (u Unread) item() string { return strings.TrimSpace(u.Code + " " + u.Title) }
+
 // words says the same as the inbox: what happened, and a line about it that can be empty.
-func (l *letter) words(u Unread) (lead, detail string) {
+func words(u Unread, today time.Time) (lead, detail string) {
 	actor := u.Actor
 	if actor == "" {
 		actor = "Someone"
@@ -327,7 +328,7 @@ func (l *letter) words(u Unread) (lead, detail string) {
 		return actor + " commented", u.Comment
 	case assignment:
 		if u.DueDate != nil {
-			detail = "Due " + l.date(*u.DueDate)
+			detail = "Due " + date(*u.DueDate, today)
 		}
 		return actor + " assigned you", detail
 	case status:
@@ -342,7 +343,7 @@ func (l *letter) words(u Unread) (lead, detail string) {
 		return actor + " changed status", ""
 	case dueDate:
 		if u.DueDate != nil {
-			return "Due " + l.soon(*u.DueDate), ""
+			return "Due " + soon(*u.DueDate, today), ""
 		}
 	case cycleEnds:
 		detail = fmt.Sprintf("You have %d open work items in it", u.Open)
@@ -350,26 +351,36 @@ func (l *letter) words(u Unread) (lead, detail string) {
 			detail = "You have 1 open work item in it"
 		}
 		if u.DueDate != nil {
-			return "Cycle ends " + l.soon(*u.DueDate), detail
+			return "Cycle ends " + soon(*u.DueDate, today), detail
 		}
 	}
 	return "Something changed", ""
 }
 
+// today returns the day that it is in a timezone, as the start of that day in UTC.
+func today(timezone string) time.Time {
+	at, err := time.LoadLocation(timezone)
+	if err != nil {
+		at = time.UTC
+	}
+	year, month, day := time.Now().In(at).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
 // soon returns "tomorrow", "today", or the same as date.
-func (l *letter) soon(day time.Time) string {
+func soon(day, today time.Time) string {
 	switch {
-	case day.Equal(l.Today.AddDate(0, 0, 1)):
+	case day.Equal(today.AddDate(0, 0, 1)):
 		return "tomorrow"
-	case day.Equal(l.Today):
+	case day.Equal(today):
 		return "today"
 	}
-	return l.date(day)
+	return date(day, today)
 }
 
 // date returns "25 Nov", or "4 Jan 2027" when that is another year.
-func (l *letter) date(day time.Time) string {
-	if day.Year() == l.Today.Year() {
+func date(day, today time.Time) string {
+	if day.Year() == today.Year() {
 		return day.Format("2 Jan")
 	}
 	return day.Format("2 Jan 2006")

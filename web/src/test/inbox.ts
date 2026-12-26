@@ -29,9 +29,10 @@ export const settings = (address: string | undefined): NotificationSettings => {
 
 /** The settings after a request that changes some of them, or none. */
 export function changed(before: NotificationSettings, body: unknown): NotificationSettings {
-  const { email_enabled: enabled, kinds = [] } = (body ?? {}) as { email_enabled?: boolean; kinds?: NotificationSettings["kinds"] };
+  const { email_enabled: email, slack_enabled: slack, kinds = [] } = (body ?? {}) as { email_enabled?: boolean; slack_enabled?: boolean; kinds?: NotificationSettings["kinds"] };
   return {
-    ...(before.email && { email: { ...before.email, enabled: enabled ?? before.email.enabled } }),
+    ...(before.email && { email: { ...before.email, enabled: email ?? before.email.enabled } }),
+    ...(before.slack && { slack: { ...before.slack, enabled: slack ?? before.slack.enabled } }),
     kinds: before.kinds.map((its) => ({ ...its, ...kinds.find(({ kind }) => kind === its.kind) })),
   };
 }

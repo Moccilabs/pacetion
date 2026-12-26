@@ -52,6 +52,7 @@ func TestLoadAppRejectsBadValues(t *testing.T) {
 		"no demos":      {"PACETION_DEMO_MAX_ACTIVE", "0"},
 		"no openings":   {"PACETION_DEMO_PER_ADDRESS", "many"},
 		"bad GitHub":    {"PACETION_GITHUB_API_URL", "ftp://x"},
+		"bad Slack":     {"PACETION_SLACK_API_URL", "https://slack.example/api"},
 		"bad proxy":     {"PACETION_TRUSTED_PROXIES", "proxy"},
 	} {
 		t.Run(name, func(t *testing.T) {

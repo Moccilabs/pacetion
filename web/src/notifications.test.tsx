@@ -15,7 +15,21 @@ function start({ sendsEmail = true, workspace = acme } = {}) {
 }
 
 const box = (name: string) => screen.findByRole<HTMLInputElement>("checkbox", { name });
+const messages = () => screen.findByRole<HTMLInputElement>("switch", { name: "Send direct messages in Slack" });
 const emails = () => screen.findByRole<HTMLInputElement>("switch", { name: "Send emails" });
+
+/** The settings of somebody whose workspace has connected Slack. */
+function connect(slack: { paused?: boolean } = {}, options: Parameters<typeof start>[0] = {}) {
+  const server = fakeServer({ user: rafi, workspaces: [options.workspace ?? acme], sendsEmail: options.sendsEmail ?? true });
+  const { kinds, ...rest } = server.state.settings;
+  server.state.settings = {
+    ...rest,
+    slack: { account: "acme.slack.com", enabled: true, paused: false, ...slack },
+    kinds: kinds.map((its) => ({ ...its, slack: ["mention", "assignment"].includes(its.kind) })),
+  };
+  open("/acme/settings/notifications");
+  return server;
+}
 
 /** Keeps the answers to an operation back until the test lets one go. */
 function hold(server: ReturnType<typeof fakeServer>, operation: string) {
@@ -72,6 +86,46 @@ describe("notification settings", () => {
     expect((await box("Status changes: In-app")).disabled).toBe(false);
     await userEvent.click(await emails());
     await waitFor(() => expect(comments.disabled).toBe(false));
+  });
+
+  // E13-REQ-04
+  describe("with Slack", () => {
+    test("has a column of its own, with assignments and mentions on", async () => {
+      const server = connect();
+      expect((await messages()).checked).toBe(true);
+      expect(screen.getByText("Direct messages in acme.slack.com")).toBeTruthy();
+      const rows = screen.getAllByRole("group").map((row) => within(row).getAllByRole<HTMLInputElement>("checkbox").map(({ checked }) => checked));
+      expect(rows).toEqual([
+        [true, true, true],
+        [true, true, true],
+        [true, false, false],
+        [true, false, false],
+        [true, true, false],
+        [true, true, false],
+      ]);
+      await userEvent.click(await box("Status changes: Slack"));
+      await userEvent.click(await messages());
+      await waitFor(() => expect(server.sent(change)).toEqual([{ kinds: [{ kind: "status", slack: true }] }, { slack_enabled: false }]));
+      const status = await box("Status changes: Slack");
+      expect([status.checked, status.disabled]).toEqual([true, true]);
+      expect((await box("Mentions: Email")).disabled).toBe(false);
+    });
+
+    test("works without emails", async () => {
+      connect({}, { sendsEmail: false, workspace: acmeAs("guest") });
+      await messages();
+      expect(screen.getAllByRole("switch")).toHaveLength(1);
+      expect(screen.getAllByRole("checkbox")).toHaveLength(12);
+      expect(screen.getByText("Delivery channels")).toBeTruthy();
+      expect(within(screen.getByRole("main")).queryByText(/email/i)).toBeNull();
+    });
+
+    // E13-REQ-07
+    test("says that it is paused while the connection does not work", async () => {
+      connect({ paused: true });
+      expect(await screen.findByText("Paused until an admin connects Slack again")).toBeTruthy();
+      expect((await box("Mentions: Slack")).disabled).toBe(false);
+    });
   });
 
   test("go back to what applies when a choice cannot be saved", async () => {

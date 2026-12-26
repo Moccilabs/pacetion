@@ -371,6 +371,9 @@ components:
             $ref: "#/components/schemas/KindChangeBody"
           maxItems: 20
           type: array
+        slack_enabled:
+          description: The same for direct messages in Slack.
+          type: boolean
       type: object
     ChangeViewInputBody:
       additionalProperties: false
@@ -487,6 +490,9 @@ components:
         connected_by:
           description: A name. Empty until it is connected, and when the account is gone.
           type: string
+        connection_id:
+          description: Another one after somebody has disconnected and connected again. Send it along when you save the app.
+          type: string
         installation_url:
           description: The page at GitHub to share more repositories or fewer. Empty until it is connected.
           type: string
@@ -526,6 +532,7 @@ components:
       required:
         - state
         - version
+        - connection_id
         - webhook_url
         - setup_url
         - app_id
@@ -1664,8 +1671,10 @@ components:
       additionalProperties: false
       properties:
         provider:
+          description: Clients ignore services that they do not know.
           enum:
             - github
+            - slack
           type: string
         state:
           description: "draft: not connected. reconnect: it no longer works, and somebody has to connect it again."
@@ -1869,6 +1878,8 @@ components:
             - due_date
             - cycle
           type: string
+        slack:
+          type: boolean
       required:
         - kind
       type: object
@@ -1891,6 +1902,9 @@ components:
             - due_date
             - cycle
           type: string
+        slack:
+          description: Whether these arrive as a direct message in Slack. Missing when the workspace has not connected Slack.
+          type: boolean
       required:
         - kind
         - in_app
@@ -3030,6 +3044,9 @@ components:
           items:
             $ref: "#/components/schemas/KindSettingsBody"
           type: array
+        slack:
+          $ref: "#/components/schemas/SlackSettingsBody"
+          description: Missing when the workspace has not connected Slack.
       required:
         - kinds
       type: object
@@ -3916,6 +3933,9 @@ components:
           pattern: ^\s*[0-9]{1,18}\s*$
           patternDescription: the number on the page of the app
           type: string
+        connection_id:
+          description: The connection that you have seen. With it, one that somebody has made since then is not changed.
+          type: string
         private_key:
           description: The content of the .pem file that GitHub makes.
           maxLength: 20000
@@ -3956,6 +3976,27 @@ components:
         - version
         - schema_version
         - content
+      type: object
+    SaveTokenInputBody:
+      additionalProperties: false
+      properties:
+        bot_token:
+          description: The Bot User OAuth Token of the app.
+          examples:
+            - xoxb-…
+          maxLength: 1000
+          minLength: 1
+          type: string
+        connection_id:
+          description: The connection that you have seen. With it, one that somebody has made since then is not changed.
+          type: string
+        version:
+          description: The version of the connection that you have seen.
+          format: int32
+          type: integer
+      required:
+        - bot_token
+        - version
       type: object
     SavedAppOutputBody:
       additionalProperties: false
@@ -4173,6 +4214,109 @@ components:
         - id
         - type
         - subject_id
+      type: object
+    SlackBody:
+      additionalProperties: false
+      properties:
+        account:
+          description: Empty until it is connected.
+          examples:
+            - acme.slack.com
+          type: string
+        connected_at:
+          format: date-time
+          type: string
+        connected_by:
+          description: A name. Empty until it is connected, and when the account is gone.
+          type: string
+        connection_id:
+          description: Another one after somebody has disconnected and connected again. Send it along when you save a token. Missing until the first one.
+          type: string
+        is_matched:
+          description: False while the members are looked up at Slack.
+          type: boolean
+        problem:
+          description: "secrets_unreadable: this server has another PACETION_SECRET_KEY than when the token was saved. token_refused: Slack no longer accepts the token. permission_missing: the app has lost a permission."
+          enum:
+            - secrets_unreadable
+            - token_refused
+            - permission_missing
+          type: string
+        problem_since:
+          description: Since when nobody gets a message. Missing when nobody knows.
+          format: date-time
+          type: string
+        state:
+          description: "draft: not connected. reconnect: it no longer works, and problem says why."
+          enum:
+            - draft
+            - connected
+            - reconnect
+          type: string
+        version:
+          description: Send it along when you save a token. 0 until the first one.
+          format: int32
+          type: integer
+      required:
+        - state
+        - version
+        - account
+        - connected_by
+        - is_matched
+      type: object
+    SlackPeopleOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/SlackPersonBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    SlackPersonBody:
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        state:
+          description: "waiting: not looked up yet. missing: Slack knows nobody with this address, so they get nothing there."
+          enum:
+            - waiting
+            - matched
+            - missing
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - name
+        - email
+        - state
+      type: object
+    SlackSettingsBody:
+      additionalProperties: false
+      properties:
+        account:
+          description: The Slack workspace that the messages come from.
+          examples:
+            - acme.slack.com
+          type: string
+        enabled:
+          description: Without it, no message is sent, whatever the choices for each kind are.
+          type: boolean
+        paused:
+          description: Slack no longer accepts the connection. No message is sent until an admin connects it again.
+          type: boolean
+      required:
+        - account
+        - enabled
+        - paused
       type: object
     SlugAvailabilityBody:
       additionalProperties: false
@@ -8701,6 +8845,319 @@ paths:
       security:
         - session: []
       summary: Choose what pull requests do to work items
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack:
+    delete:
+      description: For admins and owners. Deletes the token, and who the members are in Slack. Messages that wait are not sent.
+      operationId: disconnect-slack
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Disconnect Slack
+      tags:
+        - Integrations
+    get:
+      description: For admins and owners. Without a connection, the state is `draft`. The answer never has the token in it.
+      operationId: get-slack
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the connection with Slack
+      tags:
+        - Integrations
+    put:
+      description: For admins and owners. The token and its permissions are checked at Slack first. If Slack doesn't answer, nothing is saved, and the answer is 503 with the code `slack_unreachable`. The token is stored encrypted. It also replaces the token of a connection. Members are then looked up in the background.
+      operationId: save-slack-token
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveTokenInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Connect Slack
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack/match:
+    post:
+      description: For admins and owners. It happens in the background, once a day by itself, and at once for new members. When Slack accepts a token again that it had refused, this connects it again. `is_matched` is true again when it is done.
+      operationId: match-slack-people
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBody"
+          description: Accepted
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Look all members up at Slack again
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack/people:
+    get:
+      description: For admins and owners. All members in the order of their names. People are found by their email address.
+      operationId: list-slack-people
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackPeopleOutputBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List who is in Slack
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack/test:
+    post:
+      description: For admins and owners. When Slack knows nobody with your address, the answer is 409 with the code `slack_not_matched`.
+      operationId: send-slack-test
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Send a test message to yourself
       tags:
         - Integrations
   /api/v1/workspaces/{slug}/invites:

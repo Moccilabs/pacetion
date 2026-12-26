@@ -108,8 +108,8 @@ var workspaceKinds = map[Type]Kind{
 
 	IntegrationConnected: {Audited: true, Fields: "provider account app_id"},
 	IntegrationUpdated: {
-		Audited: true, Fields: "app_id private_key webhook_secret repository project_id opened_status_id merged_status_id closed_status_id",
-		Secret: "private_key webhook_secret",
+		Audited: true, Fields: "app_id private_key webhook_secret bot_token repository project_id opened_status_id merged_status_id closed_status_id",
+		Secret: "private_key webhook_secret bot_token",
 	},
 	IntegrationDisconnected: {Audited: true, Fields: "provider account"},
 	IntegrationSynced:       {Fields: "provider"},

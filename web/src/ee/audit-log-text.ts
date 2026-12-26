@@ -51,6 +51,7 @@ const labels: Record<string, string> = {
   app_id: "App ID",
   private_key: "Private key",
   webhook_secret: "Webhook secret",
+  bot_token: "Bot token",
   repository: "Repository",
   project_id: "Project",
   opened_status_id: "Pull request opened",

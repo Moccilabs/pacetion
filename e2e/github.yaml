@@ -7,7 +7,7 @@ services:
   github:
     image: ${PACETION_IMAGE}
     dns: 127.0.0.1
-    entrypoint: /opt/github/fake-github
+    entrypoint: /opt/fakes/fake-github
     command: []
     volumes:
-      - ${E2E_GITHUB}:/opt/github:ro
+      - ${E2E_FAKES}:/opt/fakes:ro

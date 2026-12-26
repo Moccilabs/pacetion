@@ -1,0 +1,13 @@
+# A server that acts as Slack, because the tests have no internet. e2e/run.sh builds it from
+# cmd/fake-slack.
+services:
+  app:
+    environment:
+      PACETION_SLACK_API_URL: http://slack:8091
+  slack:
+    image: ${PACETION_IMAGE}
+    dns: 127.0.0.1
+    entrypoint: /opt/fakes/fake-slack
+    command: []
+    volumes:
+      - ${E2E_FAKES}:/opt/fakes:ro

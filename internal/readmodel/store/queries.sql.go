@@ -1945,64 +1945,26 @@ func (q *Queries) ListEndingCycles(ctx context.Context, arg ListEndingCyclesPara
 	return items, nil
 }
 
-const listForEmail = `-- name: ListForEmail :many
-SELECT n.id, n.email_reason::text AS reason, n.shown_at
-FROM notifications n
-JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
-LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
-LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.awaits_email AND n.email_reason = ANY ($3::text[])
-  AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
-  AND p.archived_at IS NULL AND ($4::boolean OR p.id = ANY ($5::uuid[]))
-  AND (n.email_reason = 'cycle' OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - $6::interval))
-  AND (n.email_reason NOT IN ('mention', 'comment')
-    OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
-  AND (n.email_reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
-  AND (n.email_reason <> 'cycle' OR EXISTS (
-    SELECT FROM cycles c
-    JOIN work_items o ON o.workspace_id = c.workspace_id AND o.project_id = c.project_id AND o.cycle_id = c.id
-    JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
-    WHERE c.workspace_id = n.workspace_id AND c.id = n.cycle_id AND c.completed_at IS NULL AND c.ends_on = n.due_date
-      AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done'))
-ORDER BY n.shown_at DESC, n.id DESC
+const listEveryone = `-- name: ListEveryone :many
+SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1
 `
 
-type ListForEmailParams struct {
-	WorkspaceID uuid.UUID
-	UserID      uuid.UUID
-	Reasons     []string
-	AllProjects bool
-	Projects    []uuid.UUID
-	Retention   time.Duration
+type ListEveryoneRow struct {
+	ID    uuid.UUID
+	Email string
 }
 
-type ListForEmailRow struct {
-	ID      uuid.UUID
-	Reason  string
-	ShownAt time.Time
-}
-
-// What an email to one person has to say now, the latest first: what waits for one, is still unread
-// and may still be seen by them. A comment that is deleted says nothing any more, and nobody needs a
-// reminder of something that is finished, archived, due on another day or not theirs any more. The
-// same goes for a cycle that ends.
-func (q *Queries) ListForEmail(ctx context.Context, arg ListForEmailParams) ([]ListForEmailRow, error) {
-	rows, err := q.db.Query(ctx, listForEmail,
-		arg.WorkspaceID,
-		arg.UserID,
-		arg.Reasons,
-		arg.AllProjects,
-		arg.Projects,
-		arg.Retention,
-	)
+// All members with their addresses, for whoever looks them up in another service.
+func (q *Queries) ListEveryone(ctx context.Context, workspaceID uuid.UUID) ([]ListEveryoneRow, error) {
+	rows, err := q.db.Query(ctx, listEveryone, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListForEmailRow
+	var items []ListEveryoneRow
 	for rows.Next() {
-		var i ListForEmailRow
-		if err := rows.Scan(&i.ID, &i.Reason, &i.ShownAt); err != nil {
+		var i ListEveryoneRow
+		if err := rows.Scan(&i.ID, &i.Email); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2637,7 +2599,7 @@ SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.s
         WHERE w.id IS NULL AND cy.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = COALESCE(n.work_item_id, n.cycle_id)
           AND e.type IN ('work_item.deleted', 'cycle.deleted') LIMIT 1), '')::text AS old_code
 FROM notifications n
-CROSS JOIN LATERAL (SELECT CASE WHEN $1::boolean THEN COALESCE(n.email_reason, n.reason) ELSE n.reason END AS reason) why
+CROSS JOIN LATERAL (SELECT CASE $1::text WHEN 'email' THEN COALESCE(n.email_reason, n.reason) WHEN 'slack' THEN COALESCE(n.slack_reason, n.reason) ELSE n.reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
@@ -2648,7 +2610,7 @@ LEFT JOIN events last ON why.reason = 'status' AND last.workspace_id = n.workspa
 LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
 WHERE n.workspace_id = $2 AND n.user_id = $3 AND p.archived_at IS NULL
   AND ($4::boolean OR p.id = ANY ($5::uuid[]))
-  AND (n.in_app OR $1::boolean)
+  AND (n.in_app OR $1::text <> '')
   AND (n.id = ANY ($6::uuid[]) OR cardinality($6::uuid[]) = 0 AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
     AND ($7::text = 'all' OR $7::text = 'unread' AND n.read_at IS NULL
       OR $7::text = 'mentions' AND n.reason = 'mention' OR $7::text = 'assigned' AND n.reason = 'assignment'))
@@ -2658,7 +2620,7 @@ LIMIT $11::int
 `
 
 type ListNotificationsParams struct {
-	ForEmail    bool
+	Channel     string
 	WorkspaceID uuid.UUID
 	UserID      uuid.UUID
 	AllProjects bool
@@ -2705,10 +2667,11 @@ type ListNotificationsRow struct {
 
 // One page of the inbox of one person, the latest first, or only some notifications of theirs,
 // which may be done or snoozed. Those of projects that they do not see are missing, and unless they
-// are for an email, also those that somebody only wants by email. An email has a reason of its own.
+// are for another channel, also those that somebody does not want in the inbox. Each channel has a
+// reason of its own.
 func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]ListNotificationsRow, error) {
 	rows, err := q.db.Query(ctx, listNotifications,
-		arg.ForEmail,
+		arg.Channel,
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.AllProjects,
@@ -3259,6 +3222,59 @@ func (q *Queries) ListRolesNow(ctx context.Context, workspaceID uuid.UUID) ([]Li
 	return items, nil
 }
 
+const listSlackPeople = `-- name: ListSlackPeople :many
+SELECT u.id, u.name, u.email, (s.user_id IS NOT NULL)::boolean AS looked_up, (s.slack_id IS NOT NULL)::boolean AS matched
+FROM memberships m
+JOIN users u ON u.id = m.user_id
+LEFT JOIN slack_people s ON s.workspace_id = m.workspace_id AND s.user_id = m.user_id AND s.email = lower(u.email)
+WHERE m.workspace_id = $1
+  AND ($2::uuid IS NULL OR (lower(u.name), u.id) > (SELECT lower(a.name), a.id FROM users a WHERE a.id = $2))
+ORDER BY lower(u.name), u.id
+LIMIT $3::int
+`
+
+type ListSlackPeopleParams struct {
+	WorkspaceID uuid.UUID
+	After       *uuid.UUID
+	MaxRows     int32
+}
+
+type ListSlackPeopleRow struct {
+	ID       uuid.UUID
+	Name     string
+	Email    string
+	LookedUp bool
+	Matched  bool
+}
+
+// The members by name, and whether Slack knows them. One whose address has changed was not looked
+// up yet.
+func (q *Queries) ListSlackPeople(ctx context.Context, arg ListSlackPeopleParams) ([]ListSlackPeopleRow, error) {
+	rows, err := q.db.Query(ctx, listSlackPeople, arg.WorkspaceID, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSlackPeopleRow
+	for rows.Next() {
+		var i ListSlackPeopleRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Email,
+			&i.LookedUp,
+			&i.Matched,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStatusCategories = `-- name: ListStatusCategories :many
 SELECT id, category FROM project_statuses WHERE workspace_id = $1 AND project_id = $2
 `
@@ -3345,6 +3361,79 @@ func (q *Queries) ListTeam(ctx context.Context, arg ListTeamParams) ([]ListTeamR
 			&i.Leads,
 			&i.Total,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listToSend = `-- name: ListToSend :many
+SELECT n.id, why.reason::text AS reason, n.shown_at
+FROM notifications n
+CROSS JOIN LATERAL (SELECT CASE WHEN $1::uuid IS NULL THEN n.email_reason ELSE n.slack_reason END AS reason) why
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+WHERE n.workspace_id = $2 AND n.user_id = $3 AND why.reason = ANY ($4::text[])
+  AND ($1::uuid IS NULL AND n.awaits_email OR n.id = $1::uuid AND n.slack_state IN ('waiting', 'sending'))
+  AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND p.archived_at IS NULL AND ($5::boolean OR p.id = ANY ($6::uuid[]))
+  AND (why.reason = 'cycle' OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - $7::interval))
+  AND (why.reason NOT IN ('mention', 'comment')
+    OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
+  AND (why.reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
+  AND (why.reason <> 'cycle' OR EXISTS (
+    SELECT FROM cycles c
+    JOIN work_items o ON o.workspace_id = c.workspace_id AND o.project_id = c.project_id AND o.cycle_id = c.id
+    JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
+    WHERE c.workspace_id = n.workspace_id AND c.id = n.cycle_id AND c.completed_at IS NULL AND c.ends_on = n.due_date
+      AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done'))
+ORDER BY n.shown_at DESC, n.id DESC
+`
+
+type ListToSendParams struct {
+	InSlack     *uuid.UUID
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Reasons     []string
+	AllProjects bool
+	Projects    []uuid.UUID
+	Retention   time.Duration
+}
+
+type ListToSendRow struct {
+	ID      uuid.UUID
+	Reason  string
+	ShownAt time.Time
+}
+
+// What an email to one person has to say now, the latest first: what waits for one, is still unread
+// and may still be seen by them. Or, with in_slack, that one notification if the same is true of a
+// direct message about it. A comment that is deleted says nothing any more, and nobody needs a
+// reminder of something that is finished, archived, due on another day or not theirs any more. The
+// same goes for a cycle that ends.
+func (q *Queries) ListToSend(ctx context.Context, arg ListToSendParams) ([]ListToSendRow, error) {
+	rows, err := q.db.Query(ctx, listToSend,
+		arg.InSlack,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Reasons,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Retention,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListToSendRow
+	for rows.Next() {
+		var i ListToSendRow
+		if err := rows.Scan(&i.ID, &i.Reason, &i.ShownAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

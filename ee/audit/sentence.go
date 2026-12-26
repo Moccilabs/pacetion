@@ -14,7 +14,7 @@ var labels = map[string]string{
 	"key": "License key", "valid_until": "Valid until", "features": "Features",
 	"metadata": "Metadata", "metadata_url": "Metadata URL", "id_attribute": "ID attribute", "session_hours": "Session length",
 	"enabled": "Continue with SSO", "required": "Require SSO", "password": "Password",
-	"provider": "Service", "account": "Account", "app_id": "App ID", "private_key": "Private key", "webhook_secret": "Webhook secret", "repository": "Repository", "project_id": "Project",
+	"provider": "Service", "account": "Account", "app_id": "App ID", "private_key": "Private key", "webhook_secret": "Webhook secret", "bot_token": "Bot token", "repository": "Repository", "project_id": "Project",
 	"opened_status_id": "Pull request opened", "merged_status_id": "Merged into the main branch", "closed_status_id": "Closed without merging",
 }
 

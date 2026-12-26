@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, type GitHub, type User, type Workspace } from "../../api/client";
 import { gitHubQuery, integrationsKey } from "../../api/queries";
 import { Button } from "../../components/button";
@@ -10,12 +10,13 @@ import { TextAreaField, TextField } from "../../components/field";
 import { Modal, ModalActions } from "../../components/modal";
 import { useToast } from "../../components/toast";
 import { required, useFieldErrors } from "../../form";
+import { connectedTo } from "../../integrations";
 import { leave } from "../../leave";
 import { useAccessCheck } from "../members/table-parts";
 import { SettingsPage } from "../settings/settings-page";
 import { codeOf } from "../settings/use-workspace-settings";
-import { dayOf, fullDate } from "../work-items/view";
 import { Deliveries, Repositories, StatusChanges } from "./github-connected";
+import { panel, Step } from "./step";
 
 /** What GitHub adds to the address when it sends somebody back. */
 export type Returned = { installation_id?: number; state?: string; setup_action?: "request" };
@@ -122,10 +123,6 @@ export function GitHubScreen({ user, workspace, returned }: PageProps) {
   );
 }
 
-function connectedTo({ account, connected_by: by, connected_at: at }: GitHub, timezone: string): string {
-  return `Connected to ${account}${by && ` by ${by}`}${at ? ` · ${fullDate(dayOf(at, timezone))}` : ""}`;
-}
-
 const problems: Record<NonNullable<GitHub["problem"]>, string> = {
   secrets_unreadable: "This server has another PACETION_SECRET_KEY than when the key and the secret were saved, so it can't read them. Enter them again.",
   credentials_refused: "GitHub no longer accepts the private key. Generate a new one on the page of your app, and enter it here.",
@@ -133,8 +130,6 @@ const problems: Record<NonNullable<GitHub["problem"]>, string> = {
 };
 
 const Problem = ({ problem }: { problem: NonNullable<GitHub["problem"]> }) => <Alert title="Connect again">{problems[problem]}</Alert>;
-
-const panel = "flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-[13px] leading-[18px]";
 
 const WhatItDoes = () => (
   <section aria-label="What it does" className={panel}>
@@ -199,27 +194,16 @@ function Disconnect({ slug, onClose }: { slug: string; onClose: () => void }) {
   );
 }
 
-function Step({ title, description, children }: { title: string; description: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="flex min-h-16 flex-col justify-center gap-0.5 border-b border-border px-[18px] py-3">
-        <h2 className="text-[14px] font-semibold">{title}</h2>
-        <p className="text-[13px] text-muted-foreground">{description}</p>
-      </div>
-      {children}
-    </section>
-  );
-}
-
 type ConnectProps = { slug: string; github: GitHub; onCancel: (() => void) | undefined; onSaved: () => void };
 
 function Connect({ slug, github, onCancel, onSaved }: ConnectProps) {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [draft, setDraft] = useState({ app_id: github.app_id, webhook_secret: "", private_key: "" });
   // What the form is based on. It only moves after a message that somebody else has changed it (INV-5).
   const [version, setVersion] = useState(github.version);
   const save = useMutation({
-    mutationFn: async () => (await api.PUT("/api/v1/workspaces/{slug}/integrations/github/app", { params: { path: { slug } }, body: { ...draft, version } })).data!,
+    mutationFn: async () => (await api.PUT("/api/v1/workspaces/{slug}/integrations/github/app", { params: { path: { slug } }, body: { ...draft, version, connection_id: github.connection_id } })).data!,
     onSuccess: async ({ connection, install_url: next }) => {
       if (next) {
         leave(next);
@@ -231,7 +215,10 @@ function Connect({ slug, github, onCancel, onSaved }: ConnectProps) {
     },
     onError: async (error) => {
       if (codeOf(error) !== "version_conflict") return;
-      setVersion((await queryClient.fetchQuery({ ...gitHubQuery(slug), staleTime: 0 })).version);
+      const latest = await queryClient.fetchQuery({ ...gitHubQuery(slug), staleTime: 0 });
+      setVersion(latest.version);
+      // Another connection gets an empty form, which no longer says why.
+      if (latest.connection_id !== github.connection_id) toast({ failed: true, title: "Your changes aren't saved", description: error.message });
     },
   });
   const { errors, formError, check, clear } = useFieldErrors(save.error);

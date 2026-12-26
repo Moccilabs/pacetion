@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Moccilabs/pacetion/internal/integration/connection"
 	"github.com/Moccilabs/pacetion/internal/integration/github/store"
 	"github.com/Moccilabs/pacetion/internal/platform/secret"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
@@ -116,7 +117,7 @@ func (s *Service) receive(ctx context.Context, r webhook.Request) (id string, d 
 		})
 	})
 	switch {
-	case errors.Is(err, secret.ErrUnreadable), isNotFound(err), err == nil && o.ID != d.connectionID:
+	case errors.Is(err, secret.ErrUnreadable), connection.IsNotFound(err), err == nil && o.ID != d.connectionID:
 		return "", d, fmt.Errorf("%w: there is no connection for it", webhook.ErrRefused)
 	case err != nil:
 		return "", d, fmt.Errorf("%w: %w", webhook.ErrUnchecked, err)

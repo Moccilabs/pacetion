@@ -11,6 +11,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/Moccilabs/pacetion/internal/integration/connection"
 	"github.com/Moccilabs/pacetion/internal/integration/github/store"
 )
 
@@ -85,7 +86,7 @@ func (w *processWorker) Work(ctx context.Context, job *river.Job[processArgs]) e
 		return err
 	})
 	// The workspace is archived: trying again would not help. Somebody can do it when it is back.
-	isLast := job.Attempt >= job.MaxAttempts || isNotFound(err)
+	isLast := job.Attempt >= job.MaxAttempts || connection.IsNotFound(err)
 	if err == nil || !isLast {
 		return err
 	}
@@ -160,7 +161,7 @@ func (w *upkeepWorker) Work(ctx context.Context, job *river.Job[upkeepArgs]) err
 			return err
 		}
 		row, err := s.Connections.Get(ctx, tx, workspaceID, provider)
-		if isNotFound(err) {
+		if connection.IsNotFound(err) {
 			return nil
 		}
 		if err != nil || row.ConnectedAt == nil {

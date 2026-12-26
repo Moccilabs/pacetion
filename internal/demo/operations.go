@@ -93,6 +93,13 @@ var Operations = map[string]bool{
 	"list-github-deliveries":        false,
 	"process-github-delivery":       false,
 	"receive-github-webhook":        false,
+	// Slack is another server, too.
+	"get-slack":          false,
+	"save-slack-token":   false,
+	"disconnect-slack":   false,
+	"list-slack-people":  false,
+	"match-slack-people": false,
+	"send-slack-test":    false,
 
 	"create-attachment":   false,
 	"list-attachments":    true,

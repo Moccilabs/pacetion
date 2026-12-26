@@ -45,6 +45,8 @@ type App struct {
 	PrivateAddresses []netip.Prefix
 	// GitHubAPI is nil for GitHub itself. Only tests set it, to a server that acts as GitHub.
 	GitHubAPI *url.URL
+	// SlackAPI is the same for Slack.
+	SlackAPI *url.URL
 	// Demo is nil unless this installation is a public demo.
 	Demo *Demo
 	// Getenv reads the variables that only the code in ee/ knows. It is nil in most tests.
@@ -268,14 +270,15 @@ func (r *reader) demo(sendsEmail bool) *Demo {
 	return cfg
 }
 
-func (r *reader) gitHubAPI() *url.URL {
-	v := r.optional("PACETION_GITHUB_API_URL", "")
+// testServer reads the address of a server that acts as another service.
+func (r *reader) testServer(name string) *url.URL {
+	v := r.optional(name, "")
 	if v == "" {
 		return nil
 	}
 	u, err := url.Parse(v)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
-		r.problems = append(r.problems, "PACETION_GITHUB_API_URL is only for tests; leave it out")
+		r.problems = append(r.problems, name+" is only for tests; leave it out")
 		return nil
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}
@@ -350,7 +353,8 @@ func loadApp(getenv func(string) string) (App, error) {
 		InternalListenAddr: r.optional("PACETION_INTERNAL_LISTEN_ADDR", ":8090"),
 
 		PrivateAddresses: r.addresses("PACETION_ALLOWED_PRIVATE_ADDRESSES"),
-		GitHubAPI:        r.gitHubAPI(),
+		GitHubAPI:        r.testServer("PACETION_GITHUB_API_URL"),
+		SlackAPI:         r.testServer("PACETION_SLACK_API_URL"),
 	}
 	cfg.Demo = r.demo(cfg.SMTP != nil)
 	if cfg.ListenAddr == "" {

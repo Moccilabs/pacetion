@@ -61,8 +61,14 @@ export type ImportMapping = components["schemas"]["ImportMappingBody"];
 export type ListedImport = components["schemas"]["ListedImportBody"];
 export type Export = components["schemas"]["ExportBody"];
 export type ImportPreview = components["schemas"]["ImportPreviewBody"];
+/** A service that can be connected, and whether it works. */
+export type Integration = components["schemas"]["IntegrationBody"];
 /** A connection with GitHub, without its secrets. */
 export type GitHub = components["schemas"]["ConnectionBody"];
+/** A connection with Slack, without its token. */
+export type Slack = components["schemas"]["SlackBody"];
+/** A member, and whether Slack knows them. */
+export type SlackPerson = components["schemas"]["SlackPersonBody"];
 export type Repository = components["schemas"]["RepositoryBody"];
 export type StatusChanges = components["schemas"]["StatusChangesBody"];
 /** A webhook from GitHub, and what became of it. */

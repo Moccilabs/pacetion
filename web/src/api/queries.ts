@@ -1,4 +1,4 @@
-import { type InfiniteData, infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { type InfiniteData, infiniteQueryOptions, keepPreviousData, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Role } from "../roles";
 import { api, ApiError, type Cycle, type Label } from "./client";
@@ -711,6 +711,28 @@ export const gitHubQuery = (slug: string) =>
     },
     // The repositories come a moment after the connection.
     refetchInterval: ({ state }) => (state.data?.state === "connected" && !state.data.is_loaded ? 2_000 : false),
+  });
+
+/** The connection with Slack. Without one it is a draft. */
+export const slackQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "slack"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/integrations/slack", { params: { path: { slug } }, signal })).data!,
+    // The members are looked up a moment after the connection.
+    refetchInterval: ({ state }) => (state.data?.state === "connected" && !state.data.is_matched ? 2_000 : false),
+  });
+
+/** Who is in Slack, by name. The list is another one once everybody was looked up. */
+export const slackPeopleQuery = (slug: string, isMatched: boolean) =>
+  infiniteQueryOptions({
+    queryKey: integrationsKey(slug, "slack", "people", isMatched ? "matched" : "waiting"),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 50, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/integrations/slack/people", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+    placeholderData: keepPreviousData,
   });
 
 const repositoriesQuery = (slug: string) =>

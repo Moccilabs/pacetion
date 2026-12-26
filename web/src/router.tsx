@@ -26,6 +26,7 @@ import { InboxScreen } from "./screens/inbox/inbox";
 import { parseInboxSearch } from "./screens/inbox/view";
 import { GitHubScreen, parseReturn } from "./screens/integrations/github";
 import { IntegrationsScreen } from "./screens/integrations/integrations";
+import { SlackScreen } from "./screens/integrations/slack";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
@@ -536,6 +537,15 @@ const gitHubRoute = createRoute({
   },
 });
 
+const slackRoute = createRoute({
+  getParentRoute: () => integrationsRoute,
+  path: "/slack",
+  component: function Slack() {
+    const { user, workspace } = slackRoute.useRouteContext();
+    return <SlackScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
 /** The pages for those who may import into every project, or into their own. */
 const importsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -730,7 +740,7 @@ const routeTree = rootRoute.addChildren([
     securityRoute,
     membersRoute,
     labelsRoute,
-    integrationsRoute.addChildren([allIntegrationsRoute, gitHubRoute]),
+    integrationsRoute.addChildren([allIntegrationsRoute, gitHubRoute, slackRoute]),
     importsRoute.addChildren([importExportRoute, chooseFileRoute, importRoute]),
     projectSettingsRoute,
     paidPageRoute,

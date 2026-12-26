@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Moccilabs/pacetion/internal/integration/connection"
 	"github.com/Moccilabs/pacetion/internal/integration/github/store"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
@@ -45,7 +46,7 @@ var (
 type Delivery = store.ListDeliveriesRow
 
 func (s *Service) deliveries(ctx context.Context, actor authz.Actor, before uuid.UUID, limit int) (rows []Delivery, more bool, err error) {
-	if err := mayManage(actor); err != nil {
+	if err := connection.MayManage(actor); err != nil {
 		return nil, false, err
 	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
@@ -161,7 +162,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, r
 	var identifier string
 	project := repo.ProjectID
 	if project != nil {
-		if identifier, err = s.Projects.Hold(ctx, tx, workspaceID, *project); isNotFound(err) {
+		if identifier, err = s.Projects.Hold(ctx, tx, workspaceID, *project); connection.IsNotFound(err) {
 			project = nil // archived: nobody sees its work items
 		} else if err != nil {
 			return result{}, err

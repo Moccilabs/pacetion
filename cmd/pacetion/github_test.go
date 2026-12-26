@@ -243,7 +243,7 @@ func TestConnectGitHub(t *testing.T) {
 	t.Parallel()
 	o := startOcto(t)
 	o.rafi.get(gitHub).want(t, http.StatusNotFound, "not_found")
-	if got := o.rafi.get(acme+"/integrations").want(t, http.StatusOK, "").raw; !strings.Contains(got, `[{"provider":"github","state":"draft"}]`) {
+	if got := o.rafi.get(acme+"/integrations").want(t, http.StatusOK, "").raw; !strings.Contains(got, `{"provider":"github","state":"draft"}`) {
 		t.Errorf("before anything is connected: %s", got)
 	}
 	draft := o.rafi.put(gitHub, nil).want(t, http.StatusOK, "").body
@@ -1055,6 +1055,23 @@ func TestGitHubWithAnotherKey(t *testing.T) {
 	if body := o.rafi.get(gitHub).body; body["state"] != "connected" {
 		t.Errorf("connected again: %v", body)
 	}
+}
+
+// INV-5: every draft starts with the same version. A page from before somebody disconnected does not
+// overwrite the next one.
+func TestOldPageOfAnotherGitHubConnection(t *testing.T) {
+	t.Parallel()
+	o := startOcto(t)
+	seen := o.rafi.put(gitHub, nil).want(t, http.StatusOK, "").body
+	o.priya.delete(gitHub).want(t, http.StatusNoContent, "")
+	next := o.priya.put(gitHub, nil).want(t, http.StatusOK, "").body
+	save := func(id any) response {
+		body := o.credentials(next["version"])
+		body["connection_id"] = id
+		return o.rafi.put(gitHub+"/app", body)
+	}
+	save(seen["connection_id"]).want(t, http.StatusConflict, "version_conflict")
+	save(next["connection_id"]).want(t, http.StatusOK, "")
 }
 
 // lockedBuffer collects the log of an app.

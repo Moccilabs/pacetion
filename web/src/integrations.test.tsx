@@ -22,6 +22,7 @@ const key = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----
 const draft = (change: Partial<GitHub> = {}): GitHub => ({
   state: "draft",
   version: 1,
+  connection_id: "c1",
   webhook_url: "https://pacetion.acme.com/api/v1/hooks/github/c1",
   setup_url: "https://pacetion.acme.com/acme/settings/integrations/github",
   app_id: "",
@@ -170,7 +171,7 @@ describe("connecting", () => {
     server.on(`PUT ${path}/app`, () => ({ body: { connection: draft({ version: 2 }), install_url: "https://github.com/apps/pacetion-acme/installations/new?state=s" } }));
     await press("Save and install");
     await waitFor(() => expect(elsewhere.leave).toHaveBeenCalledWith("https://github.com/apps/pacetion-acme/installations/new?state=s"));
-    expect(server.sent(`PUT ${path}/app`)).toEqual([{ app_id: "1048576", private_key: key, webhook_secret: "secret", version: 1 }]);
+    expect(server.sent(`PUT ${path}/app`)).toEqual([{ app_id: "1048576", private_key: key, webhook_secret: "secret", version: 1, connection_id: "c1" }]);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Please wait" }).disabled).toBe(true);
   });
 
@@ -203,6 +204,18 @@ describe("connecting", () => {
     await press("Save and install");
     await waitFor(() => expect(server.sent(`PUT ${path}/app`).map((body) => (body as GitHub).version)).toEqual([1, 7]));
     expect(field("App ID").value).toBe("1");
+  });
+
+  test("another connection made meanwhile gets a form of its own, and the page says why", async () => {
+    const { server, stored } = start(draft());
+    await card("2. Enter its details");
+    fill({ "App ID": "1", "Webhook secret": "secret", "Private key": key });
+    server.on(`PUT ${path}/app`, () => problem(409, "version_conflict", "Someone else changed this in the meantime."));
+    stored.github = draft({ connection_id: "c2", webhook_url: "https://pacetion.acme.com/api/v1/hooks/github/c2" });
+    await press("Save and install");
+    await screen.findByText("Someone else changed this in the meantime.");
+    await waitFor(() => expect(field("Webhook URL").value).toMatch(/c2$/));
+    expect(field("App ID").value).toBe("");
   });
 
   test("finishes when GitHub sends the person back, and only once", async () => {

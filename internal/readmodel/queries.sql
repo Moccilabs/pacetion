@@ -612,7 +612,8 @@ WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestampt
 -- name: ListNotifications :many
 -- One page of the inbox of one person, the latest first, or only some notifications of theirs,
 -- which may be done or snoozed. Those of projects that they do not see are missing, and unless they
--- are for an email, also those that somebody only wants by email. An email has a reason of its own.
+-- are for another channel, also those that somebody does not want in the inbox. Each channel has a
+-- reason of its own.
 SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.cycle_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
     COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed, COALESCE(last.integration, '')::text AS integration,
@@ -623,7 +624,7 @@ SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.s
         WHERE w.id IS NULL AND cy.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = COALESCE(n.work_item_id, n.cycle_id)
           AND e.type IN ('work_item.deleted', 'cycle.deleted') LIMIT 1), '')::text AS old_code
 FROM notifications n
-CROSS JOIN LATERAL (SELECT CASE WHEN sqlc.arg(for_email)::boolean THEN COALESCE(n.email_reason, n.reason) ELSE n.reason END AS reason) why
+CROSS JOIN LATERAL (SELECT CASE sqlc.arg(channel)::text WHEN 'email' THEN COALESCE(n.email_reason, n.reason) WHEN 'slack' THEN COALESCE(n.slack_reason, n.reason) ELSE n.reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
@@ -634,7 +635,7 @@ LEFT JOIN events last ON why.reason = 'status' AND last.workspace_id = n.workspa
 LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
 WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (n.in_app OR sqlc.arg(for_email)::boolean)
+  AND (n.in_app OR sqlc.arg(channel)::text <> '')
   AND (n.id = ANY (sqlc.arg(only)::uuid[]) OR cardinality(sqlc.arg(only)::uuid[]) = 0 AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
     AND (sqlc.arg(tab)::text = 'all' OR sqlc.arg(tab)::text = 'unread' AND n.read_at IS NULL
       OR sqlc.arg(tab)::text = 'mentions' AND n.reason = 'mention' OR sqlc.arg(tab)::text = 'assigned' AND n.reason = 'assignment'))
@@ -651,30 +652,49 @@ WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at 
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
   AND n.in_app AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now());
 
--- name: ListForEmail :many
+-- name: ListToSend :many
 -- What an email to one person has to say now, the latest first: what waits for one, is still unread
--- and may still be seen by them. A comment that is deleted says nothing any more, and nobody needs a
+-- and may still be seen by them. Or, with in_slack, that one notification if the same is true of a
+-- direct message about it. A comment that is deleted says nothing any more, and nobody needs a
 -- reminder of something that is finished, archived, due on another day or not theirs any more. The
 -- same goes for a cycle that ends.
-SELECT n.id, n.email_reason::text AS reason, n.shown_at
+SELECT n.id, why.reason::text AS reason, n.shown_at
 FROM notifications n
+CROSS JOIN LATERAL (SELECT CASE WHEN sqlc.narg(in_slack)::uuid IS NULL THEN n.email_reason ELSE n.slack_reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
 LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND n.awaits_email AND n.email_reason = ANY (sqlc.arg(reasons)::text[])
+WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND why.reason = ANY (sqlc.arg(reasons)::text[])
+  AND (sqlc.narg(in_slack)::uuid IS NULL AND n.awaits_email OR n.id = sqlc.narg(in_slack)::uuid AND n.slack_state IN ('waiting', 'sending'))
   AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
   AND p.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (n.email_reason = 'cycle' OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval))
-  AND (n.email_reason NOT IN ('mention', 'comment')
+  AND (why.reason = 'cycle' OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval))
+  AND (why.reason NOT IN ('mention', 'comment')
     OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
-  AND (n.email_reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
-  AND (n.email_reason <> 'cycle' OR EXISTS (
+  AND (why.reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
+  AND (why.reason <> 'cycle' OR EXISTS (
     SELECT FROM cycles c
     JOIN work_items o ON o.workspace_id = c.workspace_id AND o.project_id = c.project_id AND o.cycle_id = c.id
     JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
     WHERE c.workspace_id = n.workspace_id AND c.id = n.cycle_id AND c.completed_at IS NULL AND c.ends_on = n.due_date
       AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done'))
 ORDER BY n.shown_at DESC, n.id DESC;
+
+-- name: ListEveryone :many
+-- All members with their addresses, for whoever looks them up in another service.
+SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = @workspace_id;
+
+-- name: ListSlackPeople :many
+-- The members by name, and whether Slack knows them. One whose address has changed was not looked
+-- up yet.
+SELECT u.id, u.name, u.email, (s.user_id IS NOT NULL)::boolean AS looked_up, (s.slack_id IS NOT NULL)::boolean AS matched
+FROM memberships m
+JOIN users u ON u.id = m.user_id
+LEFT JOIN slack_people s ON s.workspace_id = m.workspace_id AND s.user_id = m.user_id AND s.email = lower(u.email)
+WHERE m.workspace_id = @workspace_id
+  AND (sqlc.narg(after)::uuid IS NULL OR (lower(u.name), u.id) > (SELECT lower(a.name), a.id FROM users a WHERE a.id = sqlc.narg(after)))
+ORDER BY lower(u.name), u.id
+LIMIT sqlc.arg(max_rows)::int;
 
 -- name: ListDueItems :many
 -- What is due in these days and not completed, with the timezone of whoever has it.

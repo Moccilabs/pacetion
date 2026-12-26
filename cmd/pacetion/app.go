@@ -23,6 +23,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/integration/connection"
 	"github.com/Moccilabs/pacetion/internal/integration/github"
+	"github.com/Moccilabs/pacetion/internal/integration/slack"
 	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/planning"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
@@ -33,6 +34,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/live"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
+	"github.com/Moccilabs/pacetion/internal/platform/secret"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
@@ -59,9 +61,10 @@ const (
 )
 
 // consumers receive every event. Later modules add theirs here. sendsEmail is whether there is SMTP.
-func consumers(sendsEmail bool) []event.Consumer {
+func consumers(sendsEmail bool, connections *connection.Connections) []event.Consumer {
 	return []event.Consumer{
-		notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}, sendsEmail),
+		notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}, sendsEmail, slackConnections{connections}),
+		slack.Consumer(connections),
 	}
 }
 
@@ -86,7 +89,9 @@ type app struct {
 	documents  *document.Service
 	pages      *content.Service
 	imports    *integration.Service
+	connected  *connection.Connections
 	github     *github.Service
+	slack      *slack.Service
 	inbox      *notify.Service
 	readmodel  *readmodel.Service
 	files      *storage.Store
@@ -118,6 +123,11 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.files, err = a.newStore(); err != nil {
 		return nil, err
 	}
+	box, err := secret.NewBox(cfg.SecretKey)
+	if err != nil {
+		return nil, fmt.Errorf("derive the key for stored secrets: %w", err)
+	}
+	a.connected = connection.New(box)
 	links, resetLinks, inboxLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL), notify.NewLinks(signer, cfg.BaseURL)
 	if a.jobs, err = a.newJobClient(links, resetLinks, inboxLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
@@ -128,7 +138,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep, readmodel.Directory{})
 	a.inbox = notify.New(a.db, notify.Parts{
 		Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Items: a.workItems, Involved: workitem.Directory{},
-		Links: inboxLinks, SendsEmail: cfg.SMTP != nil,
+		Links: inboxLinks, Slack: slackConnections{a.connected}, SendsEmail: cfg.SMTP != nil,
 	})
 	a.pages = content.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{})
 	if a.documents, err = document.New(a.db, a.jobs, document.Parts{
@@ -147,9 +157,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
 		ProjectItems: a.readmodel, Files: a.files.Disk, Data: exportedData(a.files),
 	})
-	if a.github, err = a.newGitHub(signer); err != nil {
-		return nil, err
-	}
+	a.github, a.slack = a.newGitHub(signer, a.connected), a.newSlack(a.connected)
 	if cfg.Demo != nil {
 		if a.demo, err = a.newDemo(ctx); err != nil {
 			return nil, err
@@ -185,7 +193,7 @@ func exportedData(files *storage.Store) *export.Registry {
 	for _, register := range []func(*export.Registry){
 		workspace.RegisterExport, project.RegisterExport, planning.RegisterExport, workitem.RegisterExport, document.RegisterExport, content.RegisterExport,
 		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport, notify.RegisterExport,
-		connection.RegisterExport, github.RegisterExport,
+		connection.RegisterExport, github.RegisterExport, slack.RegisterExport,
 	} {
 		register(r)
 	}
@@ -240,7 +248,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 		inviteMailer, resetMailer, inboxMailer, paidMailer = sender, sender, sender, sender
 	}
 	if err := errors.Join(
-		event.AddWorkers(cfg.Workers, a.db, consumers(a.cfg.SMTP != nil)),
+		event.AddWorkers(cfg.Workers, a.db, consumers(a.cfg.SMTP != nil, a.connected)),
 		identity.AddJobs(cfg, a.db, a.passwordRule(), resetLinks, resetMailer),
 		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer, a.files),
 		a.files.AddJobs(cfg),
@@ -248,7 +256,8 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
 		webhook.AddJobs(cfg, a.db),
 		github.AddJobs(cfg, func() *github.Service { return a.github }),
-		notify.AddJobs(cfg, notifyJobs(a.db, inboxLinks, inboxMailer)),
+		slack.AddJobs(cfg, func() *slack.Service { return a.slack }),
+		notify.AddJobs(cfg, notifyJobs(a.db, inboxLinks, inboxMailer, slackMessages{slackConnections{a.connected}, func() *slack.Service { return a.slack }})),
 	); err != nil {
 		return nil, err
 	}
@@ -263,7 +272,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 		}
 	}
 	if a.withWorker {
-		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}}
+		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}, notify.SlackQueue: {MaxWorkers: 8}, slack.Queue: {MaxWorkers: 4}}
 		if a.cfg.Demo != nil {
 			cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
 		}
@@ -298,7 +307,9 @@ func (a *app) register(api huma.API) {
 	a.documents.Register(members)
 	a.pages.Register(members)
 	a.imports.Register(members)
+	connection.Register(members, a.db, a.connected)
 	a.github.Register(api, members)
+	a.slack.Register(members)
 	a.inbox.Register(api, members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)

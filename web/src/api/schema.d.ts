@@ -1122,6 +1122,94 @@ export interface paths {
         patch: operations["set-github-status-changes"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/integrations/slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the connection with Slack
+         * @description For admins and owners. Without a connection, the state is `draft`. The answer never has the token in it.
+         */
+        get: operations["get-slack"];
+        /**
+         * Connect Slack
+         * @description For admins and owners. The token and its permissions are checked at Slack first. If Slack doesn't answer, nothing is saved, and the answer is 503 with the code `slack_unreachable`. The token is stored encrypted. It also replaces the token of a connection. Members are then looked up in the background.
+         */
+        put: operations["save-slack-token"];
+        post?: never;
+        /**
+         * Disconnect Slack
+         * @description For admins and owners. Deletes the token, and who the members are in Slack. Messages that wait are not sent.
+         */
+        delete: operations["disconnect-slack"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/slack/match": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look all members up at Slack again
+         * @description For admins and owners. It happens in the background, once a day by itself, and at once for new members. When Slack accepts a token again that it had refused, this connects it again. `is_matched` is true again when it is done.
+         */
+        post: operations["match-slack-people"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/slack/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List who is in Slack
+         * @description For admins and owners. All members in the order of their names. People are found by their email address.
+         */
+        get: operations["list-slack-people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/slack/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message to yourself
+         * @description For admins and owners. When Slack knows nobody with your address, the answer is 409 with the code `slack_not_matched`.
+         */
+        post: operations["send-slack-test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/invites": {
         parameters: {
             query?: never;
@@ -2554,6 +2642,8 @@ export interface components {
             /** @description Turns all emails off or on, and leaves the choices for each kind as they are. */
             email_enabled?: boolean;
             kinds?: components["schemas"]["KindChangeBody"][];
+            /** @description The same for direct messages in Slack. */
+            slack_enabled?: boolean;
         };
         ChangeViewInputBody: {
             name?: string;
@@ -2625,6 +2715,8 @@ export interface components {
             connected_at?: string;
             /** @description A name. Empty until it is connected, and when the account is gone. */
             connected_by: string;
+            /** @description Another one after somebody has disconnected and connected again. Send it along when you save the app. */
+            connection_id: string;
             /** @description The page at GitHub to share more repositories or fewer. Empty until it is connected. */
             installation_url: string;
             /** @description Whether the repositories were loaded at least once. */
@@ -3209,8 +3301,11 @@ export interface components {
             version: string;
         };
         IntegrationBody: {
-            /** @enum {string} */
-            provider: "github";
+            /**
+             * @description Clients ignore services that they do not know.
+             * @enum {string}
+             */
+            provider: "github" | "slack";
             /**
              * @description draft: not connected. reconnect: it no longer works, and somebody has to connect it again.
              * @enum {string}
@@ -3296,6 +3391,7 @@ export interface components {
             in_app?: boolean;
             /** @enum {string} */
             kind: "mention" | "assignment" | "status" | "comment" | "due_date" | "cycle";
+            slack?: boolean;
         };
         KindSettingsBody: {
             /** @description Whether these are sent by email when they stay unread. Missing when the installation sends no email. */
@@ -3307,6 +3403,8 @@ export interface components {
              * @enum {string}
              */
             kind: "mention" | "assignment" | "status" | "comment" | "due_date" | "cycle";
+            /** @description Whether these arrive as a direct message in Slack. Missing when the workspace has not connected Slack. */
+            slack?: boolean;
         };
         LabelBody: {
             /**
@@ -3898,6 +3996,8 @@ export interface components {
             email?: components["schemas"]["EmailSettingsBody"];
             /** @description In the order in which to show them. Clients ignore kinds that they do not know. */
             kinds: components["schemas"]["KindSettingsBody"][];
+            /** @description Missing when the workspace has not connected Slack. */
+            slack?: components["schemas"]["SlackSettingsBody"];
         };
         NotifiedCommentBody: {
             /** @description How the comment begins, on one line and with the names of the people in it. */
@@ -4353,6 +4453,8 @@ export interface components {
         SaveAppInputBody: {
             /** @example 123456 */
             app_id: string;
+            /** @description The connection that you have seen. With it, one that somebody has made since then is not changed. */
+            connection_id?: string;
             /** @description The content of the .pem file that GitHub makes. */
             private_key: string;
             /**
@@ -4373,6 +4475,20 @@ export interface components {
             /**
              * Format: int32
              * @description The version that the text is based on.
+             */
+            version: number;
+        };
+        SaveTokenInputBody: {
+            /**
+             * @description The Bot User OAuth Token of the app.
+             * @example xoxb-…
+             */
+            bot_token: string;
+            /** @description The connection that you have seen. With it, one that somebody has made since then is not changed. */
+            connection_id?: string;
+            /**
+             * Format: int32
+             * @description The version of the connection that you have seen.
              */
             version: number;
         };
@@ -4482,6 +4598,67 @@ export interface components {
              * @example work_item.updated
              */
             type: string;
+        };
+        SlackBody: {
+            /**
+             * @description Empty until it is connected.
+             * @example acme.slack.com
+             */
+            account: string;
+            /** Format: date-time */
+            connected_at?: string;
+            /** @description A name. Empty until it is connected, and when the account is gone. */
+            connected_by: string;
+            /** @description Another one after somebody has disconnected and connected again. Send it along when you save a token. Missing until the first one. */
+            connection_id?: string;
+            /** @description False while the members are looked up at Slack. */
+            is_matched: boolean;
+            /**
+             * @description secrets_unreadable: this server has another PACETION_SECRET_KEY than when the token was saved. token_refused: Slack no longer accepts the token. permission_missing: the app has lost a permission.
+             * @enum {string}
+             */
+            problem?: "secrets_unreadable" | "token_refused" | "permission_missing";
+            /**
+             * Format: date-time
+             * @description Since when nobody gets a message. Missing when nobody knows.
+             */
+            problem_since?: string;
+            /**
+             * @description draft: not connected. reconnect: it no longer works, and problem says why.
+             * @enum {string}
+             */
+            state: "draft" | "connected" | "reconnect";
+            /**
+             * Format: int32
+             * @description Send it along when you save a token. 0 until the first one.
+             */
+            version: number;
+        };
+        SlackPeopleOutputBody: {
+            items: components["schemas"]["SlackPersonBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        SlackPersonBody: {
+            email: string;
+            name: string;
+            /**
+             * @description waiting: not looked up yet. missing: Slack knows nobody with this address, so they get nothing there.
+             * @enum {string}
+             */
+            state: "waiting" | "matched" | "missing";
+            user_id: string;
+        };
+        SlackSettingsBody: {
+            /**
+             * @description The Slack workspace that the messages come from.
+             * @example acme.slack.com
+             */
+            account: string;
+            /** @description Without it, no message is sent, whatever the choices for each kind are. */
+            enabled: boolean;
+            /** @description Slack no longer accepts the connection. No message is sent until an admin connects it again. */
+            paused: boolean;
         };
         SlugAvailabilityBody: {
             available: boolean;
@@ -8670,6 +8847,373 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "save-slack-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveTokenInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "disconnect-slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "match-slack-people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-slack-people": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackPeopleOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "send-slack-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

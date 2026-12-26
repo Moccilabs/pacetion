@@ -5,13 +5,14 @@
 # one, -sso, has an https address and signs people in with a fake identity provider. A fourth
 # one, -demo, is a public demo on the next port. Extra arguments go to Playwright. It deletes
 # the volumes of all four projects, so it ignores COMPOSE_PROJECT_NAME: use E2E_PROJECT,
-# E2E_IMAGE and E2E_PORT. Every installation has a fake GitHub, which only the first one uses.
+# E2E_IMAGE and E2E_PORT. Every installation has a fake GitHub and a fake Slack, which only
+# the first one uses.
 set -eu
 cd "$(dirname "$0")/.."
 
 export COMPOSE_PROJECT_NAME="${E2E_PROJECT:-pacetion-e2e}"
 export COMPOSE_ENV_FILES=/dev/null
-export COMPOSE_FILE=compose.yaml:e2e/offline.yaml:e2e/github.yaml
+export COMPOSE_FILE=compose.yaml:e2e/offline.yaml:e2e/github.yaml:e2e/slack.yaml
 export PACETION_IMAGE="${E2E_IMAGE:-pacetion:e2e}"
 export PACETION_PORT="127.0.0.1:${E2E_PORT:-18480}"
 export PACETION_BASE_URL="http://127.0.0.1:${E2E_PORT:-18480}"
@@ -42,14 +43,14 @@ remove_all() {
 }
 
 E2E_CERTIFICATES=$(mktemp -d)
-E2E_GITHUB=$(mktemp -d)
-export E2E_CERTIFICATES E2E_GITHUB
+E2E_FAKES=$(mktemp -d)
+export E2E_CERTIFICATES E2E_FAKES
 cleanup() {
   status=$?
   trap - EXIT INT TERM
   [ "$status" -eq 0 ] || { docker compose logs --no-color --tail 100; seller logs --no-color --tail 100; sso logs --no-color --tail 100; demo logs --no-color --tail 100; } || true
   remove_all || true
-  rm -rf "$E2E_CERTIFICATES" "$E2E_GITHUB"
+  rm -rf "$E2E_CERTIFICATES" "$E2E_FAKES"
   exit "$status"
 }
 trap cleanup EXIT
@@ -63,8 +64,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=idp.example -addext subjectAltName=DNS:idp.example,DNS:pacetion.example \
   -keyout "$E2E_CERTIFICATES/sso.key" -out "$E2E_CERTIFICATES/sso.pem" 2>/dev/null
 
-CGO_ENABLED=0 go build -o "$E2E_GITHUB/fake-github" ./cmd/fake-github
-chmod 755 "$E2E_GITHUB"
+CGO_ENABLED=0 go build -o "$E2E_FAKES/" ./cmd/fake-github ./cmd/fake-slack
+chmod 755 "$E2E_FAKES"
 
 remove_all || true
 docker compose build --build-arg GO_TAGS="ee devkeys"
