@@ -207,8 +207,8 @@ func (s *Service) forMember(ctx context.Context, userID uuid.UUID, slug string) 
 		return Workspace{}, false, nil
 	}
 	var row store.GetMemberWorkspaceRow
-	err = s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
-		row, err = store.New(tx).GetMemberWorkspace(ctx, store.GetMemberWorkspaceParams{Slug: slug, UserID: userID})
+	err = s.db.ReadGlobal(func(q tenancy.Querier) (err error) {
+		row, err = store.New(q).GetMemberWorkspace(ctx, store.GetMemberWorkspaceParams{Slug: slug, UserID: userID})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

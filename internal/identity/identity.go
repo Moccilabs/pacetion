@@ -426,12 +426,27 @@ func tooManyAttempts(retryAfterSeconds int) error {
 // Authenticate implements httpapi.Authenticate.
 func (s *Service) Authenticate(ctx context.Context, token string) (httpapi.User, bool, error) {
 	var user store.GetSessionUserRow
-	err := s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
-		q := store.New(tx)
-		user, err = q.GetSessionUser(ctx, store.GetSessionUserParams{ActivityInterval: activityInterval, TokenHash: hashToken(token)})
-		if err != nil {
-			return err
+	err := s.db.ReadGlobal(func(q tenancy.Querier) (err error) {
+		user, err = store.New(q).GetSessionUser(ctx, store.GetSessionUserParams{ActivityInterval: activityInterval, TokenHash: hashToken(token)})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpapi.User{}, false, nil
+	}
+	if err != nil {
+		return httpapi.User{}, false, fmt.Errorf("look up session: %w", err)
+	}
+	if user.ActivityDue || user.SessionDue {
+		if err := s.recordUse(ctx, user); err != nil {
+			return httpapi.User{}, false, fmt.Errorf("record the use of a session: %w", err)
 		}
+	}
+	return httpapi.User{ID: user.ID, SessionID: user.SessionID, IsInstanceAdmin: user.IsInstanceAdmin}, true, nil
+}
+
+func (s *Service) recordUse(ctx context.Context, user store.GetSessionUserRow) error {
+	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
+		q := store.New(tx)
 		if user.ActivityDue {
 			if err := q.RecordActivity(ctx, store.RecordActivityParams{ID: user.ID, ActivityInterval: activityInterval}); err != nil {
 				return err
@@ -442,13 +457,6 @@ func (s *Service) Authenticate(ctx context.Context, token string) (httpapi.User,
 		}
 		return nil
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return httpapi.User{}, false, nil
-	}
-	if err != nil {
-		return httpapi.User{}, false, fmt.Errorf("look up session: %w", err)
-	}
-	return httpapi.User{ID: user.ID, SessionID: user.SessionID, IsInstanceAdmin: user.IsInstanceAdmin}, true, nil
 }
 
 // GetUser returns one account.
