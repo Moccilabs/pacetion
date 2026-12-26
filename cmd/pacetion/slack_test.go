@@ -515,6 +515,20 @@ func TestPageMentionsInSlack(t *testing.T) {
 	s.wantSent(t, want)
 }
 
+// What Slack refuses for now while somebody disconnects it does not wait for the next connection.
+func TestDisconnectWhileAMessageIsRefused(t *testing.T) {
+	t.Parallel()
+	s := startSlackConnected(t)
+	s.fake.Limit(1, 1)
+	s.fake.During("chat.postMessage", func() {
+		s.priya.delete(slackPath)
+		s.rafi.put(slackPath, object{"bot_token": botToken, "version": 0})
+	})
+	s.rafi.createItem("WEB", "Refused", object{"assignee_id": s.id(t, "maya@company.com")})
+	s.wantSent(t)
+	s.rafi.wantSlackState("connected")
+}
+
 // The same while Slack answers something that has to be asked first.
 func TestAccessIsCheckedWhileSlackAnswers(t *testing.T) {
 	t.Parallel()

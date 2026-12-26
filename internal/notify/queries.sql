@@ -123,4 +123,6 @@ UPDATE notifications SET slack_state = sqlc.arg(state)::text, slack_job = NULL
 WHERE workspace_id = @workspace_id AND id = @id AND slack_state = 'sending' AND slack_job = sqlc.arg(job)::bigint;
 
 -- name: DropSlack :exec
-UPDATE notifications SET slack_state = 'dropped' WHERE workspace_id = @workspace_id AND slack_state = 'waiting';
+-- Also one that is going out: if that fails, it does not wait again, and if it arrives, nobody needs
+-- to know.
+UPDATE notifications SET slack_state = 'dropped', slack_job = NULL WHERE workspace_id = @workspace_id AND slack_state IN ('waiting', 'sending');
