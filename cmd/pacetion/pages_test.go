@@ -104,15 +104,18 @@ func startPages(t *testing.T, options ...func(*config.App)) (team, *collabServic
 	return tm, c
 }
 
-// freeAddress returns an address where nobody listens. It is below the ports that the system gives to
-// others who ask for any, because one of them would sooner or later get the same.
+// freeAddress returns an address where nobody listens. On Linux it is one that only this test uses. On
+// 127.0.0.1, a connection to anywhere could get the same port while a test restarts what listens there.
 func freeAddress(t *testing.T) string {
 	t.Helper()
 	for range 100 {
-		address := fmt.Sprintf("127.0.0.1:%d", 20_000+rand.IntN(12_000))
-		if listener, err := net.Listen("tcp", address); err == nil {
-			_ = listener.Close()
-			return address
+		port := 20_000 + rand.IntN(12_000)
+		own := fmt.Sprintf("127.%d.%d.%d:%d", 1+rand.IntN(250), rand.IntN(250), 1+rand.IntN(250), port)
+		for _, address := range []string{own, fmt.Sprintf("127.0.0.1:%d", port)} { // macOS has only the second
+			if listener, err := net.Listen("tcp", address); err == nil {
+				_ = listener.Close()
+				return address
+			}
 		}
 	}
 	t.Fatal("no port is free")

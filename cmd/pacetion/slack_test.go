@@ -730,14 +730,15 @@ func TestSlackTokenIsRevoked(t *testing.T) {
 	s.fake.Limit(1, 2)
 	s.rafi.createItem("WEB", "Waits", object{"assignee_id": s.id(t, "jon@company.com")})
 	s.settle(t)
-	s.fake.Change(func() { s.app.Refuses = "token_revoked" })
+	// The message to Jon may be tried again, and refused, right after this change.
 	messages := s.priya.follow()
+	s.fake.Change(func() { s.app.Refuses = "token_revoked" })
 	s.rafi.createItem("WEB", "Refused", object{"assignee_id": maya})
-	for {
-		if name, m := next(messages); name == "" {
-			t.Fatal("no signal about the integration")
-		} else if strings.Contains(fmt.Sprint(m), "integration") {
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		if name, _ := next(messages); strings.HasPrefix(name, "integration.") {
 			break
+		} else if name == "end" || time.Now().After(deadline) {
+			t.Fatal("no signal about the integration")
 		}
 	}
 	s.wantSent(t)
