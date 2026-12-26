@@ -35,6 +35,8 @@ type App struct {
 	SMTP *SMTP
 	// PrivateAddresses are the ones that a web address typed in by an admin may lead to.
 	PrivateAddresses []netip.Prefix
+	// GitHubAPI is nil for GitHub itself. Only tests set it, to a server that acts as GitHub.
+	GitHubAPI *url.URL
 	// Demo is nil unless this installation is a public demo.
 	Demo *Demo
 	// Getenv reads the variables that only the code in ee/ knows. It is nil in most tests.
@@ -215,6 +217,19 @@ func (r *reader) demo(sendsEmail bool) *Demo {
 	return cfg
 }
 
+func (r *reader) gitHubAPI() *url.URL {
+	v := r.optional("PACETION_GITHUB_API_URL", "")
+	if v == "" {
+		return nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		r.problems = append(r.problems, "PACETION_GITHUB_API_URL is only for tests; leave it out")
+		return nil
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}
+}
+
 func (r *reader) count(name string, fallback int) int {
 	n, err := strconv.Atoi(r.optional(name, strconv.Itoa(fallback)))
 	if err != nil || n < 1 || n > 1_000_000 {
@@ -281,6 +296,7 @@ func loadApp(getenv func(string) string) (App, error) {
 		Getenv:         getenv,
 
 		PrivateAddresses: r.addresses("PACETION_ALLOWED_PRIVATE_ADDRESSES"),
+		GitHubAPI:        r.gitHubAPI(),
 	}
 	cfg.Demo = r.demo(cfg.SMTP != nil)
 	if cfg.ListenAddr == "" {

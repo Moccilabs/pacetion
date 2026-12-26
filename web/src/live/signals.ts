@@ -35,6 +35,7 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       // The inbox says what became of one that it reminds of.
       return { queries: [cyclesKey(slug, project), workItemsKey(slug, project), workItemKey(slug), inboxKey(slug)] };
     case "attachment":
+    case "pull_request":
       return { queries: [workItemKey(slug)] };
     case "document":
       return { queries: [about("documents"), workItemKey(slug)] };
@@ -47,6 +48,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), cyclesKey(slug, project), inboxKey(slug)] };
     case "label":
       return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug), workItemKey(slug)] : [])] };
+    case "integration":
+      return { queries: [about("integrations")] };
     case "import":
       return { queries: [about("imports")] };
     case "export":

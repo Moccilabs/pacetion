@@ -18,6 +18,7 @@ instance_setup
 workspaces
 memberships
 demos
+integration_addresses
 
 # run the system
 instance_events

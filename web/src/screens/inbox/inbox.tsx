@@ -1,4 +1,4 @@
-import { AtIcon, Calendar03Icon, CalendarSyncIcon, Comment01Icon, InboxCheckIcon, RefreshIcon, ReloadIcon, Tick02Icon, UserIcon } from "@hugeicons/core-free-icons";
+import { AtIcon, Calendar03Icon, CalendarSyncIcon, Comment01Icon, GithubIcon, InboxCheckIcon, RefreshIcon, ReloadIcon, Tick02Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
@@ -246,7 +246,13 @@ function Row({ slug, tab, item, timezone, replace }: { slug: string; tab: InboxT
         ) : (
           <>
             <span className="m-px flex w-8 rounded-full outline-2 outline-background">
-              <Avatar id={item.actor?.user_id ?? ""} name={first} size={32} />
+              {item.integration === "github" ? (
+                <span className="flex size-8 items-center justify-center rounded-full bg-muted">
+                  <Icon icon={GithubIcon} />
+                </span>
+              ) : (
+                <Avatar id={item.actor?.user_id ?? ""} name={first} size={32} />
+              )}
             </span>
             <Chip item={item} />
           </>

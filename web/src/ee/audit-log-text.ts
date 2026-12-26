@@ -46,6 +46,16 @@ const labels: Record<string, string> = {
   enabled: "Continue with SSO",
   required: "Require SSO",
   password: "Password",
+  provider: "Service",
+  account: "Account",
+  app_id: "App ID",
+  private_key: "Private key",
+  webhook_secret: "Webhook secret",
+  repository: "Repository",
+  project_id: "Project",
+  opened_status_id: "Pull request opened",
+  merged_status_id: "Merged into the main branch",
+  closed_status_id: "Closed without merging",
 };
 
 /** The values that are names for programs, by field. */
@@ -118,6 +128,19 @@ const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 
 const nameOfSubject = (entry: AuditEntry) => short(entry.subject.name);
 const always = (sentence: string) => () => sentence;
 
+/** Names the account at the other service, such as an organization. */
+function withAccount(entry: AuditEntry): string {
+  const account = change(entry, "account")?.new ?? change(entry, "account")?.old;
+  return account ? `${nameOfSubject(entry)} · ${text("account", account)}` : nameOfSubject(entry);
+}
+
+/** Names what the change is about: a repository, or a project. */
+function changedIntegration(entry: AuditEntry): string {
+  const repository = change(entry, "repository")?.new;
+  const about = repository ? text("repository", repository) : entry.project && short(entry.project.name);
+  return [nameOfSubject(entry), ...(about ? [about] : []), changesOnly(entry)].join(" · ");
+}
+
 /** About the role that somebody got or would have got. */
 function withRole(entry: AuditEntry): string {
   const role = change(entry, "role")?.new ?? change(entry, "role")?.old;
@@ -167,6 +190,10 @@ const kinds: Record<string, Kind> = {
 
   "workspace.created": ["workspace_settings", "Workspace created", nameOfSubject],
   "workspace.updated": ["workspace_settings", "Workspace settings changed", changesOnly],
+
+  "integration.connected": ["integrations", "Integration connected", withAccount],
+  "integration.updated": ["integrations", "Integration settings changed", changedIntegration],
+  "integration.disconnected": ["integrations", "Integration disconnected", withAccount],
 
   "instance.saml_settings_changed": ["saml", "SAML settings changed", changesOnly],
 

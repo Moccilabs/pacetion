@@ -68,6 +68,7 @@ type notificationBody struct {
 	Reason       string               `json:"reason" enum:"mention,assignment,comment,status,due_date,cycle" doc:"The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle."`
 	At           time.Time            `json:"at" doc:"When it arrived, or came back after a snooze."`
 	Actor        *personBody          `json:"actor,omitempty" doc:"Who did it. Missing when the account is gone, or when the system did it."`
+	Integration  string               `json:"integration,omitempty" enum:"github" doc:"The service that did it, when no person did."`
 	WorkItem     *notifiedItemBody    `json:"work_item,omitempty" doc:"Missing only for the reason cycle."`
 	Cycle        *notifiedCycleBody   `json:"cycle,omitempty" doc:"Only for the reason cycle."`
 	Comment      *notifiedCommentBody `json:"comment,omitempty" doc:"For the reasons mention and comment. Missing when the comment is deleted."`
@@ -228,6 +229,7 @@ func toNotifications(ctx context.Context, q *store.Queries, actor authz.Actor, r
 	for n, row := range rows {
 		body := notificationBody{
 			ID: row.ID, Reason: row.Reason, At: row.ShownAt.UTC(), WorkItem: toNotifiedItem(row), Cycle: toNotifiedCycle(row), DueDate: httpapi.NewDate(row.RemindsOf), Read: row.ReadAt != nil, Done: row.DoneAt != nil,
+			Integration: row.Integration,
 		}
 		if row.SnoozedUntil != nil && row.SnoozedUntil.After(time.Now()) {
 			until := row.SnoozedUntil.UTC()

@@ -820,11 +820,11 @@ func (q *Queries) ListActiveUsers(ctx context.Context, arg ListActiveUsersParams
 
 const listActivity = `-- name: ListActivity :many
 WITH entries AS (
-    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, NULL::uuid AS cause_id, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
+    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, NULL::uuid AS cause_id, NULL::text AS integration, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
     FROM work_item_comments c
     WHERE c.workspace_id = $1 AND c.work_item_id = $2 AND $3::boolean
     UNION ALL
-    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.cause_id, e.changes, '', 0, NULL
+    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.cause_id, e.integration, e.changes, '', 0, NULL
     FROM events e
     WHERE e.workspace_id = $1 AND e.subject_id = $2 AND $4::boolean AND e.type = ANY ($5::text[])
       AND (e.other_project_id IS NULL OR $6::boolean OR e.other_project_id = ANY ($7::uuid[]))
@@ -840,7 +840,7 @@ WITH entries AS (
           AND later.id > e.id AND later.created_at < e.created_at + INTERVAL '10 minutes'))
 )
 SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, n.imported::boolean AS imported, n.changes, n.body::text AS body,
-    n.version::int AS version, n.edited_at, COALESCE(cause.type, '')::text AS cause
+    n.version::int AS version, n.edited_at, COALESCE(cause.type, '')::text AS cause, COALESCE(n.integration, '')::text AS integration
 FROM entries n LEFT JOIN users u ON u.id = n.actor_id LEFT JOIN events cause ON cause.workspace_id = $1 AND cause.id = n.cause_id
 WHERE NOT $8::boolean OR (n.created_at, n.id) < ($9::timestamptz, $10::uuid)
 ORDER BY n.created_at DESC, n.id DESC
@@ -862,17 +862,18 @@ type ListActivityParams struct {
 }
 
 type ListActivityRow struct {
-	ID        uuid.UUID
-	Type      string
-	CreatedAt time.Time
-	ActorID   *uuid.UUID
-	ActorName string
-	Imported  bool
-	Changes   []byte
-	Body      string
-	Version   int32
-	EditedAt  *time.Time
-	Cause     string
+	ID          uuid.UUID
+	Type        string
+	CreatedAt   time.Time
+	ActorID     *uuid.UUID
+	ActorName   string
+	Imported    bool
+	Changes     []byte
+	Body        string
+	Version     int32
+	EditedAt    *time.Time
+	Cause       string
+	Integration string
 }
 
 // Comments and events of one work item, the latest first. Entries that name another work item
@@ -912,6 +913,7 @@ func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]L
 			&i.Version,
 			&i.EditedAt,
 			&i.Cause,
+			&i.Integration,
 		); err != nil {
 			return nil, err
 		}
@@ -1319,15 +1321,15 @@ func (q *Queries) ListCycleEntries(ctx context.Context, arg ListCycleEntriesPara
 
 const listCycleHistory = `-- name: ListCycleHistory :many
 WITH item_events AS MATERIALIZED (
-    SELECT e.id, e.workspace_id, e.type, e.actor_id, e.subject_type, e.subject_id, e.changes, e.cause_id, e.depth, e.created_at, e.project_id, e.subject_version, e.import_id, e.other_project_id, e.cycle_id
+    SELECT e.id, e.workspace_id, e.type, e.actor_id, e.subject_type, e.subject_id, e.changes, e.cause_id, e.depth, e.created_at, e.project_id, e.subject_version, e.import_id, e.other_project_id, e.cycle_id, e.integration
     FROM (SELECT DISTINCT events.subject_id AS id FROM events WHERE events.workspace_id = $1 AND events.cycle_id = $2::uuid) i
-    CROSS JOIN LATERAL (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM events WHERE events.workspace_id = $1 AND events.subject_id = i.id OFFSET 0) e
+    CROSS JOIN LATERAL (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id, integration FROM events WHERE events.workspace_id = $1 AND events.subject_id = i.id OFFSET 0) e
     WHERE e.type IN ('work_item.archived', 'work_item.restored')
        OR e.type IN ('work_item.created', 'work_item.updated') AND e.changes ?| ARRAY['cycle_id', 'status_id', 'estimate']
 ), status_events AS (
-    SELECT e.id, e.workspace_id, e.type, e.actor_id, e.subject_type, e.subject_id, e.changes, e.cause_id, e.depth, e.created_at, e.project_id, e.subject_version, e.import_id, e.other_project_id, e.cycle_id
+    SELECT e.id, e.workspace_id, e.type, e.actor_id, e.subject_type, e.subject_id, e.changes, e.cause_id, e.depth, e.created_at, e.project_id, e.subject_version, e.import_id, e.other_project_id, e.cycle_id, e.integration
     FROM (SELECT DISTINCT (item_events.changes -> 'status_id' ->> 'new')::uuid AS id FROM item_events) s
-    CROSS JOIN LATERAL (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM events WHERE events.workspace_id = $1 AND events.subject_id = s.id OFFSET 0) e
+    CROSS JOIN LATERAL (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id, integration FROM events WHERE events.workspace_id = $1 AND events.subject_id = s.id OFFSET 0) e
     WHERE e.type IN ('project_status.updated', 'project_status.deleted') AND e.changes ? 'category'
 )
 SELECT e.subject_id, e.type, e.created_at,
@@ -1335,7 +1337,7 @@ SELECT e.subject_id, e.type, e.created_at,
     COALESCE((e.changes -> 'status_id' ->> 'new')::uuid, '00000000-0000-0000-0000-000000000000')::uuid AS status_id, COALESCE(e.changes -> 'status_id' ->> 'new_category', '')::text AS status_category,
     COALESCE(e.changes -> 'category' ->> 'old', '')::text AS old_category, COALESCE(e.changes -> 'category' ->> 'new', '')::text AS new_category,
     (e.changes ? 'estimate')::boolean AS sets_estimate, COALESCE((e.changes -> 'estimate' ->> 'new')::int, -1)::int AS estimate
-FROM (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM item_events UNION ALL SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM status_events) e
+FROM (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id, integration FROM item_events UNION ALL SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id, integration FROM status_events) e
 ORDER BY e.id
 `
 
@@ -2174,7 +2176,7 @@ func (q *Queries) ListNames(ctx context.Context, arg ListNamesParams) ([]ListNam
 const listNotifications = `-- name: ListNotifications :many
 SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.cycle_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
-    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
+    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed, COALESCE(last.integration, '')::text AS integration,
     cy.name AS cycle_name, (cy.completed_at IS NOT NULL)::boolean AS cycle_completed,
     (SELECT count(*) FROM work_items o JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
         WHERE o.workspace_id = cy.workspace_id AND o.project_id = cy.project_id AND o.cycle_id = cy.id AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done')::int AS open_count,
@@ -2241,6 +2243,7 @@ type ListNotificationsRow struct {
 	FirstChanges   []byte
 	LastChanges    []byte
 	Completed      bool
+	Integration    string
 	CycleName      *string
 	CycleCompleted bool
 	OpenCount      int32
@@ -2296,6 +2299,7 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 			&i.FirstChanges,
 			&i.LastChanges,
 			&i.Completed,
+			&i.Integration,
 			&i.CycleName,
 			&i.CycleCompleted,
 			&i.OpenCount,
@@ -2657,6 +2661,73 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 			&i.UpdatedAt,
 			&i.ItemCount,
 			&i.DoneCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPullRequests = `-- name: ListPullRequests :many
+SELECT p.id, p.number, p.title, p.state, p.author, p.url, p.github_updated_at, r.full_name, l.completes
+FROM github_pull_request_links l
+JOIN github_pull_requests p ON p.workspace_id = l.workspace_id AND p.id = l.pull_request_id
+JOIN github_repositories r ON r.workspace_id = p.workspace_id AND r.id = p.repository_id
+WHERE l.workspace_id = $1 AND l.work_item_id = $2
+  AND ($3::uuid IS NULL OR (p.github_updated_at, p.id) < (
+    SELECT a.github_updated_at, a.id FROM github_pull_requests a WHERE a.workspace_id = $1 AND a.id = $3))
+ORDER BY p.github_updated_at DESC, p.id DESC
+LIMIT $4::int
+`
+
+type ListPullRequestsParams struct {
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	After       *uuid.UUID
+	MaxRows     int32
+}
+
+type ListPullRequestsRow struct {
+	ID              uuid.UUID
+	Number          int32
+	Title           string
+	State           string
+	Author          string
+	Url             string
+	GithubUpdatedAt time.Time
+	FullName        string
+	Completes       bool
+}
+
+// Those that name one work item, the last changed first.
+func (q *Queries) ListPullRequests(ctx context.Context, arg ListPullRequestsParams) ([]ListPullRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listPullRequests,
+		arg.WorkspaceID,
+		arg.WorkItemID,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPullRequestsRow
+	for rows.Next() {
+		var i ListPullRequestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.State,
+			&i.Author,
+			&i.Url,
+			&i.GithubUpdatedAt,
+			&i.FullName,
+			&i.Completes,
 		); err != nil {
 			return nil, err
 		}

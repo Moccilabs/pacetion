@@ -834,6 +834,214 @@ export interface paths {
         patch: operations["update-notification"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List integrations
+         * @description For admins and owners. Every service that can be connected, also those that are not.
+         */
+        get: operations["list-integrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the connection with GitHub
+         * @description For admins and owners. The answer is 404 until somebody has prepared it. It never has a secret in it.
+         */
+        get: operations["get-github"];
+        /**
+         * Prepare the connection with GitHub
+         * @description For admins and owners. Returns the addresses that the GitHub App needs, before there is one. Doing it again changes nothing, also when GitHub is connected.
+         */
+        put: operations["prepare-github"];
+        post?: never;
+        /**
+         * Disconnect GitHub
+         * @description For admins and owners. Deletes the secrets, the log of webhooks and what was decided about the projects. The address for webhooks never works again. Pull requests that are linked already stay on their work items.
+         */
+        delete: operations["disconnect-github"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the GitHub App
+         * @description For admins and owners. The app ID and the private key are checked at GitHub first. If GitHub doesn't answer, nothing is saved, and the answer is 503 with the code `github_unreachable`. Both secrets are stored encrypted. It also replaces the secrets of an app that is connected.
+         */
+        put: operations["save-github-app"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the webhooks from GitHub
+         * @description For admins and owners. Those of the last 30 days, the newest first.
+         */
+        get: operations["list-github-deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/deliveries/{delivery}/process": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Process a webhook again
+         * @description For admins and owners. Only for one that failed. What it has changed already does not change twice.
+         */
+        post: operations["process-github-delivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/installation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish the connection with GitHub
+         * @description For the person who saved the app, within an hour, when GitHub has sent them back. A state from another session or workspace is refused with 403. The repositories are loaded in the background.
+         */
+        post: operations["finish-github-installation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the repositories of the GitHub App
+         * @description For admins and owners. In the order of their names.
+         */
+        get: operations["list-github-repositories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/repositories/{repository}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Choose the project of a repository
+         * @description For admins and owners. From now on, pull requests of the repository can name the work items of this project, and of no other one. Links that are there already stay.
+         */
+        patch: operations["set-github-repository-project"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/status-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what pull requests do to work items
+         * @description For admins and owners. One entry for each project that a repository belongs to.
+         */
+        get: operations["list-github-status-changes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/integrations/github/status-changes/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Choose what pull requests do to work items
+         * @description For admins and owners. Only for work items that a pull request completes with Fixes, Closes or Resolves. A work item whose status counts as done never gets another one. What is missing in the request stays as it is.
+         */
+        patch: operations["set-github-status-changes"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/invites": {
         parameters: {
             query?: never;
@@ -1871,6 +2079,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/{item}/pull-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the pull requests that name a work item
+         * @description For everyone who sees the work item. The last changed first.
+         */
+        get: operations["list-work-item-pull-requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/work-items/{item}/subscription": {
         parameters: {
             query?: never;
@@ -1931,6 +2159,11 @@ export interface components {
             /** @description Whether an import did it. */
             imported?: boolean;
             /**
+             * @description The service that did it, when no person did.
+             * @enum {string}
+             */
+            integration?: "github";
+            /**
              * @description comment, or the type of an event. Clients leave out types they do not know.
              * @example work_item.updated
              */
@@ -1966,6 +2199,9 @@ export interface components {
             items: components["schemas"]["ActivityBody"][];
             /** @description Missing on the last page. */
             next_cursor?: string;
+        };
+        AllStatusChangesOutputBody: {
+            items: components["schemas"]["StatusChangesBody"][];
         };
         ArchiveBody: {
             /** @description The name of the workspace, as confirmation. */
@@ -2117,6 +2353,47 @@ export interface components {
             /** @description The cycle that they are in now. Missing when they are in none. */
             moved_to?: components["schemas"]["CycleTargetBody"];
         };
+        ConnectionBody: {
+            /**
+             * @description The account at GitHub that shares its repositories. Empty until it is connected.
+             * @example acme-labs
+             */
+            account: string;
+            /** @description Empty until it is saved. */
+            app_id: string;
+            /** Format: date-time */
+            connected_at?: string;
+            /** @description A name. Empty until it is connected, and when the account is gone. */
+            connected_by: string;
+            /** @description The page at GitHub to share more repositories or fewer. Empty until it is connected. */
+            installation_url: string;
+            /** @description Whether the repositories were loaded at least once. */
+            is_loaded: boolean;
+            /**
+             * @description secrets_unreadable: this server has another PACETION_SECRET_KEY than when they were saved. credentials_refused: GitHub no longer accepts the private key. installation_gone: the app was uninstalled or suspended.
+             * @enum {string}
+             */
+            problem?: "secrets_unreadable" | "credentials_refused" | "installation_gone";
+            /**
+             * @description Whether the private key and the webhook secret are saved. Nobody can read them again.
+             * @enum {string}
+             */
+            secrets: "missing" | "saved";
+            /** @description Where GitHub has to send people after they installed the app. */
+            setup_url: string;
+            /**
+             * @description A draft only has an address for webhooks. reconnect: it no longer works, and problem says why.
+             * @enum {string}
+             */
+            state: "draft" | "connected" | "reconnect";
+            /**
+             * Format: int32
+             * @description Send it along when you save the app.
+             */
+            version: number;
+            /** @description Where GitHub has to send webhooks. It stays the same until the connection is deleted. */
+            webhook_url: string;
+        };
         CreateCommentInputBody: {
             /** @description Files that the signed-in user has uploaded for this work item with draft=true. Upload them again when the answer is 422. */
             attachment_ids?: string[];
@@ -2238,6 +2515,37 @@ export interface components {
         CycleTargetBody: {
             id: string;
             name: string;
+        };
+        DeliveriesOutputBody: {
+            items: components["schemas"]["DeliveryBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        DeliveryBody: {
+            /** @description The work items that the outcome is about, with their codes at that time. */
+            codes: string[];
+            /** @example pull_request.closed */
+            event: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description The number of the pull request.
+             */
+            number?: number;
+            /**
+             * @description What became of it, once it is done. none: no work item is named. no_project: the repository belongs to no project. outdated: something newer had arrived before.
+             * @enum {string}
+             */
+            outcome?: "completed" | "moved" | "linked" | "none" | "no_project" | "outdated" | "repositories";
+            /** Format: date-time */
+            received_at: string;
+            /**
+             * @description Only for a pull request.
+             * @example acme-labs/web
+             */
+            repository?: string;
+            /** @enum {string} */
+            state: "waiting" | "done" | "failed";
         };
         DemoBody: {
             /**
@@ -2576,6 +2884,12 @@ export interface components {
             /** Format: int64 */
             unread: number;
         };
+        InstallInputBody: {
+            /** Format: int64 */
+            installation_id: number;
+            /** @description As GitHub sent it back. Only missing when an installation that is connected already was changed. */
+            state?: string;
+        };
         InstanceBody: {
             /** @enum {string} */
             edition: "core" | "enterprise";
@@ -2591,6 +2905,18 @@ export interface components {
             setup_required: boolean;
             /** @example 0.1.0 */
             version: string;
+        };
+        IntegrationBody: {
+            /** @enum {string} */
+            provider: "github";
+            /**
+             * @description draft: not connected. reconnect: it no longer works, and somebody has to connect it again.
+             * @enum {string}
+             */
+            state: "draft" | "connected" | "reconnect";
+        };
+        IntegrationsOutputBody: {
+            items: components["schemas"]["IntegrationBody"][];
         };
         InvitationBody: {
             /** @description The invited address. Missing for a join link. */
@@ -3159,6 +3485,11 @@ export interface components {
              */
             due_date?: string;
             id: string;
+            /**
+             * @description The service that did it, when no person did.
+             * @enum {string}
+             */
+            integration?: "github";
             read: boolean;
             /**
              * @description The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle.
@@ -3457,6 +3788,38 @@ export interface components {
              */
             total: number;
         };
+        PullRequestBody: {
+            /**
+             * @description A login at GitHub. Empty when that account is gone.
+             * @example priya
+             */
+            author: string;
+            /** @description Whether merging it into the main branch completes the work item. */
+            completes: boolean;
+            id: string;
+            /**
+             * Format: int32
+             * @example 412
+             */
+            number: number;
+            /** @example acme-labs/web */
+            repository: string;
+            /** @enum {string} */
+            state: "open" | "merged" | "closed";
+            title: string;
+            /**
+             * Format: date-time
+             * @description When it changed at GitHub.
+             */
+            updated_at: string;
+            /** @description Its page at GitHub. */
+            url: string;
+        };
+        PullRequestsBody: {
+            items: components["schemas"]["PullRequestBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
         ReadInboxInputBody: {
             /**
              * Format: date-time
@@ -3471,6 +3834,32 @@ export interface components {
             password: string;
             /** @description The last part of an invite or join link. Without it, sign-up is closed. */
             token?: string;
+        };
+        RepositoriesOutputBody: {
+            items: components["schemas"]["RepositoryBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        RepositoryBody: {
+            /** @example main */
+            default_branch: string;
+            /** @example acme-labs/web */
+            full_name: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description How many work items its pull requests have named.
+             */
+            linked_item_count: number;
+            /** @description Pull requests can name the work items of this project. Missing: of none. */
+            project_id?: string;
+            /** @description False when GitHub no longer shares it. Links that are there already stay. */
+            shared: boolean;
+            /**
+             * Format: int32
+             * @description Send it along when you choose another project.
+             */
+            version: number;
         };
         ResetBody: Record<string, never>;
         ResetPasswordBody: {
@@ -3502,6 +3891,18 @@ export interface components {
             /** @description The start of the value, or empty. */
             value: string;
         };
+        SaveAppInputBody: {
+            /** @example 123456 */
+            app_id: string;
+            /** @description The content of the .pem file that GitHub makes. */
+            private_key: string;
+            /**
+             * Format: int32
+             * @description The version of the connection that you have seen.
+             */
+            version: number;
+            webhook_secret: string;
+        };
         SaveDocumentInputBody: {
             /** @description The whole text: BlockNote blocks, as packages/editor-schema/schema.json describes them, up to 1 MB. */
             content: unknown[];
@@ -3515,6 +3916,11 @@ export interface components {
              * @description The version that the text is based on.
              */
             version: number;
+        };
+        SavedAppOutputBody: {
+            connection: components["schemas"]["ConnectionBody"];
+            /** @description Open it next: GitHub asks which repositories to share. Missing when the app is installed already. */
+            install_url?: string;
         };
         ScopeChangesBody: {
             /**
@@ -3550,6 +3956,28 @@ export interface components {
             items: components["schemas"]["SessionBody"][];
             /** @description Missing on the last page. */
             next_cursor?: string;
+        };
+        SetProjectInputBody: {
+            /** @description null for no project. */
+            project_id: string | null;
+            /**
+             * Format: int32
+             * @description The version that you have seen.
+             */
+            version: number;
+        };
+        SetStatusChangesInputBody: {
+            /** @description null for no change. */
+            closed_status_id?: string | null;
+            /** @description One that counts as done, or null for the first of these. */
+            merged_status_id?: string | null;
+            /** @description null for no change. */
+            opened_status_id?: string | null;
+            /**
+             * Format: int32
+             * @description The version that you have seen.
+             */
+            version: number;
         };
         SettingsChangeBody: {
             /** @description Empty removes it. */
@@ -3642,6 +4070,20 @@ export interface components {
             /**
              * Format: int32
              * @description The version that the change is based on. If the status has changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        StatusChangesBody: {
+            /** @description The status when a pull request is closed without merging. Missing: no change. */
+            closed_status_id?: string;
+            /** @description The status when a pull request is merged into the main branch: the first one that counts as done, unless somebody has chosen another one. Only missing in a project that has none. */
+            merged_status_id?: string;
+            /** @description The status when a pull request is opened. Missing: no change. */
+            opened_status_id?: string;
+            project_id: string;
+            /**
+             * Format: int32
+             * @description Send it along with a change. 0 until the first one.
              */
             version: number;
         };
@@ -6579,6 +7021,710 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationsOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "prepare-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "disconnect-github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "save-github-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAppInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAppOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-github-deliveries": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveriesOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "process-github-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                delivery: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "finish-github-installation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-github-repositories": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoriesOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "set-github-repository-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                repository: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-github-status-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllStatusChangesOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "set-github-status-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStatusChangesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusChangesBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Unprocessable Entity */
             422: {
@@ -10454,6 +11600,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NeighborsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-work-item-pull-requests": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequestsBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Unprocessable Entity */

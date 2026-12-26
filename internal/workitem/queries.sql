@@ -33,6 +33,9 @@ WHERE w.workspace_id = @workspace_id AND w.id = n.id;
 -- name: GetItemIDByNumber :one
 SELECT id FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id AND number = @number;
 
+-- name: ListItemsByNumber :many
+SELECT id, number FROM work_items WHERE workspace_id = @workspace_id AND project_id = @project_id AND number = ANY (sqlc.arg(numbers)::int[]);
+
 -- name: ListItems :many
 SELECT * FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]);
 

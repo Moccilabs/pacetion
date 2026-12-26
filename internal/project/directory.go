@@ -25,6 +25,11 @@ func (Directory) Identifier(ctx context.Context, tx pgx.Tx, workspaceID, project
 	return p.Identifier, orNotFound(err)
 }
 
+// Identifiers returns every identifier that a project has or had.
+func (Directory) Identifiers(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) ([]string, error) {
+	return store.New(tx).ListIdentifiers(ctx, store.ListIdentifiersParams{WorkspaceID: workspaceID, ProjectID: projectID})
+}
+
 // Names returns the name and the identifier of a project, or a 404 if it is archived.
 func (Directory) Names(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (name, identifier string, err error) {
 	p, err := store.New(tx).GetProject(ctx, store.GetProjectParams{WorkspaceID: workspaceID, ID: projectID, AllProjects: true})

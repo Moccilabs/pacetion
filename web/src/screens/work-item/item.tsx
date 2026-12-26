@@ -25,6 +25,7 @@ import { Description } from "./description";
 import { ItemLink, useListState } from "./item-link";
 import { ItemSearch } from "./item-search";
 import { Properties } from "./properties";
+import { PullRequests } from "./pull-requests";
 import { SubTasks } from "./sub-tasks";
 import { Title } from "./title";
 import { UnsavedGuard } from "./unsaved";
@@ -206,6 +207,7 @@ function Content({ user, slug, details }: { user: User; slug: string; details: W
           </div>
           <SubTasks place={place} item={item} statuses={statuses} readOnly={readOnly} />
           <Attachments slug={slug} id={item.id} readOnly={readOnly} />
+          <PullRequests slug={slug} id={item.id} />
           <Activity place={place} id={item.id} timezone={user.timezone} readOnly={readOnly} />
         </div>
       </div>

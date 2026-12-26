@@ -23,6 +23,8 @@ import { ImportScreen } from "./screens/imports/import";
 import { ImportExportScreen } from "./screens/imports/import-export";
 import { InboxScreen } from "./screens/inbox/inbox";
 import { parseInboxSearch } from "./screens/inbox/view";
+import { GitHubScreen, parseReturn } from "./screens/integrations/github";
+import { IntegrationsScreen } from "./screens/integrations/integrations";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
@@ -412,6 +414,34 @@ const labelsRoute = createRoute({
   },
 });
 
+/** The pages for those who manage the workspace. */
+const integrationsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/integrations",
+  beforeLoad: async ({ context: { queryClient, workspace } }) => {
+    if (!can(workspace, "workspace.manage") || isDemo(await queryClient.ensureQueryData(instanceQuery))) throw notFound();
+  },
+});
+
+const allIntegrationsRoute = createRoute({
+  getParentRoute: () => integrationsRoute,
+  path: "/",
+  component: function Integrations() {
+    const { user, workspace } = allIntegrationsRoute.useRouteContext();
+    return <IntegrationsScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
+const gitHubRoute = createRoute({
+  getParentRoute: () => integrationsRoute,
+  path: "/github",
+  validateSearch: parseReturn,
+  component: function GitHub() {
+    const { user, workspace } = gitHubRoute.useRouteContext();
+    return <GitHubScreen key={workspace.id} user={user} workspace={workspace} returned={gitHubRoute.useSearch()} />;
+  },
+});
+
 /** The pages for those who may import into every project, or into their own. */
 const importsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -601,6 +631,7 @@ const routeTree = rootRoute.addChildren([
     securityRoute,
     membersRoute,
     labelsRoute,
+    integrationsRoute.addChildren([allIntegrationsRoute, gitHubRoute]),
     importsRoute.addChildren([importExportRoute, chooseFileRoute, importRoute]),
     projectSettingsRoute,
     paidPageRoute,

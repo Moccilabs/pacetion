@@ -12,11 +12,13 @@ type PageProps = {
   description: string;
   /** Next to the content on wide screens, and below it on others. */
   aside?: ReactNode;
+  /** Gives the content the place of the aside too. */
+  wide?: boolean;
   children: ReactNode;
 };
 
 /** The frame of the settings pages. The members page has its own, because of its tabs. */
-export function SettingsPage({ user, workspace, title, shortTitle = title, description, aside, children }: PageProps) {
+export function SettingsPage({ user, workspace, title, shortTitle = title, description, aside, wide = false, children }: PageProps) {
   return (
     <AppShell
       user={user}
@@ -32,7 +34,7 @@ export function SettingsPage({ user, workspace, title, shortTitle = title, descr
       </div>
       <div className="flex flex-col gap-6 px-4 pt-6 pb-10 lg:px-10 xl:flex-row xl:gap-10">
         <div className="flex min-w-0 flex-1 flex-col gap-6">{children}</div>
-        <div className={`w-full shrink-0 xl:block xl:w-[272px] ${aside ? "" : "hidden"}`}>{aside}</div>
+        {!wide && <div className={`w-full shrink-0 xl:block xl:w-[272px] ${aside ? "" : "hidden"}`}>{aside}</div>}
       </div>
     </AppShell>
   );

@@ -48,6 +48,13 @@ export type ImportMapping = components["schemas"]["ImportMappingBody"];
 export type ListedImport = components["schemas"]["ListedImportBody"];
 export type Export = components["schemas"]["ExportBody"];
 export type ImportPreview = components["schemas"]["ImportPreviewBody"];
+/** A connection with GitHub, without its secrets. */
+export type GitHub = components["schemas"]["ConnectionBody"];
+export type Repository = components["schemas"]["RepositoryBody"];
+export type StatusChanges = components["schemas"]["StatusChangesBody"];
+/** A webhook from GitHub, and what became of it. */
+export type Delivery = components["schemas"]["DeliveryBody"];
+export type PullRequest = components["schemas"]["PullRequestBody"];
 type Problem = components["schemas"]["Problem"];
 
 /** Every failed request, including the ones that never reached the server. */

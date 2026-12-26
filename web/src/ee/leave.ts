@@ -1,5 +1,5 @@
-/** Opens a page of another server. A module of its own, because tests have no other servers. */
-export const leave = (url: string) => window.location.assign(url);
+// Tests replace this module, because they have no other servers.
+export { leave } from "../leave";
 
 /**
  * Opens an empty window for a page of another server. Browsers only allow that right after a

@@ -12,6 +12,7 @@ import { Menu, MenuItem } from "../../components/menu";
 import { Modal, ModalActions } from "../../components/modal";
 import { useToast } from "../../components/toast";
 import { useDemo } from "../../demo";
+import { actorName } from "../../integrations";
 import { count, shortTimeAgo, timeAgo } from "../../time";
 import { dayOf, plainDate, today } from "../work-items/view";
 import { CommentForm } from "./comment-form";
@@ -266,7 +267,7 @@ type EntryProps = {
 };
 
 function ActivityEntry({ entry, place, timezone, ...editing }: EntryProps) {
-  const actor = entry.actor?.name ?? "Someone";
+  const actor = actorName(entry);
   if (entry.comment) {
     return (
       <li className="flex gap-3">

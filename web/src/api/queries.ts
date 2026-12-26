@@ -446,6 +446,20 @@ const attachmentsQuery = (slug: string, id: string) =>
 /** All files of a work item, without those in its comments. */
 export const useAttachments = (slug: string, id: string) => useAllPages(useInfiniteQuery(attachmentsQuery(slug, id)));
 
+const pullRequestsQuery = (slug: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: [...workItemKey(slug, id), "pull-requests"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/pull-requests", { params: { path: { slug, item: id }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All pull requests that name a work item, the latest first. */
+export const usePullRequests = (slug: string, id: string) => useAllPages(useInfiniteQuery(pullRequestsQuery(slug, id)));
+
 type NeighborQuery = NonNullable<operations["get-work-item-neighbors"]["parameters"]["query"]>;
 
 /** The place of a work item in a list, and the ones before and after it. */
@@ -554,3 +568,66 @@ export const importProblemsQuery = (slug: string, id: string, version: number) =
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_after,
   });
+
+export const integrationsKey = (slug: string, ...part: string[]) => ["workspaces", "integrations", slug, ...part];
+
+/** What can be connected, and whether it works. */
+export const integrationsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "all"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/integrations", { params: { path: { slug } }, signal })).data!.items,
+  });
+
+/** The connection with GitHub. The first look makes a draft, which has the address for webhooks. */
+export const gitHubQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "github"),
+    queryFn: async ({ signal }) => {
+      const request = { params: { path: { slug } }, signal };
+      try {
+        return (await api.GET("/api/v1/workspaces/{slug}/integrations/github", request)).data!;
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+        return (await api.PUT("/api/v1/workspaces/{slug}/integrations/github", request)).data!;
+      }
+    },
+    // The repositories come a moment after the connection.
+    refetchInterval: ({ state }) => (state.data?.state === "connected" && !state.data.is_loaded ? 2_000 : false),
+  });
+
+const repositoriesQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: integrationsKey(slug, "github", "repositories"),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/integrations/github/repositories", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All repositories that GitHub shares or that have a project, by name. Before the first ones are there, it waits. */
+export const useRepositories = (slug: string, isReady: boolean) => useAllPages(useInfiniteQuery({ ...repositoriesQuery(slug), enabled: isReady }));
+
+/** What pull requests do to work items, for every project that has a repository. */
+export const statusChangesQuery = (slug: string) =>
+  queryOptions({
+    queryKey: integrationsKey(slug, "github", "status-changes"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/integrations/github/status-changes", { params: { path: { slug } }, signal })).data!.items,
+  });
+
+/** The webhooks of the last 30 days, the latest first. No event tells of them, so an open page asks. */
+export const deliveriesQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: integrationsKey(slug, "github", "deliveries"),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 20, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/integrations/github/deliveries", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+    refetchInterval: 5_000,
+  });
+
+/** All projects that the user sees. */
+export const useAllProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug)));

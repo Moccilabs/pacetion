@@ -34,6 +34,7 @@ const (
 	fileFields     = "attachment_id file_name comment_id"
 	importFields   = "file_name row_count created_count left_out_count"
 	signInFields   = "method reason"
+	pullFields     = "pull_request_id repository number state"
 )
 
 var workspaceKinds = map[Type]Kind{
@@ -96,6 +97,19 @@ var workspaceKinds = map[Type]Kind{
 	ExportStarted:   {Audited: true},
 	ExportCompleted: {Audited: true, Fields: "project_count work_item_count"},
 	ExportFailed:    {Audited: true, Fields: "failure"},
+
+	IntegrationConnected: {Audited: true, Fields: "provider account app_id"},
+	IntegrationUpdated: {
+		Audited: true, Fields: "app_id private_key webhook_secret repository project_id opened_status_id merged_status_id closed_status_id",
+		Secret: "private_key webhook_secret",
+	},
+	IntegrationDisconnected: {Audited: true, Fields: "provider account"},
+	IntegrationSynced:       {Fields: "provider"},
+
+	// What a pull request does is work.
+	PullRequestLinked:   {Fields: pullFields},
+	PullRequestUpdated:  {Fields: pullFields},
+	PullRequestUnlinked: {Fields: pullFields},
 }
 
 var instanceKinds = map[InstanceType]Kind{

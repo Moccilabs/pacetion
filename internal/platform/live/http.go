@@ -196,12 +196,13 @@ func changesAccess(t event.Type) bool {
 // audience says who may learn of things that belong to no project. What is not listed here
 // reaches nobody.
 var audience = map[string]authz.Permission{
-	"workspace": authz.WorkspaceView,
-	"label":     authz.WorkspaceView,
-	"member":    authz.MemberView,
-	"invite":    authz.MemberManage,
-	"join_link": authz.MemberManage,
-	"export":    authz.WorkspaceExport,
+	"workspace":   authz.WorkspaceView,
+	"label":       authz.WorkspaceView,
+	"member":      authz.MemberView,
+	"invite":      authz.MemberManage,
+	"join_link":   authz.MemberManage,
+	"export":      authz.WorkspaceExport,
+	"integration": authz.WorkspaceManage,
 }
 
 func maySee(actor authz.Actor, signal event.Signal) bool {

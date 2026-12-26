@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,6 +62,33 @@ func TestSignature(t *testing.T) {
 	}
 }
 
+func TestBodySignature(t *testing.T) {
+	t.Parallel()
+	body := []byte("Hello, World!")
+	// The example in the documentation of GitHub.
+	const secret, known = "It's a Secret to Everybody", "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+	if got := SignBody(secret, body); got != known {
+		t.Errorf("signed %s", got)
+	}
+	for name, tc := range map[string]struct {
+		secret, signature, body string
+		accepted                bool
+	}{
+		"good":                 {secret, known, "Hello, World!", true},
+		"another secret":       {"guess", known, "Hello, World!", false},
+		"another body":         {secret, known, "Hello, World", false},
+		"no secret configured": {"", SignBody("", body), "Hello, World!", false},
+		"no signature":         {secret, "", "Hello, World!", false},
+		"another kind":         {secret, "sha1=" + known[7:], "Hello, World!", false},
+		"only a part":          {secret, known[:20], "Hello, World!", false},
+	} {
+		err := CheckBodySignature(tc.secret, tc.signature, []byte(tc.body))
+		if (err == nil) != tc.accepted || err != nil && !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestRegister(t *testing.T) {
 	t.Parallel()
 	d := dbtest.New(t)
@@ -73,10 +101,14 @@ func TestRegister(t *testing.T) {
 		for _, source := range []string{"a", "b"} {
 			Register(api, db, huma.Operation{OperationID: "receive-" + source, Path: "/" + source}, Receiver[string]{
 				Source: source,
-				Open: func(header http.Header, body []byte) (string, string, error) {
-					switch header.Get("X-Signature") {
+				Open: func(_ context.Context, r Request) (string, string, error) {
+					switch r.Header.Get("X-Signature") {
 					case "good":
-						return header.Get("X-Id"), string(body), nil
+						return r.Header.Get("X-Id"), string(r.Body), nil
+					case "unchecked":
+						return "", "", fmt.Errorf("%w: the database is away", ErrUnchecked)
+					case "early":
+						return r.Header.Get("X-Id"), string(r.Body), ErrIgnored
 					case "strange":
 						return "", "", errors.New("what is this?")
 					}
@@ -112,7 +144,9 @@ func TestRegister(t *testing.T) {
 		status                    int
 	}{
 		{"/a", "bad", "1", "x", http.StatusUnauthorized},
+		{"/a", "unchecked", "1", "x", http.StatusInternalServerError},
 		{"/a", "strange", "1", "x", http.StatusUnprocessableEntity},
+		{"/a", "early", "1", "x", http.StatusNoContent}, // the ID can still be used
 		{"/a", "good", "", "x", http.StatusUnprocessableEntity},
 		{"/a", "good", strings.Repeat("1", maxID+1), "x", http.StatusUnprocessableEntity},
 		{"/a", "good", "1", strings.Repeat("x", maxBody+1), http.StatusRequestEntityTooLarge},

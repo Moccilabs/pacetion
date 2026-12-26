@@ -400,17 +400,29 @@ SELECT m.matches::boolean AS matches,
     (SELECT count(*) FROM listed l WHERE l.matches)::int AS total
 FROM me m;
 
+-- name: ListPullRequests :many
+-- Those that name one work item, the last changed first.
+SELECT p.id, p.number, p.title, p.state, p.author, p.url, p.github_updated_at, r.full_name, l.completes
+FROM github_pull_request_links l
+JOIN github_pull_requests p ON p.workspace_id = l.workspace_id AND p.id = l.pull_request_id
+JOIN github_repositories r ON r.workspace_id = p.workspace_id AND r.id = p.repository_id
+WHERE l.workspace_id = @workspace_id AND l.work_item_id = @work_item_id
+  AND (sqlc.narg(after)::uuid IS NULL OR (p.github_updated_at, p.id) < (
+    SELECT a.github_updated_at, a.id FROM github_pull_requests a WHERE a.workspace_id = @workspace_id AND a.id = sqlc.narg(after)))
+ORDER BY p.github_updated_at DESC, p.id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
 -- name: ListActivity :many
 -- Comments and events of one work item, the latest first. Entries that name another work item
 -- are missing when the actor may not see that one, and so are changes of the order only. Several
 -- saves of the description by one person count as the last of them, as long as there are less
 -- than ten minutes between them.
 WITH entries AS (
-    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, NULL::uuid AS cause_id, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
+    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, NULL::uuid AS cause_id, NULL::text AS integration, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
     FROM work_item_comments c
     WHERE c.workspace_id = @workspace_id AND c.work_item_id = @work_item_id AND sqlc.arg(comments)::boolean
     UNION ALL
-    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.cause_id, e.changes, '', 0, NULL
+    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.cause_id, e.integration, e.changes, '', 0, NULL
     FROM events e
     WHERE e.workspace_id = @workspace_id AND e.subject_id = @work_item_id AND sqlc.arg(history)::boolean AND e.type = ANY (sqlc.arg(types)::text[])
       AND (e.other_project_id IS NULL OR sqlc.arg(all_projects)::boolean OR e.other_project_id = ANY (sqlc.arg(projects)::uuid[]))
@@ -426,7 +438,7 @@ WITH entries AS (
           AND later.id > e.id AND later.created_at < e.created_at + INTERVAL '10 minutes'))
 )
 SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, n.imported::boolean AS imported, n.changes, n.body::text AS body,
-    n.version::int AS version, n.edited_at, COALESCE(cause.type, '')::text AS cause
+    n.version::int AS version, n.edited_at, COALESCE(cause.type, '')::text AS cause, COALESCE(n.integration, '')::text AS integration
 FROM entries n LEFT JOIN users u ON u.id = n.actor_id LEFT JOIN events cause ON cause.workspace_id = @workspace_id AND cause.id = n.cause_id
 WHERE NOT sqlc.arg(has_cursor)::boolean OR (n.created_at, n.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid)
 ORDER BY n.created_at DESC, n.id DESC
@@ -573,7 +585,7 @@ WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestampt
 -- are for an email, also those that somebody only wants by email. An email has a reason of its own.
 SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.cycle_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
-    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
+    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed, COALESCE(last.integration, '')::text AS integration,
     cy.name AS cycle_name, (cy.completed_at IS NOT NULL)::boolean AS cycle_completed,
     (SELECT count(*) FROM work_items o JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
         WHERE o.workspace_id = cy.workspace_id AND o.project_id = cy.project_id AND o.cycle_id = cy.id AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done')::int AS open_count,

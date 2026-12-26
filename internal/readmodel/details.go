@@ -140,6 +140,15 @@ func (s *Service) registerDetails(members huma.API) {
 	})
 
 	huma.Register(members, huma.Operation{
+		OperationID: "list-work-item-pull-requests", Method: http.MethodGet, Path: "/work-items/{item}/pull-requests", Tags: tags,
+		Summary: "List the pull requests that name a work item", Description: "For everyone who sees the work item. The last changed first.",
+		Errors: []int{http.StatusBadRequest, http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *listLinksInput) (*pullRequestsOutput, error) {
+		body, err := s.pullRequests(ctx, httpapi.CurrentActor(ctx), in)
+		return &pullRequestsOutput{Body: body}, err
+	})
+
+	huma.Register(members, huma.Operation{
 		OperationID: "get-work-item-neighbors", Method: http.MethodGet, Path: "/work-items/{item}/neighbors", Tags: tags,
 		Summary:     "Find the work items before and after one in a list",
 		Description: "The list has the filters of list-work-items, the groups of list-work-item-groups one after the other, and the order in them.",
@@ -323,16 +332,17 @@ type namedWorkItemBody struct {
 }
 
 type activityBody struct {
-	ID       uuid.UUID            `json:"id"`
-	Type     string               `json:"type" example:"work_item.updated" doc:"comment, or the type of an event. Clients leave out types they do not know."`
-	At       time.Time            `json:"at"`
-	Actor    *personBody          `json:"actor,omitempty" doc:"Missing when the account is gone, or when the system did it."`
-	Imported bool                 `json:"imported,omitempty" doc:"Whether an import did it."`
-	Comment  *activityCommentBody `json:"comment,omitempty" doc:"Only for the type comment."`
-	Cause    string               `json:"cause,omitempty" example:"cycle.completed" doc:"The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in."`
-	Changes  []fieldChangeBody    `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
-	WorkItem *namedWorkItemBody   `json:"work_item,omitempty" doc:"The sub-task or the linked work item that it is about."`
-	FileName string               `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
+	ID          uuid.UUID            `json:"id"`
+	Type        string               `json:"type" example:"work_item.updated" doc:"comment, or the type of an event. Clients leave out types they do not know."`
+	At          time.Time            `json:"at"`
+	Actor       *personBody          `json:"actor,omitempty" doc:"Missing when the account is gone, or when the system did it."`
+	Imported    bool                 `json:"imported,omitempty" doc:"Whether an import did it."`
+	Integration string               `json:"integration,omitempty" enum:"github" doc:"The service that did it, when no person did."`
+	Comment     *activityCommentBody `json:"comment,omitempty" doc:"Only for the type comment."`
+	Cause       string               `json:"cause,omitempty" example:"cycle.completed" doc:"The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in."`
+	Changes     []fieldChangeBody    `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
+	WorkItem    *namedWorkItemBody   `json:"work_item,omitempty" doc:"The sub-task or the linked work item that it is about."`
+	FileName    string               `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
 }
 
 type activityListBody struct {
@@ -444,6 +454,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 	entries := make([]activityBody, len(rows))
 	for n, row := range rows {
 		entry := activityBody{ID: row.ID, Type: row.Type, At: row.CreatedAt.UTC(), Imported: row.Imported, Cause: row.Cause}
+		entry.Integration = row.Integration
 		if row.ActorID != nil {
 			entry.Actor = &personBody{UserID: *row.ActorID, Name: row.ActorName}
 		}

@@ -58,6 +58,11 @@ components:
         imported:
           description: Whether an import did it.
           type: boolean
+        integration:
+          description: The service that did it, when no person did.
+          enum:
+            - github
+          type: string
         type:
           description: comment, or the type of an event. Clients leave out types they do not know.
           examples:
@@ -124,6 +129,16 @@ components:
         next_cursor:
           description: Missing on the last page.
           type: string
+      required:
+        - items
+      type: object
+    AllStatusChangesOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/StatusChangesBody"
+          type: array
       required:
         - items
       type: object
@@ -387,6 +402,71 @@ components:
         - cycle
         - moved
       type: object
+    ConnectionBody:
+      additionalProperties: false
+      properties:
+        account:
+          description: The account at GitHub that shares its repositories. Empty until it is connected.
+          examples:
+            - acme-labs
+          type: string
+        app_id:
+          description: Empty until it is saved.
+          type: string
+        connected_at:
+          format: date-time
+          type: string
+        connected_by:
+          description: A name. Empty until it is connected, and when the account is gone.
+          type: string
+        installation_url:
+          description: The page at GitHub to share more repositories or fewer. Empty until it is connected.
+          type: string
+        is_loaded:
+          description: Whether the repositories were loaded at least once.
+          type: boolean
+        problem:
+          description: "secrets_unreadable: this server has another PACETION_SECRET_KEY than when they were saved. credentials_refused: GitHub no longer accepts the private key. installation_gone: the app was uninstalled or suspended."
+          enum:
+            - secrets_unreadable
+            - credentials_refused
+            - installation_gone
+          type: string
+        secrets:
+          description: Whether the private key and the webhook secret are saved. Nobody can read them again.
+          enum:
+            - missing
+            - saved
+          type: string
+        setup_url:
+          description: Where GitHub has to send people after they installed the app.
+          type: string
+        state:
+          description: "A draft only has an address for webhooks. reconnect: it no longer works, and problem says why."
+          enum:
+            - draft
+            - connected
+            - reconnect
+          type: string
+        version:
+          description: Send it along when you save the app.
+          format: int32
+          type: integer
+        webhook_url:
+          description: Where GitHub has to send webhooks. It stays the same until the connection is deleted.
+          type: string
+      required:
+        - state
+        - version
+        - webhook_url
+        - setup_url
+        - app_id
+        - secrets
+        - account
+        - installation_url
+        - connected_by
+        - is_loaded
+      type: object
     CreateCommentInputBody:
       additionalProperties: false
       properties:
@@ -626,6 +706,69 @@ components:
       required:
         - id
         - name
+      type: object
+    DeliveriesOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/DeliveryBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    DeliveryBody:
+      additionalProperties: false
+      properties:
+        codes:
+          description: The work items that the outcome is about, with their codes at that time.
+          items:
+            type: string
+          type: array
+        event:
+          examples:
+            - pull_request.closed
+          type: string
+        id:
+          type: string
+        number:
+          description: The number of the pull request.
+          format: int32
+          type: integer
+        outcome:
+          description: "What became of it, once it is done. none: no work item is named. no_project: the repository belongs to no project. outdated: something newer had arrived before."
+          enum:
+            - completed
+            - moved
+            - linked
+            - none
+            - no_project
+            - outdated
+            - repositories
+          type: string
+        received_at:
+          format: date-time
+          type: string
+        repository:
+          description: Only for a pull request.
+          examples:
+            - acme-labs/web
+          type: string
+        state:
+          enum:
+            - waiting
+            - done
+            - failed
+          type: string
+      required:
+        - id
+        - received_at
+        - event
+        - state
+        - codes
       type: object
     DemoBody:
       additionalProperties: false
@@ -1321,6 +1464,20 @@ components:
         - assigned
         - unread
       type: object
+    InstallInputBody:
+      additionalProperties: false
+      properties:
+        installation_id:
+          format: int64
+          minimum: 1
+          type: integer
+        state:
+          description: As GitHub sent it back. Only missing when an installation that is connected already was changed.
+          maxLength: 500
+          type: string
+      required:
+        - installation_id
+      type: object
     InstanceBody:
       additionalProperties: false
       properties:
@@ -1353,6 +1510,34 @@ components:
         - features
         - setup_required
         - max_file_bytes
+      type: object
+    IntegrationBody:
+      additionalProperties: false
+      properties:
+        provider:
+          enum:
+            - github
+          type: string
+        state:
+          description: "draft: not connected. reconnect: it no longer works, and somebody has to connect it again."
+          enum:
+            - draft
+            - connected
+            - reconnect
+          type: string
+      required:
+        - provider
+        - state
+      type: object
+    IntegrationsOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/IntegrationBody"
+          type: array
+      required:
+        - items
       type: object
     InvitationBody:
       additionalProperties: false
@@ -2478,6 +2663,11 @@ components:
           type: string
         id:
           type: string
+        integration:
+          description: The service that did it, when no person did.
+          enum:
+            - github
+          type: string
         read:
           type: boolean
         reason:
@@ -3042,6 +3232,67 @@ components:
         - members
         - member_total
       type: object
+    PullRequestBody:
+      additionalProperties: false
+      properties:
+        author:
+          description: A login at GitHub. Empty when that account is gone.
+          examples:
+            - priya
+          type: string
+        completes:
+          description: Whether merging it into the main branch completes the work item.
+          type: boolean
+        id:
+          type: string
+        number:
+          examples:
+            - 412
+          format: int32
+          type: integer
+        repository:
+          examples:
+            - acme-labs/web
+          type: string
+        state:
+          enum:
+            - open
+            - merged
+            - closed
+          type: string
+        title:
+          type: string
+        updated_at:
+          description: When it changed at GitHub.
+          format: date-time
+          type: string
+        url:
+          description: Its page at GitHub.
+          type: string
+      required:
+        - id
+        - repository
+        - number
+        - title
+        - state
+        - author
+        - url
+        - updated_at
+        - completes
+      type: object
+    PullRequestsBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PullRequestBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
     ReadInboxInputBody:
       additionalProperties: false
       properties:
@@ -3076,6 +3327,54 @@ components:
       required:
         - name
         - password
+      type: object
+    RepositoriesOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/RepositoryBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    RepositoryBody:
+      additionalProperties: false
+      properties:
+        default_branch:
+          examples:
+            - main
+          type: string
+        full_name:
+          examples:
+            - acme-labs/web
+          type: string
+        id:
+          type: string
+        linked_item_count:
+          description: How many work items its pull requests have named.
+          format: int32
+          type: integer
+        project_id:
+          description: "Pull requests can name the work items of this project. Missing: of none."
+          type: string
+        shared:
+          description: False when GitHub no longer shares it. Links that are there already stay.
+          type: boolean
+        version:
+          description: Send it along when you choose another project.
+          format: int32
+          type: integer
+      required:
+        - id
+        - full_name
+        - default_branch
+        - shared
+        - linked_item_count
+        - version
       type: object
     ResetBody:
       additionalProperties: false
@@ -3158,6 +3457,34 @@ components:
         - message
         - value
       type: object
+    SaveAppInputBody:
+      additionalProperties: false
+      properties:
+        app_id:
+          examples:
+            - "123456"
+          pattern: ^\s*[0-9]{1,18}\s*$
+          patternDescription: the number on the page of the app
+          type: string
+        private_key:
+          description: The content of the .pem file that GitHub makes.
+          maxLength: 20000
+          minLength: 1
+          type: string
+        version:
+          description: The version of the connection that you have seen.
+          format: int32
+          type: integer
+        webhook_secret:
+          maxLength: 1000
+          minLength: 1
+          type: string
+      required:
+        - app_id
+        - private_key
+        - webhook_secret
+        - version
+      type: object
     SaveDocumentInputBody:
       additionalProperties: false
       properties:
@@ -3179,6 +3506,17 @@ components:
         - version
         - schema_version
         - content
+      type: object
+    SavedAppOutputBody:
+      additionalProperties: false
+      properties:
+        connection:
+          $ref: "#/components/schemas/ConnectionBody"
+        install_url:
+          description: "Open it next: GitHub asks which repositories to share. Missing when the app is installed already."
+          type: string
+      required:
+        - connection
       type: object
     ScopeChangesBody:
       additionalProperties: false
@@ -3242,6 +3580,47 @@ components:
           type: string
       required:
         - items
+      type: object
+    SetProjectInputBody:
+      additionalProperties: false
+      properties:
+        project_id:
+          description: null for no project.
+          type:
+            - string
+            - "null"
+        version:
+          description: The version that you have seen.
+          format: int32
+          type: integer
+      required:
+        - project_id
+        - version
+      type: object
+    SetStatusChangesInputBody:
+      additionalProperties: false
+      properties:
+        closed_status_id:
+          description: null for no change.
+          type:
+            - string
+            - "null"
+        merged_status_id:
+          description: One that counts as done, or null for the first of these.
+          type:
+            - string
+            - "null"
+        opened_status_id:
+          description: null for no change.
+          type:
+            - string
+            - "null"
+        version:
+          description: The version that you have seen.
+          format: int32
+          type: integer
+      required:
+        - version
       type: object
     SettingsChangeBody:
       additionalProperties: false
@@ -3442,6 +3821,28 @@ components:
           format: int32
           type: integer
       required:
+        - version
+      type: object
+    StatusChangesBody:
+      additionalProperties: false
+      properties:
+        closed_status_id:
+          description: "The status when a pull request is closed without merging. Missing: no change."
+          type: string
+        merged_status_id:
+          description: "The status when a pull request is merged into the main branch: the first one that counts as done, unless somebody has chosen another one. Only missing in a project that has none."
+          type: string
+        opened_status_id:
+          description: "The status when a pull request is opened. Missing: no change."
+          type: string
+        project_id:
+          type: string
+        version:
+          description: Send it along with a change. 0 until the first one.
+          format: int32
+          type: integer
+      required:
+        - project_id
         - version
       type: object
     StatusListBody:
@@ -6454,6 +6855,639 @@ paths:
       summary: Read, finish or snooze a notification
       tags:
         - Inbox
+  /api/v1/workspaces/{slug}/integrations:
+    get:
+      description: For admins and owners. Every service that can be connected, also those that are not.
+      operationId: list-integrations
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IntegrationsOutputBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List integrations
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github:
+    delete:
+      description: For admins and owners. Deletes the secrets, the log of webhooks and what was decided about the projects. The address for webhooks never works again. Pull requests that are linked already stay on their work items.
+      operationId: disconnect-github
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Disconnect GitHub
+      tags:
+        - Integrations
+    get:
+      description: For admins and owners. The answer is 404 until somebody has prepared it. It never has a secret in it.
+      operationId: get-github
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the connection with GitHub
+      tags:
+        - Integrations
+    put:
+      description: For admins and owners. Returns the addresses that the GitHub App needs, before there is one. Doing it again changes nothing, also when GitHub is connected.
+      operationId: prepare-github
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Prepare the connection with GitHub
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/app:
+    put:
+      description: For admins and owners. The app ID and the private key are checked at GitHub first. If GitHub doesn't answer, nothing is saved, and the answer is 503 with the code `github_unreachable`. Both secrets are stored encrypted. It also replaces the secrets of an app that is connected.
+      operationId: save-github-app
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveAppInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedAppOutputBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Save the GitHub App
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/deliveries:
+    get:
+      description: For admins and owners. Those of the last 30 days, the newest first.
+      operationId: list-github-deliveries
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveriesOutputBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the webhooks from GitHub
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/deliveries/{delivery}/process:
+    post:
+      description: For admins and owners. Only for one that failed. What it has changed already does not change twice.
+      operationId: process-github-delivery
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: delivery
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: Accepted
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Process a webhook again
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/installation:
+    post:
+      description: For the person who saved the app, within an hour, when GitHub has sent them back. A state from another session or workspace is refused with 403. The repositories are loaded in the background.
+      operationId: finish-github-installation
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstallInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Finish the connection with GitHub
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/repositories:
+    get:
+      description: For admins and owners. In the order of their names.
+      operationId: list-github-repositories
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoriesOutputBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the repositories of the GitHub App
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/repositories/{repository}:
+    patch:
+      description: For admins and owners. From now on, pull requests of the repository can name the work items of this project, and of no other one. Links that are there already stay.
+      operationId: set-github-repository-project
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: repository
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetProjectInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Choose the project of a repository
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/status-changes:
+    get:
+      description: For admins and owners. One entry for each project that a repository belongs to.
+      operationId: list-github-status-changes
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AllStatusChangesOutputBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List what pull requests do to work items
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/github/status-changes/{project}:
+    patch:
+      description: For admins and owners. Only for work items that a pull request completes with Fixes, Closes or Resolves. A work item whose status counts as done never gets another one. What is missing in the request stays as it is.
+      operationId: set-github-status-changes
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: project
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetStatusChangesInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusChangesBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Choose what pull requests do to work items
+      tags:
+        - Integrations
   /api/v1/workspaces/{slug}/invites:
     get:
       description: The newest first. Expired invites stay until they are renewed or revoked.
@@ -10730,6 +11764,76 @@ paths:
       security:
         - session: []
       summary: Find the work items before and after one in a list
+      tags:
+        - Work items
+  /api/v1/workspaces/{slug}/work-items/{item}/pull-requests:
+    get:
+      description: For everyone who sees the work item. The last changed first.
+      operationId: list-work-item-pull-requests
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the work item, or its code.
+          in: path
+          name: item
+          required: true
+          schema:
+            description: The ID of the work item, or its code.
+            examples:
+              - WEB-12
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PullRequestsBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the pull requests that name a work item
       tags:
         - Work items
   /api/v1/workspaces/{slug}/work-items/{item}/subscription:
