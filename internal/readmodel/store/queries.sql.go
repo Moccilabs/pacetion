@@ -303,6 +303,66 @@ func (q *Queries) CountProjects(ctx context.Context, arg CountProjectsParams) (i
 	return count, err
 }
 
+const countTeamWork = `-- name: CountTeamWork :many
+SELECT u.id AS user_id, u.name, count(*)::int AS assigned, count(*) FILTER (WHERE s.category = 'done')::int AS completed, (count(*) OVER ())::int AS people
+FROM work_items w
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+JOIN users u ON u.id = w.assignee_id
+WHERE w.workspace_id = $1 AND w.project_id = $2 AND w.archived_at IS NULL
+  AND ($3::timestamptz IS NULL OR COALESCE(w.assigned_at, w.created_at) >= $3::timestamptz)
+GROUP BY u.id, u.name
+ORDER BY assigned DESC, u.name, u.id
+LIMIT $4::int
+`
+
+type CountTeamWorkParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Since       *time.Time
+	MaxRows     int32
+}
+
+type CountTeamWorkRow struct {
+	UserID    uuid.UUID
+	Name      string
+	Assigned  int32
+	Completed int32
+	People    int32
+}
+
+// For everyone in a project, how many of the work items they got since a moment and still have
+// are completed. People without any are missing.
+func (q *Queries) CountTeamWork(ctx context.Context, arg CountTeamWorkParams) ([]CountTeamWorkRow, error) {
+	rows, err := q.db.Query(ctx, countTeamWork,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Since,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountTeamWorkRow
+	for rows.Next() {
+		var i CountTeamWorkRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Name,
+			&i.Assigned,
+			&i.Completed,
+			&i.People,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countWorkItems = `-- name: CountWorkItems :one
 SELECT count(*) FROM work_items WHERE workspace_id = $1 AND project_id = $2 AND archived_at IS NULL
 `
@@ -319,8 +379,154 @@ func (q *Queries) CountWorkItems(ctx context.Context, arg CountWorkItemsParams) 
 	return count, err
 }
 
+const countYourWork = `-- name: CountYourWork :many
+WITH mine AS (
+    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.project_id, a.status_id, a.due_date, a.archived_at FROM work_items a
+    WHERE $1::text = 'assigned' AND a.workspace_id = $2 AND a.assignee_id = $3::uuid
+    UNION ALL
+    SELECT c.id, c.created_at, c.project_id, c.status_id, c.due_date, c.archived_at FROM work_items c
+    WHERE $1::text = 'created' AND c.workspace_id = $2 AND c.created_by = $3::uuid
+    UNION ALL
+    SELECT w.id, f.created_at, w.project_id, w.status_id, w.due_date, w.archived_at
+    FROM subscriptions f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
+    WHERE $1::text = 'subscribed' AND f.workspace_id = $2 AND f.user_id = $3::uuid AND f.state = 'followed'
+    UNION ALL
+    SELECT w.id, y.since, w.project_id, w.status_id, w.due_date, w.archived_at FROM (SELECT i.id, min(i.since) AS since FROM (
+        SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since FROM work_items a WHERE a.workspace_id = $2 AND a.assignee_id = $3::uuid
+        UNION ALL
+        SELECT c.id, c.created_at FROM work_items c WHERE c.workspace_id = $2 AND c.created_by = $3::uuid
+        UNION ALL
+        SELECT k.work_item_id, k.created_at FROM work_item_comments k WHERE k.workspace_id = $2 AND k.created_by = $3::uuid) i
+    WHERE $1::text = 'subscribed' AND NOT EXISTS (
+        SELECT FROM subscriptions f WHERE f.workspace_id = $2 AND f.work_item_id = i.id AND f.user_id = $3::uuid)
+      -- Only to be fast: few began lately, and who began before is not looked for among all.
+      AND ($4::timestamptz IS NULL OR i.since >= $4::timestamptz AND NOT EXISTS (
+        SELECT FROM work_items b WHERE b.workspace_id = $2 AND b.id = i.id AND (b.created_by = $3::uuid AND b.created_at < $4::timestamptz
+            OR b.assignee_id = $3::uuid AND COALESCE(b.assigned_at, b.created_at) < $4::timestamptz)) AND NOT EXISTS (
+        SELECT FROM work_item_comments b WHERE b.workspace_id = $2 AND b.work_item_id = i.id AND b.created_by = $3::uuid
+            AND b.created_at < $4::timestamptz))
+    GROUP BY i.id) y JOIN work_items w ON w.workspace_id = $2 AND w.id = y.id
+), found AS (
+    SELECT m.id, m.since, s.category, m.due_date, CASE WHEN s.category = 'done' THEN 'completed' WHEN m.due_date IS NULL THEN 'none'
+        WHEN m.due_date < $5::date THEN 'overdue' WHEN m.due_date = $5::date THEN 'today'
+        WHEN m.due_date <= $6::date THEN 'this_week' ELSE 'later' END AS due
+    FROM mine m
+    JOIN projects p ON p.workspace_id = $2 AND p.id = m.project_id
+    JOIN project_statuses s ON s.workspace_id = $2 AND s.id = m.status_id
+    WHERE m.archived_at IS NULL AND p.archived_at IS NULL AND ($7::boolean OR p.id = ANY ($8::uuid[]))
+      AND ($4::timestamptz IS NULL OR m.since >= $4::timestamptz)
+      AND ($9::text = '' OR s.category = $9::text)
+      AND ($10::boolean OR s.category <> 'done')
+)
+SELECT f.due::text AS due, f.category, count(*)::int AS items, count(*) FILTER (WHERE $11::timestamptz IS NULL OR f.since >= $11::timestamptz)::int AS recent, min(f.due_date)::date AS nearest_due
+FROM found f
+WHERE $12::text = '' OR f.due = $12::text
+GROUP BY f.due, f.category
+ORDER BY array_position(ARRAY['overdue', 'today', 'this_week', 'later', 'none', 'completed'], f.due), f.category
+`
+
+type CountYourWorkParams struct {
+	List        string
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Since       *time.Time
+	Today       pgtype.Date
+	WeekEnd     pgtype.Date
+	AllProjects bool
+	Projects    []uuid.UUID
+	Category    string
+	Completed   bool
+	Recent      *time.Time
+	Due         string
+}
+
+type CountYourWorkRow struct {
+	Due        string
+	Category   string
+	Items      int32
+	Recent     int32
+	NearestDue pgtype.Date
+}
+
+// How many work items ListYourWork finds, with the same filters, and their nearest due date.
+// Every number of the home page comes from here, so that each agrees with the list behind it.
+// recent are those since a later moment, or all without one. It spares the home page a second look.
+func (q *Queries) CountYourWork(ctx context.Context, arg CountYourWorkParams) ([]CountYourWorkRow, error) {
+	rows, err := q.db.Query(ctx, countYourWork,
+		arg.List,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Since,
+		arg.Today,
+		arg.WeekEnd,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Category,
+		arg.Completed,
+		arg.Recent,
+		arg.Due,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountYourWorkRow
+	for rows.Next() {
+		var i CountYourWorkRow
+		if err := rows.Scan(
+			&i.Due,
+			&i.Category,
+			&i.Items,
+			&i.Recent,
+			&i.NearestDue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const findMainProject = `-- name: FindMainProject :one
+SELECT p.id, p.identifier, p.name
+FROM projects p LEFT JOIN work_items w ON w.workspace_id = p.workspace_id AND w.project_id = p.id AND w.assignee_id = $1::uuid AND w.archived_at IS NULL
+WHERE p.workspace_id = $2 AND p.archived_at IS NULL AND ($3::boolean OR p.id = ANY ($4::uuid[]))
+GROUP BY p.id, p.identifier, p.name
+ORDER BY count(w.id) DESC, p.id
+LIMIT 1
+`
+
+type FindMainProjectParams struct {
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+}
+
+type FindMainProjectRow struct {
+	ID         uuid.UUID
+	Identifier string
+	Name       string
+}
+
+// The project in which someone has the most work items, or the oldest one that they see.
+func (q *Queries) FindMainProject(ctx context.Context, arg FindMainProjectParams) (FindMainProjectRow, error) {
+	row := q.db.QueryRow(ctx, findMainProject,
+		arg.UserID,
+		arg.WorkspaceID,
+		arg.AllProjects,
+		arg.Projects,
+	)
+	var i FindMainProjectRow
+	err := row.Scan(&i.ID, &i.Identifier, &i.Name)
+	return i, err
+}
+
 const findProject = `-- name: FindProject :one
-SELECT p.id, p.identifier FROM projects p
+SELECT p.id, p.identifier, p.name FROM projects p
 WHERE p.workspace_id = $1 AND p.archived_at IS NULL
   AND ($2::boolean OR p.id = ANY ($3::uuid[]))
   AND (p.id::text = lower($4::text) OR EXISTS (
@@ -338,6 +544,7 @@ type FindProjectParams struct {
 type FindProjectRow struct {
 	ID         uuid.UUID
 	Identifier string
+	Name       string
 }
 
 // ref is an ID, or any identifier that the project has or had.
@@ -349,7 +556,7 @@ func (q *Queries) FindProject(ctx context.Context, arg FindProjectParams) (FindP
 		arg.Ref,
 	)
 	var i FindProjectRow
-	err := row.Scan(&i.ID, &i.Identifier)
+	err := row.Scan(&i.ID, &i.Identifier, &i.Name)
 	return i, err
 }
 
@@ -473,6 +680,37 @@ func (q *Queries) GetCalendar(ctx context.Context, workspaceID uuid.UUID) (GetCa
 	row := q.db.QueryRow(ctx, getCalendar, workspaceID)
 	var i GetCalendarRow
 	err := row.Scan(&i.Timezone, &i.Today)
+	return i, err
+}
+
+const getReader = `-- name: GetReader :one
+SELECT u.timezone AS of_user, w.timezone AS of_workspace, w.week_start, m.created_at AS joined_at
+FROM memberships m JOIN users u ON u.id = m.user_id JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.workspace_id = $1 AND m.user_id = $2
+`
+
+type GetReaderParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+}
+
+type GetReaderRow struct {
+	OfUser      string
+	OfWorkspace string
+	WeekStart   string
+	JoinedAt    time.Time
+}
+
+// What the home page needs to know about the person who reads it.
+func (q *Queries) GetReader(ctx context.Context, arg GetReaderParams) (GetReaderRow, error) {
+	row := q.db.QueryRow(ctx, getReader, arg.WorkspaceID, arg.UserID)
+	var i GetReaderRow
+	err := row.Scan(
+		&i.OfUser,
+		&i.OfWorkspace,
+		&i.WeekStart,
+		&i.JoinedAt,
+	)
 	return i, err
 }
 
@@ -1543,6 +1781,144 @@ func (q *Queries) ListLabelsToExport(ctx context.Context, workspaceID uuid.UUID)
 			&i.LabelGroup,
 			&i.Description,
 			&i.Color,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLatestActivity = `-- name: ListLatestActivity :many
+WITH entries AS (
+    (SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, '{}'::jsonb AS changes, c.body, c.work_item_id
+    FROM work_item_comments c
+    JOIN work_items w ON w.workspace_id = c.workspace_id AND w.id = c.work_item_id
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    WHERE c.workspace_id = $1 AND p.archived_at IS NULL AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
+      AND ($2::boolean OR p.id = ANY ($3::uuid[]))
+      AND $4::uuid IS NULL
+      AND (NOT $5::boolean OR (c.created_at, c.id) < ($6::timestamptz, $7::uuid))
+    ORDER BY c.created_at DESC, c.id DESC
+    LIMIT $8::int)
+    UNION ALL
+    (SELECT c.id, 'comment', c.created_at, c.created_by, '{}'::jsonb, c.body, c.work_item_id
+    FROM work_item_comment_mentions m
+    JOIN work_item_comments c ON c.workspace_id = m.workspace_id AND c.id = m.comment_id
+    JOIN work_items w ON w.workspace_id = c.workspace_id AND w.id = c.work_item_id
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    WHERE m.workspace_id = $1 AND m.user_id = $4::uuid
+      AND p.archived_at IS NULL AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
+      AND ($2::boolean OR p.id = ANY ($3::uuid[]))
+      AND (NOT $5::boolean OR (c.created_at, c.id) < ($6::timestamptz, $7::uuid))
+    ORDER BY c.created_at DESC, c.id DESC
+    LIMIT $8::int)
+    UNION ALL
+    (SELECT e.id, e.type, e.created_at, e.actor_id, e.changes, '', e.subject_id
+    FROM events e
+    JOIN work_items w ON w.workspace_id = e.workspace_id AND w.id = e.subject_id
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    -- The other work item that the event is about, if there is one. OFFSET 0 keeps the ID apart: Row-Level
+    -- Security lets no index be used for an expression that could give a row away.
+    CROSS JOIN LATERAL (SELECT COALESCE(e.changes -> 'work_item_id' ->> 'new', e.changes -> 'work_item_id' ->> 'old')::uuid AS id OFFSET 0) x
+    LEFT JOIN work_items o ON o.workspace_id = e.workspace_id AND o.id = x.id
+    LEFT JOIN projects op ON op.workspace_id = o.workspace_id AND op.id = o.project_id
+    WHERE $9::boolean AND e.workspace_id = $1 AND e.type = ANY ($10::text[]) AND e.import_id IS NULL
+      AND p.archived_at IS NULL AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
+      AND ($2::boolean OR p.id = ANY ($3::uuid[]))
+      AND (e.other_project_id IS NULL OR $2::boolean OR e.other_project_id = ANY ($3::uuid[]))
+      AND (e.type <> 'work_item.updated' OR e.changes - 'rank' <> '{}'::jsonb)
+      AND (NOT e.changes ? 'work_item_id' OR (o.archived_at IS NULL OR o.archived_at > now() - INTERVAL '90 days')
+        AND op.id IS NOT NULL AND op.archived_at IS NULL AND ($2::boolean OR op.id = ANY ($3::uuid[])))
+      AND (e.type <> 'document.updated' OR NOT EXISTS (
+        SELECT FROM events later
+        WHERE later.workspace_id = e.workspace_id AND later.subject_id = e.subject_id AND later.type = e.type AND later.actor_id = e.actor_id
+          AND later.id > e.id AND later.created_at < e.created_at + INTERVAL '10 minutes'))
+      AND (NOT $5::boolean OR (e.created_at, e.id) < ($6::timestamptz, $7::uuid))
+    ORDER BY e.created_at DESC, e.id DESC
+    LIMIT $8::int)
+)
+SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, n.changes, n.body::text AS body,
+    w.id AS work_item_id, w.number, w.title, p.id AS project_id, p.identifier, p.name AS project_name, COALESCE(s.category = 'done', false)::boolean AS completed
+FROM entries n
+JOIN work_items w ON w.workspace_id = $1 AND w.id = n.work_item_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+LEFT JOIN users u ON u.id = n.actor_id
+LEFT JOIN project_statuses s ON n.type = 'work_item.updated' AND s.workspace_id = $1 AND s.id = (n.changes -> 'status_id' ->> 'new')::uuid
+ORDER BY n.created_at DESC, n.id DESC
+LIMIT $8::int
+`
+
+type ListLatestActivityParams struct {
+	WorkspaceID uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+	Mentioned   *uuid.UUID
+	HasCursor   bool
+	BeforeTime  time.Time
+	BeforeID    uuid.UUID
+	MaxRows     int32
+	History     bool
+	Types       []string
+}
+
+type ListLatestActivityRow struct {
+	ID          uuid.UUID
+	Type        string
+	CreatedAt   time.Time
+	ActorID     *uuid.UUID
+	ActorName   string
+	Changes     []byte
+	Body        string
+	WorkItemID  uuid.UUID
+	Number      int32
+	Title       string
+	ProjectID   uuid.UUID
+	Identifier  string
+	ProjectName string
+	Completed   bool
+}
+
+// Comments and events of all work items that someone may see, the latest first, with the same rules
+// as ListActivity. What an import created is missing: one file would hide everything else.
+func (q *Queries) ListLatestActivity(ctx context.Context, arg ListLatestActivityParams) ([]ListLatestActivityRow, error) {
+	rows, err := q.db.Query(ctx, listLatestActivity,
+		arg.WorkspaceID,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Mentioned,
+		arg.HasCursor,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.MaxRows,
+		arg.History,
+		arg.Types,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLatestActivityRow
+	for rows.Next() {
+		var i ListLatestActivityRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Type,
+			&i.CreatedAt,
+			&i.ActorID,
+			&i.ActorName,
+			&i.Changes,
+			&i.Body,
+			&i.WorkItemID,
+			&i.Number,
+			&i.Title,
+			&i.ProjectID,
+			&i.Identifier,
+			&i.ProjectName,
+			&i.Completed,
 		); err != nil {
 			return nil, err
 		}
@@ -2740,6 +3116,59 @@ func (q *Queries) ListWorkItemsToExport(ctx context.Context, arg ListWorkItemsTo
 	return items, nil
 }
 
+const listWorkloadPeople = `-- name: ListWorkloadPeople :many
+SELECT r.category, r.id AS user_id, r.name FROM (
+    SELECT s.category, u.id, u.name, row_number() OVER (PARTITION BY s.category ORDER BY count(*) DESC, u.id) AS place
+    FROM work_items w
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    JOIN users u ON u.id = w.created_by
+    WHERE w.workspace_id = $1 AND w.assignee_id = $2::uuid AND w.archived_at IS NULL AND p.archived_at IS NULL
+      AND ($3::boolean OR p.id = ANY ($4::uuid[]))
+    GROUP BY s.category, u.id, u.name) r
+WHERE r.place <= 2
+ORDER BY r.category, r.place
+`
+
+type ListWorkloadPeopleParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+}
+
+type ListWorkloadPeopleRow struct {
+	Category string
+	UserID   uuid.UUID
+	Name     string
+}
+
+// For each kind of status, the two people who created most of the work items that someone has.
+func (q *Queries) ListWorkloadPeople(ctx context.Context, arg ListWorkloadPeopleParams) ([]ListWorkloadPeopleRow, error) {
+	rows, err := q.db.Query(ctx, listWorkloadPeople,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AllProjects,
+		arg.Projects,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkloadPeopleRow
+	for rows.Next() {
+		var i ListWorkloadPeopleRow
+		if err := rows.Scan(&i.Category, &i.UserID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspacesInUse = `-- name: ListWorkspacesInUse :many
 SELECT id, name, slug FROM workspaces WHERE created_at < $1::timestamptz AND archived_at IS NULL ORDER BY lower(name), slug
 `
@@ -2761,6 +3190,266 @@ func (q *Queries) ListWorkspacesInUse(ctx context.Context, until time.Time) ([]L
 	for rows.Next() {
 		var i ListWorkspacesInUseRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.Slug); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listYourCycles = `-- name: ListYourCycles :many
+SELECT c.id, c.name, c.ends_on, p.id AS project_id, p.identifier, p.name AS project_name, i.total, i.completed
+FROM cycles c
+JOIN projects p ON p.workspace_id = c.workspace_id AND p.id = c.project_id
+CROSS JOIN LATERAL (
+    SELECT count(*)::int AS total, count(*) FILTER (WHERE s.category = 'done')::int AS completed,
+        COALESCE(bool_or(w.assignee_id = $1::uuid), false) AS mine
+    FROM work_items w JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    WHERE w.workspace_id = c.workspace_id AND w.project_id = c.project_id AND w.cycle_id = c.id AND w.archived_at IS NULL) i
+WHERE c.workspace_id = $2 AND c.completed_at IS NULL AND c.starts_on <= $3::date AND p.archived_at IS NULL
+  AND ($4::boolean OR p.id = ANY ($5::uuid[])) AND i.mine
+ORDER BY c.ends_on, c.id
+LIMIT 20
+`
+
+type ListYourCyclesParams struct {
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+	Today       pgtype.Date
+	AllProjects bool
+	Projects    []uuid.UUID
+}
+
+type ListYourCyclesRow struct {
+	ID          uuid.UUID
+	Name        string
+	EndsOn      pgtype.Date
+	ProjectID   uuid.UUID
+	Identifier  string
+	ProjectName string
+	Total       int32
+	Completed   int32
+}
+
+// The active cycles in which someone has work items, those that end first at the top, with
+// the progress of the whole cycle.
+func (q *Queries) ListYourCycles(ctx context.Context, arg ListYourCyclesParams) ([]ListYourCyclesRow, error) {
+	rows, err := q.db.Query(ctx, listYourCycles,
+		arg.UserID,
+		arg.WorkspaceID,
+		arg.Today,
+		arg.AllProjects,
+		arg.Projects,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListYourCyclesRow
+	for rows.Next() {
+		var i ListYourCyclesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.EndsOn,
+			&i.ProjectID,
+			&i.Identifier,
+			&i.ProjectName,
+			&i.Total,
+			&i.Completed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listYourWork = `-- name: ListYourWork :many
+WITH mine AS (
+    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.project_id, a.status_id, a.due_date, a.archived_at FROM work_items a
+    WHERE $1::text = 'assigned' AND a.workspace_id = $2 AND a.assignee_id = $3::uuid
+    UNION ALL
+    SELECT c.id, c.created_at, c.project_id, c.status_id, c.due_date, c.archived_at FROM work_items c
+    WHERE $1::text = 'created' AND c.workspace_id = $2 AND c.created_by = $3::uuid
+    UNION ALL
+    SELECT w.id, f.created_at, w.project_id, w.status_id, w.due_date, w.archived_at
+    FROM subscriptions f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
+    WHERE $1::text = 'subscribed' AND f.workspace_id = $2 AND f.user_id = $3::uuid AND f.state = 'followed'
+    UNION ALL
+    SELECT w.id, y.since, w.project_id, w.status_id, w.due_date, w.archived_at FROM (SELECT i.id, min(i.since) AS since FROM (
+        SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since FROM work_items a WHERE a.workspace_id = $2 AND a.assignee_id = $3::uuid
+        UNION ALL
+        SELECT c.id, c.created_at FROM work_items c WHERE c.workspace_id = $2 AND c.created_by = $3::uuid
+        UNION ALL
+        SELECT k.work_item_id, k.created_at FROM work_item_comments k WHERE k.workspace_id = $2 AND k.created_by = $3::uuid) i
+    WHERE $1::text = 'subscribed' AND NOT EXISTS (
+        SELECT FROM subscriptions f WHERE f.workspace_id = $2 AND f.work_item_id = i.id AND f.user_id = $3::uuid)
+      -- Only to be fast: few began lately, and who began before is not looked for among all.
+      AND ($4::timestamptz IS NULL OR i.since >= $4::timestamptz AND NOT EXISTS (
+        SELECT FROM work_items b WHERE b.workspace_id = $2 AND b.id = i.id AND (b.created_by = $3::uuid AND b.created_at < $4::timestamptz
+            OR b.assignee_id = $3::uuid AND COALESCE(b.assigned_at, b.created_at) < $4::timestamptz)) AND NOT EXISTS (
+        SELECT FROM work_item_comments b WHERE b.workspace_id = $2 AND b.work_item_id = i.id AND b.created_by = $3::uuid
+            AND b.created_at < $4::timestamptz))
+    GROUP BY i.id) y JOIN work_items w ON w.workspace_id = $2 AND w.id = y.id
+), found AS (
+    SELECT m.id, m.since, s.category, m.due_date, CASE WHEN s.category = 'done' THEN 'completed' WHEN m.due_date IS NULL THEN 'none'
+        WHEN m.due_date < $5::date THEN 'overdue' WHEN m.due_date = $5::date THEN 'today'
+        WHEN m.due_date <= $6::date THEN 'this_week' ELSE 'later' END AS due
+    FROM mine m
+    JOIN projects p ON p.workspace_id = $2 AND p.id = m.project_id
+    JOIN project_statuses s ON s.workspace_id = $2 AND s.id = m.status_id
+    WHERE m.archived_at IS NULL AND p.archived_at IS NULL AND ($7::boolean OR p.id = ANY ($8::uuid[]))
+      AND ($4::timestamptz IS NULL OR m.since >= $4::timestamptz)
+      AND ($9::text = '' OR s.category = $9::text)
+      AND ($10::boolean OR s.category <> 'done')
+), placed AS (
+    SELECT f.id, f.due, (CASE f.due WHEN 'completed' THEN 2000000000000000000 - extract(epoch FROM w.updated_at) * 1000000
+            WHEN 'none' THEN 1000000000000000000 ELSE (w.due_date - DATE '2000-01-01')::bigint * 10 END
+        + CASE f.due WHEN 'completed' THEN 0 ELSE array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority) END)::bigint AS number_key
+    FROM found f JOIN work_items w ON w.workspace_id = $2 AND w.id = f.id
+    WHERE $11::text = '' OR f.due = $11::text
+), page AS (
+    SELECT n.id, n.due, n.number_key FROM placed n
+    WHERE NOT $12::boolean OR (n.number_key, n.id) > ($13::bigint, $14::uuid)
+    ORDER BY n.number_key, n.id
+    LIMIT $15::int
+)
+SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
+    w.created_at, w.updated_at, n.number_key, n.due::text AS due, COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
+    p.id AS project_id, p.identifier, p.name AS project_name, s.name AS status_name, s.category, s.color,
+    ARRAY(SELECT l.label_id FROM work_item_labels l
+        WHERE l.workspace_id = $2 AND l.work_item_id = w.id ORDER BY l.label_id)::uuid[] AS label_ids,
+    (SELECT count(*) FROM work_item_comments k WHERE k.workspace_id = $2 AND k.work_item_id = w.id)::int AS comment_count,
+    (SELECT count(*) FROM work_items t WHERE t.workspace_id = $2 AND t.project_id = w.project_id AND t.parent_id = w.id
+        AND t.archived_at IS NULL)::int AS sub_task_count,
+    (SELECT count(*) FROM work_items t JOIN project_statuses ts ON ts.workspace_id = t.workspace_id AND ts.id = t.status_id
+        WHERE t.workspace_id = $2 AND t.project_id = w.project_id AND t.parent_id = w.id
+        AND t.archived_at IS NULL AND ts.category = 'done')::int AS done_sub_task_count
+FROM page n
+JOIN work_items w ON w.workspace_id = $2 AND w.id = n.id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN users a ON a.id = w.assignee_id LEFT JOIN users c ON c.id = w.created_by
+ORDER BY n.number_key, n.id
+`
+
+type ListYourWorkParams struct {
+	List        string
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Since       *time.Time
+	Today       pgtype.Date
+	WeekEnd     pgtype.Date
+	AllProjects bool
+	Projects    []uuid.UUID
+	Category    string
+	Completed   bool
+	Due         string
+	HasCursor   bool
+	AfterNumber int64
+	AfterID     uuid.UUID
+	MaxRows     int32
+}
+
+type ListYourWorkRow struct {
+	ID               uuid.UUID
+	Number           int32
+	Title            string
+	StatusID         uuid.UUID
+	Priority         string
+	AssigneeID       *uuid.UUID
+	AssigneeText     *string
+	DueDate          *time.Time
+	Estimate         *int32
+	ParentID         *uuid.UUID
+	CycleID          *uuid.UUID
+	CreatedBy        *uuid.UUID
+	Version          int32
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	NumberKey        int64
+	Due              string
+	AssigneeName     string
+	CreatorName      string
+	ProjectID        uuid.UUID
+	Identifier       string
+	ProjectName      string
+	StatusName       string
+	Category         string
+	Color            string
+	LabelIds         []uuid.UUID
+	CommentCount     int32
+	SubTaskCount     int32
+	DoneSubTaskCount int32
+}
+
+// One page of the work items of one person in all projects that they see: those they have, those
+// they created, or those they follow. A row in subscriptions says who follows one; without a
+// row it is everyone involved, as in the module notify. The groups come one after the other. In
+// each the most urgent ones are first, and of the completed ones those that changed last.
+func (q *Queries) ListYourWork(ctx context.Context, arg ListYourWorkParams) ([]ListYourWorkRow, error) {
+	rows, err := q.db.Query(ctx, listYourWork,
+		arg.List,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Since,
+		arg.Today,
+		arg.WeekEnd,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Category,
+		arg.Completed,
+		arg.Due,
+		arg.HasCursor,
+		arg.AfterNumber,
+		arg.AfterID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListYourWorkRow
+	for rows.Next() {
+		var i ListYourWorkRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.StatusID,
+			&i.Priority,
+			&i.AssigneeID,
+			&i.AssigneeText,
+			&i.DueDate,
+			&i.Estimate,
+			&i.ParentID,
+			&i.CycleID,
+			&i.CreatedBy,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.NumberKey,
+			&i.Due,
+			&i.AssigneeName,
+			&i.CreatorName,
+			&i.ProjectID,
+			&i.Identifier,
+			&i.ProjectName,
+			&i.StatusName,
+			&i.Category,
+			&i.Color,
+			&i.LabelIds,
+			&i.CommentCount,
+			&i.SubTaskCount,
+			&i.DoneSubTaskCount,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2878,6 +3567,18 @@ func (q *Queries) PlaceWorkItem(ctx context.Context, arg PlaceWorkItemParams) (P
 		&i.Total,
 	)
 	return i, err
+}
+
+const planForValues = `-- name: PlanForValues :exec
+SELECT set_config('plan_cache_mode', 'force_custom_plan', true), set_config('max_parallel_workers_per_gather', '0', true)
+`
+
+// For the rest of the transaction, PostgreSQL plans each query for its values. A plan for any values
+// cannot know which list someone wants, or how few projects they see, and reads whole tables. It also
+// uses one process for each query: the queries are short, and many people send them at the same time.
+func (q *Queries) PlanForValues(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, planForValues)
+	return err
 }
 
 const searchWorkItems = `-- name: SearchWorkItems :many

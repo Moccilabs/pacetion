@@ -49,13 +49,16 @@ DELETE FROM notifications WHERE workspace_id = @workspace_id AND read_at IS NOT 
 
 -- name: FollowItem :exec
 -- For people who did not choose it themselves: it leaves alone what is there.
-INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state)
-SELECT @workspace_id, @work_item_id, u.id, 'followed' FROM unnest(sqlc.arg(user_ids)::uuid[]) AS u (id) ORDER BY u.id
+INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state, created_at)
+SELECT @workspace_id, @work_item_id, u.id, 'followed', (sqlc.arg(since)::timestamptz[])[u.n]
+FROM unnest(sqlc.arg(user_ids)::uuid[]) WITH ORDINALITY AS u (id, n) ORDER BY u.id
 ON CONFLICT DO NOTHING;
 
 -- name: ChooseSubscription :exec
+-- Whoever follows again after a while begins anew.
 INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state) VALUES (@workspace_id, @work_item_id, @user_id, @state)
-ON CONFLICT (workspace_id, work_item_id, user_id) DO UPDATE SET state = excluded.state;
+ON CONFLICT (workspace_id, work_item_id, user_id) DO UPDATE SET state = excluded.state,
+    created_at = CASE WHEN subscriptions.state = 'muted' AND excluded.state = 'followed' THEN now() ELSE subscriptions.created_at END;
 
 -- name: GetSubscription :one
 SELECT state FROM subscriptions WHERE workspace_id = @workspace_id AND work_item_id = @work_item_id AND user_id = @user_id;

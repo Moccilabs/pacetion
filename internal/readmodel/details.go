@@ -74,7 +74,7 @@ type workItemRefBody struct {
 }
 
 type workItemDetailsBody struct {
-	WorkItem   listedWorkItemBody `json:"work_item"`
+	WorkItem   ListedWorkItemBody `json:"work_item"`
 	Project    itemProjectBody    `json:"project"`
 	Parent     *workItemRefBody   `json:"parent,omitempty" doc:"The work item that this one is a sub-task of. Missing while that one is archived."`
 	ArchivedAt *time.Time         `json:"archived_at,omitempty" doc:"Set while it is archived. Then nobody can change it, and those who may archive it can restore it."`
@@ -357,6 +357,8 @@ type fieldChangeBody struct {
 	Field string   `json:"field" enum:"title,status,priority,assignee,labels,due_date,estimate,parent,cycle"`
 	From  []string `json:"from" nullable:"false" doc:"The value before, with the names from then. Empty for none, several for labels."`
 	To    []string `json:"to" nullable:"false" doc:"The value after."`
+	// People may have the same name.
+	ToUserID *uuid.UUID `json:"to_user_id,omitempty" doc:"Only for assignee: the ID of the person in to. Missing for none."`
 }
 
 type namedWorkItemBody struct {
@@ -437,8 +439,34 @@ type storedChange struct {
 	NewName json.RawMessage `json:"new_name"`
 }
 
-// describe turns rows into what people read.
+// describe turns the rows of one work item into what people read.
 func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item store.FindWorkItemRow, rows []store.ListActivityRow) ([]activityBody, error) {
+	entries, mentions, err := explain(ctx, q, actor, rows)
+	if err != nil {
+		return nil, err
+	}
+	var comments []uuid.UUID
+	for _, row := range rows {
+		if row.Type == "comment" {
+			comments = append(comments, row.ID)
+		}
+	}
+	files, err := listCommentFiles(ctx, q, actor, item, comments)
+	if err != nil {
+		return nil, err
+	}
+	for n, row := range rows {
+		if row.Type == "comment" {
+			entries[n].Comment = toActivityComment(actor, item, row, entries[n].Actor, filled(mentions[row.ID]))
+			entries[n].Comment.Attachments = filled(files[row.ID])
+		}
+	}
+	return entries, nil
+}
+
+// explain turns rows into what people read, apart from the comments: of these it returns whom
+// they mention.
+func explain(ctx context.Context, q *store.Queries, actor authz.Actor, rows []store.ListActivityRow) ([]activityBody, map[uuid.UUID][]personBody, error) {
 	changes := make([]map[string]storedChange, len(rows))
 	var comments, named, items []uuid.UUID
 	for n, row := range rows {
@@ -447,7 +475,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 			continue
 		}
 		if err := json.Unmarshal(row.Changes, &changes[n]); err != nil {
-			return nil, fmt.Errorf("read the changes of event %s: %w", row.ID, err)
+			return nil, nil, fmt.Errorf("read the changes of event %s: %w", row.ID, err)
 		}
 		for field, change := range changes[n] {
 			switch field {
@@ -461,18 +489,14 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 	mentions := map[uuid.UUID][]personBody{}
 	people, err := q.ListCommentMentions(ctx, store.ListCommentMentionsParams{WorkspaceID: actor.WorkspaceID, CommentIds: filled(comments)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, person := range people {
 		mentions[person.CommentID] = append(mentions[person.CommentID], personBody{UserID: person.UserID, Name: person.Name})
 	}
-	files, err := listCommentFiles(ctx, q, actor, item, comments)
-	if err != nil {
-		return nil, err
-	}
 	found, err := q.ListNames(ctx, store.ListNamesParams{WorkspaceID: actor.WorkspaceID, Ids: filled(named)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	names := make(map[uuid.UUID]string, len(found))
 	for _, row := range found {
@@ -480,7 +504,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 	}
 	refs, err := listRefs(ctx, q, actor, items)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	entries := make([]activityBody, len(rows))
@@ -491,8 +515,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 		}
 		switch row.Type {
 		case "comment":
-			entry.Comment = toActivityComment(actor, item, row, entry.Actor, filled(mentions[row.ID]))
-			entry.Comment.Attachments = filled(files[row.ID])
+			// Whoever needs the text adds it.
 		case string(event.WorkItemUpdated):
 			entry.Changes = fieldChanges(changes[n], names, refs)
 		case string(event.AttachmentAdded), string(event.AttachmentRemoved):
@@ -510,7 +533,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 		}
 		entries[n] = entry
 	}
-	return entries, nil
+	return entries, mentions, nil
 }
 
 func toActivityComment(actor authz.Actor, item store.FindWorkItemRow, row store.ListActivityRow, author *personBody, mentions []personBody) *activityCommentBody {
@@ -615,7 +638,11 @@ func fieldChanges(changes map[string]storedChange, names map[uuid.UUID]string, r
 			list = append(list, fieldChangeBody{Field: "parent", From: parent(change.Old, change.OldName), To: parent(change.New, change.NewName)})
 		case "assignee_id":
 			before := append(texts(changes["assignee_text"].Old), called(changes["assignee_id"].Old, changes["assignee_id"].OldName)...)
-			list = append(list, fieldChangeBody{Field: "assignee", From: before, To: called(changes["assignee_id"].New, changes["assignee_id"].NewName)})
+			assigned := fieldChangeBody{Field: "assignee", From: before, To: called(changes["assignee_id"].New, changes["assignee_id"].NewName)}
+			for _, id := range ids(changes["assignee_id"].New) {
+				assigned.ToUserID = &id
+			}
+			list = append(list, assigned)
 		}
 	}
 	return list

@@ -286,6 +286,72 @@ export const subscriptionQuery = (slug: string, item: string) =>
     queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/subscription", { params: { path: { slug, item } }, signal })).data!,
   });
 
+/** What the home page says about the user and their team. */
+export const homeKey = (slug: string, ...part: string[]) => ["workspaces", "home", slug, ...part];
+
+/** Days are those where this browser is, unless the user has chosen a timezone. */
+const here = () => ({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+
+export type Period = NonNullable<NonNullable<operations["get-home"]["parameters"]["query"]>["within"]>;
+
+export const homeQuery = (slug: string, within: Period) =>
+  queryOptions({
+    queryKey: homeKey(slug, "numbers", within),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/home", { params: { path: { slug }, query: { within, ...here() } }, signal })).data!,
+  });
+
+/** Without a project, it is about the one in which the user has the most work items. */
+export const teamQuery = (slug: string, within: Period, project: string) =>
+  queryOptions({
+    queryKey: homeKey(slug, "team", within, project),
+    queryFn: async ({ signal }) => {
+      const query = { within, ...(project && { project }), ...here() };
+      return (await api.GET("/api/v1/workspaces/{slug}/home/team", { params: { path: { slug }, query }, signal })).data!;
+    },
+  });
+
+export type LatestFilter = "all" | "mentions" | "comments";
+
+/** What happened to work items in all projects, the latest first. */
+export const latestActivityQuery = (slug: string, show: LatestFilter, limit: number) =>
+  infiniteQueryOptions({
+    queryKey: homeKey(slug, "activity", show, String(limit)),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { show, limit, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/home/activity", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** The work items of the user in all projects. */
+export const yourWorkKey = (slug: string, ...part: string[]) => ["workspaces", "your-work", slug, ...part];
+
+export type YourWorkFilters = Omit<NonNullable<operations["list-your-work-groups"]["parameters"]["query"]>, "timezone">;
+
+export const yourWorkGroupsQuery = (slug: string, filters: YourWorkFilters) =>
+  queryOptions({
+    queryKey: [...yourWorkKey(slug, "groups"), filters],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/your-work/groups", { params: { path: { slug }, query: { ...filters, ...here() } }, signal })).data!,
+  });
+
+/** What the user still has to do. Every page shows how much that is. */
+export const openWork: YourWorkFilters = { list: "assigned", completed: false };
+
+export const yourWorkQuery = (slug: string, filters: YourWorkFilters, limit: number) =>
+  infiniteQueryOptions({
+    queryKey: [...yourWorkKey(slug, "list"), filters],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { ...filters, ...here(), limit, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/your-work", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All projects that the user sees, for choosing one. */
+export const useAllProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug)));
+
 /** The projects that the user may import into. */
 export const useOwnProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug, { manage: true })));
 

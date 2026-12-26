@@ -567,12 +567,12 @@ func TestInboxesAreLive(t *testing.T) {
 		wantNext(t, live, "inbox.changed")
 	}
 	tm.jon.put(itemPath(item)+"/subscription", object{"following": false}).want(t, http.StatusOK, "")
-	wantNext(t, live, "inbox.changed")
+	wantNext(t, live, "subscription.changed")
 	if got, m := next(others); got != "nothing" {
 		t.Errorf("someone else learns of %s %s", got, m.raw)
 	}
-	if n := tm.count(t, "SELECT count(*) FROM events WHERE type LIKE 'inbox%'"); n != 0 {
-		t.Errorf("%d events about an inbox", n)
+	if n := tm.count(t, "SELECT count(*) FROM events WHERE type LIKE 'inbox%' OR type LIKE 'subscription%'"); n != 0 {
+		t.Errorf("%d events about what is private", n)
 	}
 }
 

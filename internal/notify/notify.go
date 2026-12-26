@@ -153,8 +153,8 @@ func (s *Service) follows(ctx context.Context, actor authz.Actor, ref string) (f
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		people, _, err := s.involved.Involved(ctx, tx, actor.WorkspaceID, id)
-		following = slices.Contains(people, actor.UserID)
+		since, _, err := s.involved.Involved(ctx, tx, actor.WorkspaceID, id)
+		_, following = since[actor.UserID]
 		return err
 	})
 	return following, err
@@ -175,6 +175,6 @@ func (s *Service) follow(ctx context.Context, actor authz.Actor, ref string, fol
 		}); err != nil {
 			return err
 		}
-		return event.AnnounceInboxChanged(ctx, tx, actor.WorkspaceID, actor.UserID)
+		return event.AnnounceSubscriptionChanged(ctx, tx, actor.WorkspaceID, actor.UserID)
 	})
 }

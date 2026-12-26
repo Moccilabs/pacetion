@@ -1,9 +1,10 @@
-import { type KeyboardEvent, type ReactNode, useId } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { Icon, type IconSvgElement } from "./icon";
 
 type TabsProps<Id extends string> = {
   label: string;
-  /** `short` is what a phone shows instead of the label. */
-  tabs: { id: Id; label: string; short?: string; count?: number | undefined }[];
+  /** `short` is what a phone shows instead of the label, and `phoneCount` what it shows behind it. */
+  tabs: { id: Id; label: string; short?: string; count?: number | undefined; icon?: IconSvgElement; phoneCount?: number | undefined }[];
   active: Id;
   onChange: (id: Id) => void;
   /** Without space around the content, for rows that go from one side to the other. */
@@ -12,12 +13,20 @@ type TabsProps<Id extends string> = {
   slim?: boolean;
   /** Lined up with the header of a page about a project, instead of one with a large title. */
   inPage?: boolean;
+  /** With more space above and between them, for the main tabs of a page. */
+  tall?: boolean;
   /** The content of the active tab. */
   children: ReactNode;
 };
 
-export function Tabs<Id extends string>({ label, tabs, active, onChange, flush = false, slim = false, inPage = false, children }: TabsProps<Id>) {
+export function Tabs<Id extends string>({ label, tabs, active, onChange, flush = false, slim = false, inPage = false, tall = false, children }: TabsProps<Id>) {
   const prefix = useId();
+  const list = useRef<HTMLDivElement>(null);
+  // On a phone, not all tabs have room. The active one is always in sight.
+  useEffect(() => {
+    const tab = document.getElementById(`${prefix}-${active}`);
+    if (list.current && tab) list.current.scrollLeft = tab.offsetLeft - (list.current.clientWidth - tab.offsetWidth) / 2;
+  }, [prefix, active]);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
     if (!step) return;
@@ -28,11 +37,12 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, flush =
   return (
     <>
       <div
+        ref={list}
         role="tablist"
         tabIndex={-1}
         aria-label={label}
         onKeyDown={move}
-        className={`flex shrink-0 overflow-x-auto border-b border-border ${slim ? "gap-5 px-5" : flush ? "gap-5 px-4 md:px-6" : inPage ? "gap-6 px-4 pt-1 md:px-6" : "gap-6 px-4 pt-3 lg:px-10"}`}
+        className={`relative flex shrink-0 overflow-x-auto border-b border-border ${slim ? "gap-5 px-5" : tall ? "gap-5 px-4 md:h-14 md:items-end md:gap-7 md:px-6" : flush ? "gap-5 px-4 md:px-6" : inPage ? "gap-6 px-4 pt-1 md:px-6" : "gap-6 px-4 pt-3 lg:px-10"}`}
       >
         {tabs.map((tab) => {
           const selected = tab.id === active;
@@ -51,6 +61,7 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, flush =
                 selected ? "border-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
+              {tab.icon && <Icon icon={tab.icon} />}
               {tab.short ? (
                 <>
                   <span className="md:hidden">{tab.short}</span>
@@ -59,6 +70,7 @@ export function Tabs<Id extends string>({ label, tabs, active, onChange, flush =
               ) : (
                 tab.label
               )}
+              {tab.phoneCount !== undefined && <span className="-ml-1 md:hidden">· {tab.phoneCount}</span>}
               {tab.count !== undefined && (
                 <span className={slim ? "text-[12px] font-normal text-muted-foreground" : "flex h-[18px] items-center rounded-full bg-muted px-1.5 text-[11px] text-muted-foreground"}>{tab.count}</span>
               )}

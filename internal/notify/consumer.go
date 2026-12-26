@@ -37,9 +37,10 @@ type Projects interface {
 
 // Involvement is what this module needs to know about the people of a work item.
 type Involvement interface {
-	// Involved returns everyone who created a work item, has it, or has commented on it. ok is
-	// false when there is no such work item.
-	Involved(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID) (people []uuid.UUID, ok bool, err error)
+	// Involved returns everyone who created a work item, has it, or has commented on it, and since
+	// when. It also returns these former assignees, who may have nothing to do with it any more.
+	// ok is false when there is no such work item.
+	Involved(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID, former ...uuid.UUID) (since map[uuid.UUID]time.Time, ok bool, err error)
 }
 
 // Why somebody is notified. Nobody hears of one event twice: the first reason in this list counts.
@@ -83,6 +84,7 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 	reasons := map[uuid.UUID]string{} // of people who are meant themselves
 	news := ""                        // the reason of those who only follow
 	following := []uuid.UUID{e.ActorID}
+	var former []uuid.UUID
 	switch e.Type {
 	case event.WorkItemCreated, event.WorkItemUpdated:
 		assignee, assigned := e.Changes["assignee_id"]
@@ -96,7 +98,7 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 			return nil
 		}
 		// Changing a work item is no reason to follow it. Having had it is one.
-		following = slices.Concat(ids(assignee.Old), ids(assignee.New))
+		former, following = ids(assignee.Old), ids(assignee.New)
 	case event.CommentCreated, event.CommentUpdated:
 		mentioned := e.Changes["mentioned_ids"]
 		before := ids(mentioned.Old)
@@ -112,13 +114,23 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		return nil
 	}
 
-	involved, ok, err := c.items.Involved(ctx, tx, e.WorkspaceID, e.SubjectID)
+	since, ok, err := c.items.Involved(ctx, tx, e.WorkspaceID, e.SubjectID, former...)
 	if err != nil || !ok {
 		return err
 	}
+	for _, id := range following {
+		// Meanwhile somebody else may have the work item, or the comment is deleted.
+		if _, ok := since[id]; !ok && id != uuid.Nil {
+			since[id] = e.CreatedAt
+		}
+	}
+	// The row may come long after somebody began to follow, and numbers count from that day.
+	follow := store.FollowItemParams{WorkspaceID: e.WorkspaceID, WorkItemID: e.SubjectID}
+	for id, at := range since {
+		follow.UserIds, follow.Since = append(follow.UserIds, id), append(follow.Since, at)
+	}
 	q := store.New(tx)
-	following = slices.DeleteFunc(append(following, involved...), func(id uuid.UUID) bool { return id == uuid.Nil })
-	if err := q.FollowItem(ctx, store.FollowItemParams{WorkspaceID: e.WorkspaceID, WorkItemID: e.SubjectID, UserIds: following}); err != nil {
+	if err := q.FollowItem(ctx, follow); err != nil {
 		return err
 	}
 	if news != "" {

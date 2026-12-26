@@ -37,6 +37,13 @@ export type Person = components["schemas"]["PersonBody"];
 /** What tells the user that somebody else did something. */
 export type Notification = components["schemas"]["NotificationBody"];
 export type InboxCounts = components["schemas"]["InboxCountsBody"];
+export type Home = components["schemas"]["HomeBody"];
+export type TeamPerformance = components["schemas"]["TeamPerformanceBody"];
+/** Something that happened to a work item in any project. */
+export type LatestActivity = components["schemas"]["LatestActivityBody"];
+/** A work item in a list that covers all projects. */
+export type YourWorkItem = components["schemas"]["YourWorkItemBody"];
+export type YourWorkGroup = components["schemas"]["YourWorkGroupBody"];
 export type Import = components["schemas"]["ImportBody"];
 export type ImportMapping = components["schemas"]["ImportMappingBody"];
 export type ListedImport = components["schemas"]["ListedImportBody"];

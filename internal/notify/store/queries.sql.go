@@ -14,7 +14,8 @@ import (
 
 const chooseSubscription = `-- name: ChooseSubscription :exec
 INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state) VALUES ($1, $2, $3, $4)
-ON CONFLICT (workspace_id, work_item_id, user_id) DO UPDATE SET state = excluded.state
+ON CONFLICT (workspace_id, work_item_id, user_id) DO UPDATE SET state = excluded.state,
+    created_at = CASE WHEN subscriptions.state = 'muted' AND excluded.state = 'followed' THEN now() ELSE subscriptions.created_at END
 `
 
 type ChooseSubscriptionParams struct {
@@ -24,6 +25,7 @@ type ChooseSubscriptionParams struct {
 	State       string
 }
 
+// Whoever follows again after a while begins anew.
 func (q *Queries) ChooseSubscription(ctx context.Context, arg ChooseSubscriptionParams) error {
 	_, err := q.db.Exec(ctx, chooseSubscription,
 		arg.WorkspaceID,
@@ -86,20 +88,27 @@ func (q *Queries) DeleteOldNotifications(ctx context.Context, arg DeleteOldNotif
 }
 
 const followItem = `-- name: FollowItem :exec
-INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state)
-SELECT $1, $2, u.id, 'followed' FROM unnest($3::uuid[]) AS u (id) ORDER BY u.id
+INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state, created_at)
+SELECT $1, $2, u.id, 'followed', ($3::timestamptz[])[u.n]
+FROM unnest($4::uuid[]) WITH ORDINALITY AS u (id, n) ORDER BY u.id
 ON CONFLICT DO NOTHING
 `
 
 type FollowItemParams struct {
 	WorkspaceID uuid.UUID
 	WorkItemID  uuid.UUID
+	Since       []time.Time
 	UserIds     []uuid.UUID
 }
 
 // For people who did not choose it themselves: it leaves alone what is there.
 func (q *Queries) FollowItem(ctx context.Context, arg FollowItemParams) error {
-	_, err := q.db.Exec(ctx, followItem, arg.WorkspaceID, arg.WorkItemID, arg.UserIds)
+	_, err := q.db.Exec(ctx, followItem,
+		arg.WorkspaceID,
+		arg.WorkItemID,
+		arg.Since,
+		arg.UserIds,
+	)
 	return err
 }
 

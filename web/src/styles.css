@@ -266,6 +266,19 @@
   background-size: 8px 8px;
 }
 
+/* What is left of a bar. */
+@utility bg-hatch {
+  background-image: repeating-linear-gradient(-45deg, var(--border) 0 1px, transparent 1px 6px);
+}
+
+@utility bg-ticks {
+  background-image: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 4px);
+}
+
+@utility bg-cycle {
+  background-image: linear-gradient(90deg, var(--tile-pink-from), var(--tile-violet-to), var(--tile-indigo-from));
+}
+
 @utility text-fade {
   background: linear-gradient(180deg, var(--foreground) 20%, var(--ring) 100%) text;
   color: transparent;
