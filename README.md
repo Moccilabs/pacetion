@@ -324,7 +324,8 @@ The background jobs delete demos one after the other, so visitors do not notice 
 | `PACETION_INTERNAL_SECRET` | migrate, app, collab | Optional: with it the app and `collab` know each other, at least 32 characters. Without it, `migrate` makes one |
 | `PACETION_INTERNAL_SECRET_FILE` | migrate, app, collab | Optional, default `/run/pacetion/internal-secret`: where the secret is that `migrate` makes |
 | `PACETION_COLLAB_URL` | app | Address of the service for [pages](#pages), in Compose `http://collab:8081`. Without it, pages can only be read |
-| `PACETION_INTERNAL_LISTEN_ADDR` | app | Optional, default `:8090`: where the app answers `collab`, and nobody else |
+| `PACETION_INTERNAL_LISTEN_ADDR` | app | Optional, default `:8090`: where the app answers `collab`, and nobody else. With `PACETION_METRICS`, whoever collects the numbers, too |
+| `PACETION_METRICS` | app | Optional, default `false`: `true` adds `/metrics` for Prometheus at `PACETION_INTERNAL_LISTEN_ADDR`. Not passed on by `compose.yaml`. The [cloud](docs/cloud.md#metrics-and-alarms) has it on |
 | `PACETION_APP_INTERNAL_URL` | collab | Optional, default `http://app:8090` |
 | `PACETION_COLLAB_LISTEN_ADDR` | collab | Optional, default `:8081` |
 | `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
@@ -351,13 +352,14 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 
 | Command | What it does |
 |---|---|
-| `pacetion migrate` | Updates the database schema and the limited role, then exits. Before it changes an existing schema, it makes a backup, and it puts the database back after a failure |
+| `pacetion migrate` | Updates the database schema and the limited role, then exits. Before it changes an existing schema, it makes a backup, and it puts the database back after a failure. `-restore-point` is for the [cloud](docs/cloud.md#upgrade): it marks the moment in the archive of PostgreSQL instead. `-trial-copy` is for a restored copy that you only try out: it makes no backup at all |
 | `pacetion serve` | Serves the web app and API, and runs background jobs. `-worker=false` leaves the jobs to `worker` |
 | `pacetion worker` | Runs background jobs only |
 | `pacetion backup` | Writes one backup. `-every 24h -keep 7` repeats it and keeps the newest files |
 | `pacetion restore <file>` | Puts a backup into an empty installation. `-replace` gives up what is in the installation now. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
 | `pacetion reset-password <email>` | Prints a link with which this user can choose a new password. It works once, for 1 hour. Use it when someone forgot their password and the installation sends no email |
 | `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
+| `pacetion missing-files` | After a restore: lists the uploaded files whose content is not on the disk or in the bucket, without their names. The exit code is 1 if there are any |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
 | `pacetion active-members` | Prints how many members were active last week, for each workspace and in total. `-week 2026-12-14` takes the week with this day. Someone is active who created, changed or commented on a work item. Guests are left out |
 | `pacetion unread-notifications` | Prints how many notifications in the inbox, reminders included, were still unread after 7 days, for each workspace and in total. It counts what came between 180 and 7 days ago, without those that somebody only gets by email, and without what nobody can open: notifications of archived projects, and of projects that the member may not see any more |
@@ -387,10 +389,11 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 | Command | What it does |
 |---|---|
 | `make setup` | Installs the npm packages |
-| `make check` | Runs all checks and tests except those of the five commands below. It starts a PostgreSQL container for tests on port 55632 |
+| `make check` | Runs all checks and tests except those of the six commands below. It starts a PostgreSQL container for tests on port 55632 |
 | `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk. A fake GitHub sends webhooks, and a fake Slack takes messages. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
+| `make e2e-recovery` | Kills PostgreSQL of the [cloud](docs/cloud.md) while people write, restores it from a second provider, and prints what was lost and how long it took. Also an upgrade that fails there, and the metrics with their alarms. Takes about 20 minutes |
 | `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
 | `make load` | Measures how fast 50 people can read 100,000 work items. See [Load test](#load-test) |
 | `make generate` | Updates the SQL code, `openapi.yaml`, `ee/openapi.yaml` and the TypeScript types. Run it after changing queries or API operations |
@@ -410,9 +413,10 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 | `cmd/pacetion` | Commands, and the wiring between modules |
 | `cmd/loadtest` | The people of the [load test](#load-test) |
 | `cmd/fake-github`, `cmd/fake-slack` | Act as GitHub and Slack in `make e2e` |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, numbers for alarms (`metrics`), requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/identity/clerk` | [Cloud mode](docs/cloud.md): proofs and reports of Clerk, what is turned off. `cmd/fake-clerk` takes the place of Clerk in the tests |
+| `deploy/cloud` | What runs the [cloud](docs/cloud.md): Compose file, backup, restore, upgrade, example alarms |
 | `internal/integration` | Import, export and connections with other services: `connection` keeps them and their secrets, `github` and `slack` use it |
 | `internal/demo` | The [public demo](#public-demo): examples, limits, what is turned off, deletion |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |

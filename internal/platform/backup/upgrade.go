@@ -30,9 +30,17 @@ type Installation struct {
 	SecretKey   string
 	BackupDir   string
 	Log         *slog.Logger
+	// RestorePoint is for a PostgreSQL that archives its write-ahead log, as in the cloud. Then
+	// Upgrade makes no backup and puts nothing back: it marks the moment before the first migration
+	// in the log, and whoever runs it goes back there.
+	RestorePoint bool
+	// TrialCopy is for a restored copy of the database that somebody only tries out. Upgrade then
+	// changes it without any way back, because the backup that it came from is the way back.
+	TrialCopy bool
 
 	migrations fs.FS                                  // other migrations, in tests
 	freeSpace  func(dir string) (free int64, ok bool) // another disk, in tests
+	archive    archive                                // another archive, in tests
 }
 
 // Upgrade is the command `migrate`: it updates the schema and prepares the limited role.
@@ -75,8 +83,7 @@ func Upgrade(ctx context.Context, in Installation) error {
 			return err
 		} else if schema > latest {
 			return fmt.Errorf("the upgrade to a newer version was interrupted, so the database is between two versions (schema %d, this Pacetion knows %d). "+
-				"Nothing was changed. Run `pacetion migrate` of the newer version again, or go back with this version and "+
-				"`pacetion restore -replace %s`", schema, latest, unfinished[0])
+				"Nothing was changed. Run `pacetion migrate` of the newer version again, or go back with this version and %s", schema, latest, wayBack(unfinished[0]))
 		}
 	}
 	return in.upgrade(ctx, pool, app, schema, unfinished)
@@ -91,11 +98,14 @@ func (in Installation) upgrade(ctx context.Context, pool *pgxpool.Pool, app db.A
 	if err != nil {
 		return in.notStarted(ctx, pool, app, wasLocked, unfinished, err)
 	}
-	if !pending {
+	if !pending || in.TrialCopy {
 		return db.MigrateLocked(ctx, pool, in.migrations, app, in.Log)
 	}
 	if len(unfinished) > 0 {
 		in.Log.WarnContext(ctx, "an earlier upgrade was interrupted, continuing from where it stopped", "backups_from_before_it", unfinished)
+	}
+	if in.RestorePoint {
+		return in.upgradeWithRestorePoint(ctx, pool, app, wasLocked, unfinished)
 	}
 	pg, err := newClient(in.OwnerDatabaseURL)
 	if err != nil {
@@ -175,8 +185,7 @@ func (in Installation) notStarted(ctx context.Context, pool *pgxpool.Pool, app d
 	}
 	if wasLocked && len(unfinished) > 0 {
 		return fmt.Errorf("%w. The app stays disconnected, because an earlier upgrade was interrupted and the database may be between two versions. "+
-			"Solve this and run `pacetion migrate` again, or go back with `pacetion restore -replace` and the old version. "+
-			"The backup from before the upgrade is %s", cause, unfinished[0])
+			"Solve this and run `pacetion migrate` again, or go back with the old version and %s", cause, wayBack(unfinished[0]))
 	}
 	if _, err := pool.Exec(context.WithoutCancel(ctx), app.LetIn()); err != nil {
 		return fmt.Errorf("%w. No migration ran, but the app cannot connect until `pacetion migrate` runs again: %w", cause, err)

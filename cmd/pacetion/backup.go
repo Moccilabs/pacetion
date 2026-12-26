@@ -54,7 +54,12 @@ func runBackup(ctx context.Context, opts backupOptions, stdout io.Writer) error 
 	return nil
 }
 
-func runMigrate(ctx context.Context, stdout io.Writer) error {
+type migrateOptions struct {
+	restorePoint bool
+	trialCopy    bool
+}
+
+func runMigrate(ctx context.Context, opts migrateOptions, stdout io.Writer) error {
 	cfg, err := config.LoadMigrate()
 	if err != nil {
 		return err
@@ -62,6 +67,7 @@ func runMigrate(ctx context.Context, stdout io.Writer) error {
 	log := newLogger(stdout, cfg.LogLevel)
 	if err := backup.Upgrade(ctx, backup.Installation{
 		OwnerDatabaseURL: cfg.OwnerDatabaseURL, DatabaseURL: cfg.DatabaseURL, SecretKey: cfg.SecretKey, BackupDir: cfg.BackupDir, Log: log,
+		RestorePoint: opts.restorePoint, TrialCopy: opts.trialCopy,
 	}); err != nil || cfg.SecretFile == "" {
 		return err
 	}

@@ -239,6 +239,16 @@ func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, app AppRole) error {
 				return fmt.Errorf("grant access to role %s: %w", role, err)
 			}
 		}
+		// Only the scripts that make backups write here. Schemas from before the metrics do not have it.
+		var hasBackups bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass('public.backup_status') IS NOT NULL").Scan(&hasBackups); err != nil {
+			return fmt.Errorf("look for the table of backups: %w", err)
+		}
+		if hasBackups {
+			if _, err := tx.Exec(ctx, "REVOKE INSERT, UPDATE, DELETE ON backup_status FROM "+quoted); err != nil {
+				return fmt.Errorf("grant access to role %s: %w", role, err)
+			}
+		}
 		// Nobody else may call it. Schemas from before the search do not have it.
 		var search *string
 		if err := tx.QueryRow(ctx, "SELECT to_regprocedure('public.search_work_items(text, boolean, uuid[], int)')::text").Scan(&search); err != nil {

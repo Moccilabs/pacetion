@@ -27,14 +27,19 @@ const usage = `Usage: pacetion <command>
 Commands:
   serve [-worker=false]     serve the web app and API, and run background jobs
   worker                    run background jobs only
-  migrate                   prepare the database, then exit. Before an upgrade it makes a
-                            backup, and it puts the database back if the upgrade fails
+  migrate [-restore-point | -trial-copy]
+                            prepare the database, then exit. Before an upgrade it makes a
+                            backup, and it puts the database back if the upgrade fails.
+                            Both options are for the cloud, see docs/cloud.md: with the first
+                            it only marks the moment in the archive of PostgreSQL, and with
+                            the second a restored copy has no way back
   backup [-every 24h] [-keep 7]
                             write one backup, or one per interval and keep the newest
   restore [-replace] [-accept-other-key] <file>
                             put a backup into an empty installation, or replace this one
   reset-password <email>    print a link with which this user can choose a new password
   restore-workspace <slug>  bring back a workspace that was deleted in the last 90 days
+  missing-files             list the uploaded files whose content is gone, after a restore
   active-members [-week YYYY-MM-DD]
                             count who worked in a week, from Monday in UTC. The default is
                             the last full week; any day of another one chooses that
@@ -83,12 +88,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	var restoreOpts restoreOptions
 	onlyPaid := false
 	var week string
+	var migrate migrateOptions
 	switch args[0] {
 	case "serve":
 		flags.BoolVar(&withWorker, "worker", true, "also run background jobs")
 	case "backup":
 		flags.DurationVar(&backupOpts.every, "every", 0, "repeat after this time")
 		flags.IntVar(&backupOpts.keep, "keep", 7, "number of repeated backups to keep")
+	case "migrate":
+		flags.BoolVar(&migrate.restorePoint, "restore-point", false, "mark the moment in the archive instead of making a backup")
+		flags.BoolVar(&migrate.trialCopy, "trial-copy", false, "make no backup, because this database is only a restored copy to try out")
 	case "active-members":
 		flags.StringVar(&week, "week", "", "a day of the week to look at")
 	case "restore":
@@ -154,7 +163,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		return a.serve(ctx)
 	case "migrate":
-		return runMigrate(ctx, stdout)
+		return runMigrate(ctx, migrate, stdout)
 	case "backup":
 		return runBackup(ctx, backupOpts, stdout)
 	case "restore":
@@ -163,6 +172,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return resetPassword(ctx, flags.Arg(0), stdout, stderr)
 	case "restore-workspace":
 		return restoreWorkspace(ctx, flags.Arg(0), stdout, stderr)
+	case "missing-files":
+		return missingFiles(ctx, stdout, stderr)
 	case "active-members":
 		return activeMembers(ctx, monday, stdout, stderr)
 	case "unread-notifications":

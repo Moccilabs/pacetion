@@ -1,0 +1,61 @@
+# Whether the example alarms in deploy/cloud/alarms.yaml fire when they should. e2e/recovery.sh runs
+# this with promtool.
+rule_files:
+  - alarms.yaml
+evaluation_interval: 15s
+tests:
+  - name: a quiet day
+    interval: 1m
+    input_series:
+      - { series: 'up{job="pacetion"}', values: "1x120" }
+      - { series: "pacetion_database_up", values: "1x120" }
+      - { series: "pacetion_collab_up", values: "1x120" }
+      - { series: "pacetion_wal_archive_enabled", values: "1x120" }
+      - { series: "pacetion_wal_archive_lag_seconds", values: "0 60 15 75 30 0x115" }
+      - { series: "pacetion_wal_archive_waiting_bytes", values: "0 2e7 0x118" }
+      - { series: 'pacetion_backup_last_success_timestamp_seconds{part="database"}', values: "0x120" }
+      - { series: 'pacetion_backup_last_success_timestamp_seconds{part="files"}', values: "0+60x120" }
+      - { series: 'pacetion_http_requests_total{status="2xx"}', values: "0+600x120" }
+      - { series: 'pacetion_http_requests_total{status="5xx"}', values: "0+6x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="/api/v1/instance",le="0.2"}', values: "0+590x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="/api/v1/instance",le="0.5"}', values: "0+600x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="/api/v1/instance",le="+Inf"}', values: "0+600x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="other",le="0.5"}', values: "0x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="other",le="+Inf"}', values: "0+600x120" }
+      - { series: "pacetion_jobs_oldest_waiting_seconds", values: "2x120" }
+      - { series: 'pacetion_jobs{state="failed"}', values: "3x120" }
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 2h
+        exp_samples: []
+  - name: everything goes wrong
+    interval: 1m
+    input_series:
+      - { series: "pacetion_database_up", values: "1x59 0x60" }
+      - { series: "pacetion_collab_up", values: "0x120" }
+      - { series: "pacetion_wal_archive_enabled", values: "0x120" }
+      - { series: "pacetion_wal_archive_lag_seconds", values: "0+60x120" }
+      - { series: "pacetion_wal_archive_waiting_bytes", values: "0+1e8x120" }
+      - { series: 'pacetion_backup_last_success_timestamp_seconds{part="database"}', values: "-200000x120" }
+      - { series: 'pacetion_backup_last_success_timestamp_seconds{part="files"}', values: "0x120" }
+      - { series: 'pacetion_http_requests_total{status="2xx"}', values: "0+600x120" }
+      - { series: 'pacetion_http_requests_total{status="5xx"}', values: "0+60x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="/api/v1/instance",le="0.5"}', values: "0+500x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="/api/v1/instance",le="1"}', values: "0+600x120" }
+      - { series: 'pacetion_http_request_duration_seconds_bucket{method="GET",route="/api/v1/instance",le="+Inf"}', values: "0+600x120" }
+      - { series: "pacetion_jobs_oldest_waiting_seconds", values: "0+60x120" }
+      - { series: 'pacetion_jobs{state="failed"}', values: "0x100 1x20" }
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 2h
+        exp_samples:
+          - value: 11
+      # The lag passes 3 minutes in the 4th one. The alarm comes before 5 minutes are lost.
+      - expr: ALERTS{alertname="PacetionArchiveBehind", alertstate="firing"}
+        eval_time: 3m30s
+        exp_samples: []
+      - expr: ALERTS{alertname="PacetionArchiveBehind", alertstate="firing"}
+        eval_time: 4m45s
+        exp_samples:
+          - labels: ALERTS{alertname="PacetionArchiveBehind", alertstate="firing", severity="urgent"}
+            value: 1

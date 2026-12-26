@@ -195,3 +195,15 @@ jobs:
         with:
           name: e2e-storage
           path: e2e/test-results
+
+  # Kills PostgreSQL of the cloud while people write, restores it from a second provider, and fails
+  # when more than 5 minutes are lost. Also a failed upgrade in the cloud, metrics and alarms.
+  e2e-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make e2e-recovery

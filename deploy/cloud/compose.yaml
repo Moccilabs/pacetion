@@ -1,0 +1,206 @@
+# The cloud on one server: the same image as everywhere, with PostgreSQL that sends its write-ahead
+# log to a second provider all the time. docs/cloud.md says how to set it up and what to do when
+# something breaks. An installation for your own team needs ../../compose.yaml instead.
+name: pacetion-cloud
+
+x-backup: &backup-settings
+  POSTGRES_USER: pacetion_owner
+  POSTGRES_PASSWORD: ${PACETION_DB_OWNER_PASSWORD:?set it in .env, see docs/cloud.md}
+  POSTGRES_DB: pacetion
+  # "off" is for the monthly drill: a restored copy must not write into the backup of the real cloud.
+  PACETION_ARCHIVE_MODE: ${PACETION_ARCHIVE_MODE:-on}
+  PACETION_BACKUP_KEEP_DAYS: &keep-days ${PACETION_BACKUP_KEEP_DAYS:-14}
+  # pgBackRest reads its options from these, also when PostgreSQL starts it.
+  PGBACKREST_STANZA: pacetion
+  PGBACKREST_PG1_PATH: /var/lib/postgresql/18/docker
+  PGBACKREST_PG1_USER: pacetion_owner
+  PGBACKREST_PG1_DATABASE: pacetion
+  PGBACKREST_REPO1_TYPE: s3
+  PGBACKREST_REPO1_PATH: /database
+  PGBACKREST_REPO1_S3_ENDPOINT: ${PACETION_BACKUP_S3_ENDPOINT:?set it in .env, see docs/cloud.md}
+  PGBACKREST_REPO1_S3_REGION: ${PACETION_BACKUP_S3_REGION:-us-east-1}
+  PGBACKREST_REPO1_S3_BUCKET: ${PACETION_BACKUP_S3_BUCKET:?set it in .env, see docs/cloud.md}
+  PGBACKREST_REPO1_S3_KEY: ${PACETION_BACKUP_S3_ACCESS_KEY:?set it in .env, see docs/cloud.md}
+  PGBACKREST_REPO1_S3_KEY_SECRET: ${PACETION_BACKUP_S3_SECRET_KEY:?set it in .env, see docs/cloud.md}
+  PGBACKREST_REPO1_S3_URI_STYLE: path
+  # Everything is encrypted on this server, before it is sent.
+  PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+  PGBACKREST_REPO1_CIPHER_PASS: ${PACETION_BACKUP_KEY:?set it in .env, see docs/cloud.md}
+  PGBACKREST_REPO1_BUNDLE: "y"
+  PGBACKREST_REPO1_BLOCK: "y"
+  PGBACKREST_REPO1_RETENTION_FULL_TYPE: time
+  PGBACKREST_REPO1_RETENTION_FULL: *keep-days
+  PGBACKREST_COMPRESS_TYPE: zst
+  # Several segments at once, so that the log catches up after the bucket was away. There is no limit
+  # for what waits on the disk, because a limit would throw the log away: an alarm comes instead.
+  PGBACKREST_ARCHIVE_ASYNC: "y"
+  PGBACKREST_SPOOL_PATH: /var/spool/pgbackrest
+  PGBACKREST_PROCESS_MAX: ${PACETION_BACKUP_PROCESSES:-2}
+  PGBACKREST_START_FAST: "y"
+  PGBACKREST_LOG_LEVEL_FILE: "off"
+
+x-app: &app
+  image: &app-image ${PACETION_IMAGE:?set it in .env, see docs/cloud.md}
+  restart: unless-stopped
+  environment: &app-settings
+    PACETION_BASE_URL: ${PACETION_BASE_URL:?set it in .env, see docs/cloud.md}
+    PACETION_SECRET_KEY: ${PACETION_SECRET_KEY:?set it in .env, see docs/cloud.md}
+    PACETION_INTERNAL_SECRET: &internal-secret ${PACETION_INTERNAL_SECRET:?set it in .env, see docs/cloud.md}
+    PACETION_COLLAB_URL: http://collab:8081
+    PACETION_DATABASE_URL: &app-database postgres://pacetion_app:${PACETION_DB_APP_PASSWORD:?set it in .env, see docs/cloud.md}@postgres:5432/pacetion?sslmode=disable
+    PACETION_CLERK_PUBLISHABLE_KEY: ${PACETION_CLERK_PUBLISHABLE_KEY:-}
+    PACETION_CLERK_SECRET_KEY: ${PACETION_CLERK_SECRET_KEY:-}
+    PACETION_CLERK_WEBHOOK_SECRET: ${PACETION_CLERK_WEBHOOK_SECRET:-}
+    PACETION_SMTP_URL: ${PACETION_SMTP_URL:-}
+    PACETION_MAIL_FROM: ${PACETION_MAIL_FROM:-}
+    PACETION_MAX_FILE_MB: ${PACETION_MAX_FILE_MB:-}
+    # Files are never on the disk of this server in the cloud (AD-11).
+    PACETION_S3_ENDPOINT: ${PACETION_S3_ENDPOINT:?set it in .env, see docs/cloud.md}
+    PACETION_S3_REGION: ${PACETION_S3_REGION:-us-east-1}
+    PACETION_S3_BUCKET: ${PACETION_S3_BUCKET:?set it in .env, see docs/cloud.md}
+    PACETION_S3_ACCESS_KEY: ${PACETION_S3_ACCESS_KEY:?set it in .env, see docs/cloud.md}
+    PACETION_S3_SECRET_KEY: ${PACETION_S3_SECRET_KEY:?set it in .env, see docs/cloud.md}
+    # On port 8090, which nothing here publishes.
+    PACETION_METRICS: "true"
+    PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
+  volumes:
+    # Exports and imports, which both of them read. They are temporary and in no backup.
+    - data:/var/lib/pacetion
+  stop_grace_period: 30s
+
+services:
+  postgres:
+    image: &postgres-image ${PACETION_POSTGRES_IMAGE:-pacetion-postgres:local}
+    build: ./backup
+    restart: unless-stopped
+    init: true # for the processes that send the log
+    environment: *backup-settings
+    # A segment of the log is sent when it is full, and after a minute in any case.
+    command:
+      - postgres
+      - -carchive_mode=${PACETION_ARCHIVE_MODE:-on}
+      - -carchive_timeout=60
+      - -carchive_command=pgbackrest archive-push %p
+      - -cwal_compression=zstd
+    volumes:
+      - postgres:/var/lib/postgresql
+      - socket:/var/run/postgresql
+    # Longer than Docker waits for others: PostgreSQL sends the rest of its log before it stops.
+    stop_grace_period: 2m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pacetion_owner", "-d", "pacetion"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # Runs once before each start. Before it changes the schema, it marks this moment in the log, and
+  # ./upgrade.sh goes back there if a migration fails.
+  migrate:
+    image: *app-image
+    command: migrate -restore-point
+    environment:
+      PACETION_SECRET_KEY: ${PACETION_SECRET_KEY}
+      PACETION_INTERNAL_SECRET: *internal-secret
+      PACETION_OWNER_DATABASE_URL: postgres://pacetion_owner:${PACETION_DB_OWNER_PASSWORD}@postgres:5432/pacetion?sslmode=disable
+      PACETION_DATABASE_URL: *app-database
+      PACETION_LOG_LEVEL: ${PACETION_LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    command: serve -worker=false
+    ports:
+      - "${PACETION_PORT:-127.0.0.1:8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  collab:
+    image: *app-image
+    restart: unless-stopped
+    init: true
+    entrypoint: [node, --max-old-space-size=400, /usr/local/lib/pacetion/collab.mjs]
+    command: []
+    environment:
+      PACETION_INTERNAL_SECRET: *internal-secret
+      PACETION_APP_INTERNAL_URL: http://app:8090
+    mem_limit: 512m
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # It stops before the app, which stores the last changes for it.
+    depends_on:
+      app:
+        condition: service_healthy
+
+  # Makes a base backup every day. The log since then brings the database to any later moment.
+  backup:
+    image: *postgres-image
+    build: ./backup
+    restart: unless-stopped
+    init: true
+    user: postgres
+    entrypoint: [pacetion-backup]
+    command: [every-day]
+    environment: *backup-settings
+    volumes:
+      - postgres:/var/lib/postgresql
+      - socket:/var/run/postgresql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Copies the files that people upload to the second provider.
+  copy-files:
+    image: *postgres-image
+    build: ./backup
+    restart: unless-stopped
+    init: true
+    user: postgres
+    entrypoint: [pacetion-backup]
+    command: [copy-files]
+    environment:
+      POSTGRES_USER: pacetion_owner
+      POSTGRES_DB: pacetion
+      PACETION_ARCHIVE_MODE: ${PACETION_ARCHIVE_MODE:-on}
+      PACETION_BACKUP_KEEP_DAYS: *keep-days
+      PACETION_COPY_EVERY_SECONDS: ${PACETION_COPY_EVERY_SECONDS:-300}
+      PACETION_BACKUP_KEY: ${PACETION_BACKUP_KEY}
+      PACETION_BACKUP_S3_BUCKET: ${PACETION_BACKUP_S3_BUCKET}
+      PACETION_S3_BUCKET: ${PACETION_S3_BUCKET}
+      RCLONE_CONFIG_FIRST_ENDPOINT: ${PACETION_S3_ENDPOINT}
+      RCLONE_CONFIG_FIRST_REGION: ${PACETION_S3_REGION:-us-east-1}
+      RCLONE_CONFIG_FIRST_ACCESS_KEY_ID: ${PACETION_S3_ACCESS_KEY}
+      RCLONE_CONFIG_FIRST_SECRET_ACCESS_KEY: ${PACETION_S3_SECRET_KEY}
+      RCLONE_CONFIG_SECOND_ENDPOINT: ${PACETION_BACKUP_S3_ENDPOINT}
+      RCLONE_CONFIG_SECOND_REGION: ${PACETION_BACKUP_S3_REGION:-us-east-1}
+      RCLONE_CONFIG_SECOND_ACCESS_KEY_ID: ${PACETION_BACKUP_S3_ACCESS_KEY}
+      RCLONE_CONFIG_SECOND_SECRET_ACCESS_KEY: ${PACETION_BACKUP_S3_SECRET_KEY}
+    volumes:
+      - socket:/var/run/postgresql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres:
+  data:
+  # Only the socket of PostgreSQL, through which the two containers above reach it without a password.
+  socket:

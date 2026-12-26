@@ -29,10 +29,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7"
 
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
+	"github.com/Moccilabs/pacetion/internal/platform/dbtest"
 	"github.com/Moccilabs/pacetion/internal/platform/s3test"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 )
 
 const attachments = acme + "/attachments"
@@ -542,6 +545,80 @@ func TestStorageChanges(t *testing.T) {
 	both.work(t, nil, "storage.sweep")
 	if files := both.onDisk(t); len(files) != 1 {
 		t.Errorf("the disk has %q", files)
+	}
+}
+
+// E17-REQ-11: after a restore, the files are listed whose content did not come back. What people
+// called them stays private.
+func TestMissingFiles(t *testing.T) {
+	t.Parallel()
+	onEveryStorage(t, func(t *testing.T, tm team, stored contents) {
+		tm.rafi.createProject("WEB")
+		item := tm.rafi.createItem("WEB", "With files")
+		tm.rafi.attach(item, "kept.txt", "kept").want(t, http.StatusCreated, "")
+		lost := tm.rafi.attach(item, "salaries.txt", "lost").want(t, http.StatusCreated, "").body
+		tm.rafi.sendFile(http.MethodPut, "/api/v1/me/picture", bytes.NewReader(pngOf(2, 2))).want(t, http.StatusOK, "")
+		// An upload that has just begun has no content yet, and nobody misses it.
+		tm.exec(t, `INSERT INTO files (id, workspace_id, owner_type, owner_id, location, name) SELECT gen_random_uuid(), id, 'work_item', id, 'disk', 'arriving' FROM workspaces LIMIT 1`)
+
+		check := func(wantTotal int, want ...string) {
+			t.Helper()
+			var ids []string
+			total, err := tm.app.files.Missing(t.Context(), func(f storage.File) { ids = append(ids, f.ID.String()) })
+			if err != nil || total != wantTotal || !slices.Equal(ids, want) {
+				t.Errorf("%q of %d are missing (%v), want %q of %d", ids, total, err, want, wantTotal)
+			}
+		}
+		check(3)
+		var picture string
+		if err := tm.owner.QueryRow(t.Context(), "SELECT id FROM user_files").Scan(&picture); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range stored(t) {
+			if strings.HasSuffix(name, lost["id"].(string)) || strings.HasSuffix(name, picture) {
+				if err := tm.removeContent(t, name); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		check(3, picture, lost["id"].(string))
+	})
+}
+
+// removeContent deletes a content behind the back of the server.
+func (i *instance) removeContent(t *testing.T, name string) error {
+	t.Helper()
+	s3 := i.app.cfg.S3
+	if s3 == nil {
+		return os.Remove(filepath.Join(i.app.cfg.DataDir, name))
+	}
+	return s3test.Bucket(*s3).Client(t).RemoveObject(t.Context(), s3.Bucket, name, minio.RemoveObjectOptions{})
+}
+
+// The command for whoever restores: a table without names, and an exit code.
+func TestMissingFilesCommand(t *testing.T) {
+	d, dir := dbtest.New(t), t.TempDir()
+	for name, value := range map[string]string{
+		"PACETION_BASE_URL": "http://localhost:8080", "PACETION_DATABASE_URL": d.AppURL(), "PACETION_DATA_DIR": dir, "PACETION_SECRET_KEY": secretKey, "PACETION_INTERNAL_SECRET": secretKey,
+	} {
+		t.Setenv(name, value)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := run(t.Context(), []string{"missing-files"}, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), "All 0 files are there") {
+		t.Errorf("got %q, %v", stdout.String(), err)
+	}
+	owner := dbtest.Pool(t, d.OwnerURL())
+	if _, err := owner.Exec(t.Context(), `WITH w AS (INSERT INTO workspaces (id, name, slug) VALUES (gen_random_uuid(), 'Acme', 'acme') RETURNING id)
+		INSERT INTO files (id, workspace_id, owner_type, owner_id, location, name, state, size) SELECT gen_random_uuid(), id, 'work_item', id, 'disk', 'salaries.txt', 'ready', 42 FROM w`); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	err := run(t.Context(), []string{"missing-files"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "1 of 1 files are missing") {
+		t.Errorf("got %v", err)
+	}
+	if text := stdout.String(); !strings.Contains(text, "work_item") || !strings.Contains(text, "42") || strings.Contains(text, "salaries") {
+		t.Errorf("got %q", text)
 	}
 }
 

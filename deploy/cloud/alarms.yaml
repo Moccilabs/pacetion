@@ -1,0 +1,75 @@
+# Examples for alarms, as rules for Prometheus. The limits are a start: change them when you know what
+# is normal for you. docs/cloud.md says for each one what to do.
+groups:
+  - name: pacetion
+    rules:
+      # The backup: at most 5 minutes may get lost (OKR-4), so this one comes before that.
+      - alert: PacetionArchiveBehind
+        expr: pacetion_wal_archive_lag_seconds > 180
+        for: 30s
+        labels: { severity: urgent }
+        annotations:
+          summary: The write-ahead log does not reach the second provider
+          description: "If the server died now, the last {{ $value | humanizeDuration }} of work would be lost."
+      - alert: PacetionArchiveOff
+        expr: pacetion_wal_archive_enabled == 0
+        for: 5m
+        labels: { severity: urgent }
+        annotations:
+          summary: PostgreSQL does not send its write-ahead log anywhere
+      # What waits stays on the disk. Set this to a quarter of what is free there.
+      - alert: PacetionArchiveFillsTheDisk
+        expr: pacetion_wal_archive_waiting_bytes > 5e9
+        labels: { severity: urgent }
+        annotations:
+          summary: The disk of the database fills up with write-ahead log
+          description: "{{ $value | humanize1024 }}B wait for the second provider. PostgreSQL stops when the disk is full."
+      - alert: PacetionBaseBackupOld
+        expr: time() - pacetion_backup_last_success_timestamp_seconds{part="database"} > 36 * 3600
+        for: 1h
+        labels: { severity: soon }
+        annotations:
+          summary: There was no base backup for more than a day
+      - alert: PacetionFilesNotCopied
+        expr: time() - pacetion_backup_last_success_timestamp_seconds{part="files"} > 3600
+        for: 15m
+        labels: { severity: soon }
+        annotations:
+          summary: Uploaded files are not copied to the second provider
+
+      # The app
+      - alert: PacetionDown
+        expr: up{job="pacetion"} == 0 or pacetion_database_up == 0
+        for: 1m
+        labels: { severity: urgent }
+        annotations:
+          summary: Pacetion or its database does not answer
+      - alert: PacetionSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(pacetion_http_request_duration_seconds_bucket{method="GET", route!="other"}[10m]))) > 0.5
+        for: 10m
+        labels: { severity: soon }
+        annotations:
+          summary: 5% of the reads take longer than 500 ms
+      - alert: PacetionErrors
+        expr: sum(rate(pacetion_http_requests_total{status="5xx"}[5m])) > 0.05 * sum(rate(pacetion_http_requests_total[5m]))
+        for: 5m
+        labels: { severity: urgent }
+        annotations:
+          summary: 5% of the answers are errors
+      - alert: PacetionJobsWait
+        expr: pacetion_jobs_oldest_waiting_seconds > 300
+        for: 5m
+        labels: { severity: soon }
+        annotations:
+          summary: Background jobs wait for minutes. The worker may be down
+      - alert: PacetionJobsFail
+        expr: delta(pacetion_jobs{state="failed"}[1h]) > 0
+        labels: { severity: soon }
+        annotations:
+          summary: A background job failed for good
+      - alert: PacetionCollabDown
+        expr: pacetion_collab_up == 0
+        for: 2m
+        labels: { severity: soon }
+        annotations:
+          summary: Nobody can write pages, because the collab service does not answer

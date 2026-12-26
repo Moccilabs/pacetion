@@ -1,0 +1,11 @@
+# An example for Prometheus in the network of this installation, pacetion-cloud_default. Port 8090 of
+# the app is reachable from there only: do not publish it.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files:
+  - alarms.yaml
+scrape_configs:
+  - job_name: pacetion
+    static_configs:
+      - targets: ["app:8090"]

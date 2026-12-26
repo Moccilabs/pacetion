@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 )
@@ -52,8 +53,30 @@ func (h LogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 // WithGroup implements slog.Handler.
 func (h LogHandler) WithGroup(name string) slog.Handler { return LogHandler{h.Handler.WithGroup(name)} }
 
-// logRequests writes one line per request and turns panics into a 500 response.
-func logRequests(log *slog.Logger) func(http.Handler) http.Handler {
+// Observer takes how long a request took, for metrics. route is the pattern of the operation, such as
+// /api/v1/workspaces/{slug}, and never what somebody sent. It is empty for the web app and for
+// addresses that do not exist. Then method is empty, too, because anybody can invent one.
+type Observer func(method, route string, status int, took time.Duration)
+
+func (o Observer) observe(ww middleware.WrapResponseWriter, r *http.Request, took time.Duration) {
+	// A connection that stays open says nothing about how fast answers are, and neither does the
+	// health check, which asks every few seconds.
+	if o == nil || r.URL.Path == HealthPath || ww.Status() == 0 || ww.Status() == http.StatusSwitchingProtocols || strings.HasPrefix(ww.Header().Get("Content-Type"), "text/event-stream") {
+		return
+	}
+	method, route := r.Method, ""
+	if c := chi.RouteContext(r.Context()); c != nil && ww.Status() != http.StatusMethodNotAllowed {
+		route = c.RoutePattern()
+	}
+	if route == "" {
+		method = ""
+	}
+	o(method, route, ww.Status(), took)
+}
+
+// logRequests writes one line per request, passes it on to observe, and turns panics into a 500
+// response.
+func logRequests(log *slog.Logger, observe Observer) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
@@ -68,12 +91,14 @@ func logRequests(log *slog.Logger) func(http.Handler) http.Handler {
 						NewProblem(http.StatusInternalServerError, CodeInternal, "Something went wrong on the server.").Write(ww, r)
 					}
 				}
+				took := time.Since(start)
 				level := slog.LevelInfo
 				if r.URL.Path == HealthPath {
 					level = slog.LevelDebug
 				}
 				log.Log(r.Context(), level, "request", "method", r.Method, "path", HideToken(r.URL.Path),
-					"status", ww.Status(), "duration_ms", time.Since(start).Milliseconds())
+					"status", ww.Status(), "duration_ms", took.Milliseconds())
+				observe.observe(ww, r, took)
 			}()
 			next.ServeHTTP(ww, r)
 		})

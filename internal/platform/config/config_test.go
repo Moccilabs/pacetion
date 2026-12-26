@@ -87,6 +87,21 @@ func TestLoadAppAcceptsValidConfiguration(t *testing.T) {
 	}
 }
 
+// E17-REQ-13: an installation of somebody's own opens no further port for them.
+func TestLoadMetrics(t *testing.T) {
+	m := validApp()
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		m["PACETION_METRICS"] = value
+		if cfg, err := loadApp(env(m)); err != nil || cfg.Metrics != want {
+			t.Errorf("%q gives %v, %v", value, cfg.Metrics, err)
+		}
+	}
+	m["PACETION_METRICS"] = "9100"
+	if _, err := loadApp(env(m)); err == nil || !strings.Contains(err.Error(), "PACETION_METRICS") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // E18-REQ-01, E18-REQ-07
 func TestLoadDemo(t *testing.T) {
 	m := validApp()

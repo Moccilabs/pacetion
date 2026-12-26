@@ -33,6 +33,8 @@ type App struct {
 	InternalSecret string
 	// InternalListenAddr is where the app answers the collab service. It must not be reachable from outside.
 	InternalListenAddr string
+	// Metrics turns on /metrics at InternalListenAddr, in the format of Prometheus. The cloud has it.
+	Metrics bool
 	// DataDir holds the local files, such as exports of workspaces.
 	DataDir string
 	// MaxFileBytes is the size of the largest file that people can upload.
@@ -370,6 +372,14 @@ func (r *reader) testServer(name string) *url.URL {
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}
 }
 
+func (r *reader) metrics() bool {
+	on, err := strconv.ParseBool(r.optional("PACETION_METRICS", "false"))
+	if err != nil {
+		r.problems = append(r.problems, "PACETION_METRICS must be true or false")
+	}
+	return on
+}
+
 func (r *reader) count(name string, fallback int) int {
 	n, err := strconv.Atoi(r.optional(name, strconv.Itoa(fallback)))
 	if err != nil || n < 1 || n > 1_000_000 {
@@ -437,6 +447,7 @@ func loadApp(getenv func(string) string) (App, error) {
 		Getenv:         getenv,
 
 		InternalListenAddr: r.optional("PACETION_INTERNAL_LISTEN_ADDR", ":8090"),
+		Metrics:            r.metrics(),
 
 		PrivateAddresses: r.addresses("PACETION_ALLOWED_PRIVATE_ADDRESSES"),
 		GitHubAPI:        r.testServer("PACETION_GITHUB_API_URL"),

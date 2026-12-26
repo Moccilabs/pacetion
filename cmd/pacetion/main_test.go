@@ -38,6 +38,8 @@ func TestBackupAndRestoreArguments(t *testing.T) {
 		{"restore -replace a.tar.gz", ""},
 		{"restore a.tar.gz -replace -accept-other-key", ""},
 		{"migrate", ""},
+		{"migrate -restore-point", ""},
+		{"migrate -trial-copy", ""},
 		{"migrate now", "unexpected argument"},
 		{"restore a.tar.gz b.tar.gz", "unexpected argument"},
 	} {

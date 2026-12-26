@@ -35,6 +35,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/live"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
+	"github.com/Moccilabs/pacetion/internal/platform/metrics"
 	"github.com/Moccilabs/pacetion/internal/platform/secret"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
@@ -77,9 +78,10 @@ type app struct {
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
 	live       *live.Hub
-	paid       paidParts      // nil without the code in ee/
-	demo       *demo.Service  // nil unless this is a public demo
-	cloud      *clerk.Service // nil unless this is the cloud
+	paid       paidParts        // nil without the code in ee/
+	demo       *demo.Service    // nil unless this is a public demo
+	cloud      *clerk.Service   // nil unless this is the cloud
+	metrics    *metrics.Metrics // nil unless they are on
 	withWorker bool
 	softStop   time.Duration // shutdownTimeout, and less in tests
 
@@ -172,6 +174,9 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		if err := a.checkCloud(ctx); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.Metrics {
+		a.metrics = metrics.New(a.pool, a.documents.CollabCheck(), log)
 	}
 	a.live = live.New(a.pool.Config().ConnConfig, a.db, log)
 	a.live.OnAccess(a.documents.Recheck)
@@ -418,9 +423,13 @@ func (a *app) handler() http.Handler {
 	if a.cloud != nil {
 		policy = clerk.ContentPolicy(*a.cfg.Cloud)
 	}
+	var observe httpapi.Observer
+	if a.metrics != nil {
+		observe = a.metrics.Observe
+	}
 	return httpapi.NewHandler(httpapi.Options{
 		BaseURL: a.cfg.BaseURL, Log: a.log, Healthy: a.db.Ping,
-		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Policy: policy, Register: a.register,
+		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Policy: policy, Register: a.register, Observe: observe,
 		Raw: map[string]http.Handler{
 			document.ConnectPath: httpapi.RequireSession(httpapi.NewSessionCookie(a.cfg.BaseURL), a.identity.Authenticate, a.documents.Connect(a.cfg.BaseURL)),
 		},
@@ -477,15 +486,31 @@ func (a *app) serve(ctx context.Context) error {
 	return errors.Join(err, server.Shutdown(stopCtx), a.stopJobs(stopCtx), internal.Shutdown(stopCtx))
 }
 
-// serveInternal answers the collab service, on a port of its own (AD-8). Without that service the
-// port stays closed.
+// internalHandler answers the collab service and whoever collects the metrics. It is nil when there is
+// neither.
+func (a *app) internalHandler() http.Handler {
+	collab := a.documents.Internal()
+	if a.metrics == nil {
+		return collab
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET "+metrics.Path, a.metrics.Handler())
+	if collab != nil {
+		mux.Handle("/", collab)
+	}
+	return mux
+}
+
+// serveInternal answers on a port of its own (AD-8), which stays closed when nobody needs it.
 func (a *app) serveInternal(failed chan<- error) *http.Server {
 	server := &http.Server{
-		Addr: a.cfg.InternalListenAddr, Handler: a.documents.Internal(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		Addr: a.cfg.InternalListenAddr, Handler: a.internalHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		ErrorLog: slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
 	}
-	if server.Handler == nil {
+	if a.documents.CollabCheck() == nil {
 		a.log.Warn("pages can only be read: there is no collab service. The current compose.yaml has it")
+	}
+	if server.Handler == nil {
 		return server
 	}
 	go func() {

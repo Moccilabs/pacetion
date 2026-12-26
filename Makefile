@@ -6,7 +6,7 @@ export PACETION_TEST_DATABASE_URL ?= postgres://postgres:postgres@127.0.0.1:$(TE
 
 SQLC := cd tools && go tool sqlc -f ../sqlc.yaml
 
-.PHONY: setup web collab build generate check check-go check-ee check-web check-web-core check-collab check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade e2e-storage load
+.PHONY: setup web collab build generate check check-go check-ee check-web check-web-core check-collab check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade e2e-storage e2e-recovery load
 
 setup:
 	cd web && npm ci
@@ -100,6 +100,11 @@ e2e-upgrade:
 # the tests that need S3.
 e2e-storage:
 	e2e/storage.sh
+
+# Kills PostgreSQL of the cloud while people write, restores it from the second provider, and measures
+# what is lost and how long it takes. See docs/cloud.md.
+e2e-recovery:
+	e2e/recovery.sh
 
 # Measures how fast 50 people can read 100,000 work items. It takes some minutes, and the result
 # only means something on a machine that does nothing else.

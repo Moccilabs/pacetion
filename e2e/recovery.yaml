@@ -1,0 +1,12 @@
+# The network of the two servers for S3 that e2e/recovery.sh starts.
+services:
+  postgres: &storage
+    networks: [default, storage]
+  app: *storage
+  worker: *storage
+  backup: *storage
+  copy-files: *storage
+networks:
+  storage:
+    external: true
+    name: ${E2E_STORAGE_NETWORK}

@@ -8,7 +8,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Moccilabs/pacetion/internal/platform/config"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/readmodel"
 )
 
@@ -54,6 +57,35 @@ func restoreWorkspace(ctx context.Context, slug string, stdout, stderr io.Writer
 		return err
 	}
 	fmt.Fprintf(stdout, "%s is back at %s\n", name, a.cfg.BaseURL.JoinPath(slug))
+	return nil
+}
+
+// missingFiles names no file as people called it: whoever runs the server has no reason to read that.
+func missingFiles(ctx context.Context, stdout, stderr io.Writer) error {
+	a, err := openApp(ctx, stderr)
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	missing := 0
+	table := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
+	total, err := a.files.Missing(ctx, func(f storage.File) {
+		if missing++; missing == 1 {
+			fmt.Fprintln(table, "FILE\tWORKSPACE\tBELONGS TO\tBYTES\tUPLOADED")
+		}
+		owner := f.WorkspaceID.String()
+		if f.WorkspaceID == uuid.Nil {
+			owner = "none"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s %s\t%d\t%s\n", f.ID, owner, f.OwnerType, f.OwnerID, f.Size, f.CreatedAt.UTC().Format(time.RFC3339))
+	})
+	if err := errors.Join(table.Flush(), err); err != nil {
+		return err
+	}
+	if missing > 0 {
+		return fmt.Errorf("%d of %d files are missing", missing, total)
+	}
+	fmt.Fprintf(stdout, "All %d files are there\n", total)
 	return nil
 }
 

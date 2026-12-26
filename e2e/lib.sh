@@ -13,7 +13,7 @@ in_data() { docker compose run --rm -T --no-deps --entrypoint sh backup -c "cd /
 # state prints the rows and a checksum of every table, and every local file with its owner.
 state() {
   sql <<'SQL'
-SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(t::text, E''\n'' ORDER BY t::text), '''')) FROM public.%I t', relname, relname)
+SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(md5(t::text), '''' ORDER BY md5(t::text)), '''')) FROM public.%I t', relname, relname)
 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') ORDER BY relname \gexec
 SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1;
 SELECT oid::regprocedure, proowner::regrole, prosecdef, proconfig, proacl FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY oid::regprocedure::text;

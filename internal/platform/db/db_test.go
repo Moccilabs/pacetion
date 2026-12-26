@@ -264,6 +264,7 @@ func TestAppRoleCannotTurnOffIsolation(t *testing.T) {
 		"UPDATE events SET type = 'changed'",
 		"DELETE FROM events",
 		"UPDATE schema_info SET min_app_version = '0.0.0'",
+		"INSERT INTO backup_status (part, succeeded_at) VALUES ('database', now())",
 	} {
 		if _, err := pool.Exec(t.Context(), sql); err == nil {
 			t.Errorf("the app role may run %q", sql)

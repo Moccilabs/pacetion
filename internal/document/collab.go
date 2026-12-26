@@ -55,6 +55,15 @@ func (c *collab) works(ctx context.Context) bool {
 	return err == nil && status == http.StatusOK
 }
 
+// CollabCheck returns what reports whether the collab service answers, or nil when there is no such
+// service.
+func (s *Service) CollabCheck() func(context.Context) bool {
+	if s.collab == nil {
+		return nil
+	}
+	return s.collab.works
+}
+
 type replacement struct {
 	Version int32     `json:"version"`
 	Content []any     `json:"content"`
