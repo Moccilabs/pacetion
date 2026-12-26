@@ -63,6 +63,28 @@ func (q *Queries) CountIdentityUsers(ctx context.Context, provider string) (int6
 	return count, err
 }
 
+const createDemoUsers = `-- name: CreateDemoUsers :exec
+INSERT INTO users (id, name, email, title, password_hash)
+SELECT unnest($1::uuid[]), unnest($2::text[]), unnest($3::text[]), unnest($4::text[]), ''
+`
+
+type CreateDemoUsersParams struct {
+	Ids    []uuid.UUID
+	Names  []string
+	Emails []string
+	Titles []string
+}
+
+func (q *Queries) CreateDemoUsers(ctx context.Context, arg CreateDemoUsersParams) error {
+	_, err := q.db.Exec(ctx, createDemoUsers,
+		arg.Ids,
+		arg.Names,
+		arg.Emails,
+		arg.Titles,
+	)
+	return err
+}
+
 const createPasswordReset = `-- name: CreatePasswordReset :exec
 INSERT INTO password_resets (id, email, user_id, emailed, expires_at)
 VALUES ($1, $2, $3, $4, now() + $5::interval)
@@ -164,6 +186,15 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.PasswordHash,
 		arg.IsInstanceAdmin,
 	)
+	return err
+}
+
+const deleteDemoUsers = `-- name: DeleteDemoUsers :exec
+DELETE FROM users WHERE id = ANY ($1::uuid[])
+`
+
+func (q *Queries) DeleteDemoUsers(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteDemoUsers, ids)
 	return err
 }
 
@@ -500,6 +531,17 @@ SELECT EXISTS (SELECT FROM users)
 
 func (q *Queries) HasUsers(ctx context.Context) (bool, error) {
 	row := q.db.QueryRow(ctx, hasUsers)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasUsersOutside = `-- name: HasUsersOutside :one
+SELECT EXISTS (SELECT FROM users WHERE right(email, char_length($1::text)) <> $1::text)
+`
+
+func (q *Queries) HasUsersOutside(ctx context.Context, ending string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUsersOutside, ending)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

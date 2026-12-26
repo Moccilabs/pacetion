@@ -566,6 +566,16 @@ components:
         - total
         - completed
       type: object
+    DemoBody:
+      additionalProperties: false
+      properties:
+        expires_at:
+          description: When the workspace is deleted, with everything in it.
+          format: date-time
+          type: string
+      required:
+        - expires_at
+      type: object
     DocumentBody:
       additionalProperties: false
       properties:
@@ -2289,6 +2299,37 @@ components:
         - to
         - completed
       type: object
+    OpenBody:
+      additionalProperties: false
+      properties:
+        timezone:
+          description: Where the visitor is, as an IANA name. The examples are dated for it.
+          examples:
+            - Asia/Jakarta
+          maxLength: 64
+          type: string
+      type: object
+    OpenedBody:
+      additionalProperties: false
+      properties:
+        expires_at:
+          description: When the workspace is deleted, with everything in it.
+          format: date-time
+          type: string
+        project:
+          description: The identifier of the project to look at first.
+          examples:
+            - WEB
+          type: string
+        workspace_slug:
+          examples:
+            - acme-k3v7q2mzp4xw6tya
+          type: string
+      required:
+        - expires_at
+        - workspace_slug
+        - project
+      type: object
     PasswordChangeBody:
       additionalProperties: false
       properties:
@@ -3890,6 +3931,86 @@ paths:
       summary: Check whether a reset link still works
       tags:
         - Account
+  /api/v1/demo:
+    get:
+      operationId: get-demo
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoBody"
+          description: OK
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the demo of the signed-in visitor
+      tags:
+        - Demo
+    post:
+      description: Creates a workspace with examples, and signs in its visitor. Both are gone after 24 hours. With the session of a demo that is still valid, the answer is that demo, and nothing changes. Only an installation that lists the feature `demo` has this operation; others answer 404. After too many demos from one address within an hour the answer is 429, and 503 while all demos are in use. Both have a Retry-After header. In a demo, operations that need a real account answer 403 with the code `demo_disabled`.
+      operationId: open-demo
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpenBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenedBody"
+          description: Created
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      summary: Open a demo
+      tags:
+        - Demo
   /api/v1/instance:
     get:
       operationId: get-instance

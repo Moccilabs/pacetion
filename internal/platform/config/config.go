@@ -35,6 +35,8 @@ type App struct {
 	SMTP *SMTP
 	// PrivateAddresses are the ones that a web address typed in by an admin may lead to.
 	PrivateAddresses []netip.Prefix
+	// Demo is nil unless this installation is a public demo.
+	Demo *Demo
 	// Getenv reads the variables that only the code in ee/ knows. It is nil in most tests.
 	Getenv func(string) string
 }
@@ -43,6 +45,15 @@ type App struct {
 type SMTP struct {
 	URL  *url.URL
 	From netmail.Address
+}
+
+// Demo has the limits of a public demo.
+type Demo struct {
+	// PerAddress is how many demos one network address can open within an hour, and MaxActive how
+	// many there can be at once.
+	PerAddress, MaxActive int
+	// TrustedProxies are believed when they say in X-Forwarded-For who asks.
+	TrustedProxies []netip.Prefix
 }
 
 // S3 names the bucket for uploaded files.
@@ -184,6 +195,34 @@ func (r *reader) maxFileBytes() int64 {
 	return mb << 20
 }
 
+// demo returns nil unless the mode is on.
+func (r *reader) demo(sendsEmail bool) *Demo {
+	on, err := strconv.ParseBool(r.optional("PACETION_DEMO", "false"))
+	if err != nil {
+		r.problems = append(r.problems, "PACETION_DEMO must be true or false")
+	}
+	// Checked in any case, so that a mistake does not wait for the day when the mode is turned on.
+	cfg := &Demo{
+		PerAddress: r.count("PACETION_DEMO_PER_ADDRESS", 10), MaxActive: r.count("PACETION_DEMO_MAX_ACTIVE", 300),
+		TrustedProxies: r.addresses("PACETION_TRUSTED_PROXIES"),
+	}
+	if !on {
+		return nil
+	}
+	if sendsEmail {
+		r.problems = append(r.problems, "PACETION_DEMO sends no email; leave PACETION_SMTP_URL and PACETION_MAIL_FROM empty")
+	}
+	return cfg
+}
+
+func (r *reader) count(name string, fallback int) int {
+	n, err := strconv.Atoi(r.optional(name, strconv.Itoa(fallback)))
+	if err != nil || n < 1 || n > 1_000_000 {
+		r.problems = append(r.problems, name+" must be a whole number from 1 to 1000000")
+	}
+	return n
+}
+
 func (r *reader) s3() *S3 {
 	const prefix = "PACETION_S3_"
 	needed := map[string]string{}
@@ -243,6 +282,7 @@ func loadApp(getenv func(string) string) (App, error) {
 
 		PrivateAddresses: r.addresses("PACETION_ALLOWED_PRIVATE_ADDRESSES"),
 	}
+	cfg.Demo = r.demo(cfg.SMTP != nil)
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8080"
 	}

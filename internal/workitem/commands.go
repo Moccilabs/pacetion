@@ -147,7 +147,7 @@ func (s *Service) create(ctx context.Context, actor authz.Actor, project string,
 	return item, err
 }
 
-// NewItem is a work item that an import creates.
+// NewItem is a work item that an import or a demo creates.
 type NewItem struct {
 	Title, Description string
 	StatusID           uuid.UUID
@@ -157,13 +157,20 @@ type NewItem struct {
 	LabelIDs           []uuid.UUID
 	DueDate            *time.Time
 	Estimate           *int32
+	ParentID, CycleID  *uuid.UUID // imports have neither
 }
 
 // Import adds work items to the end of a project, in their order, in the transaction of an
 // import. The rules are the same as for anyone who creates them one by one.
 func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, importID uuid.UUID, items []NewItem) error {
+	_, err := s.addMany(ctx, tx, actor, projectID, importID, items)
+	return err
+}
+
+// addMany does the same as Import, and returns the new work items.
+func (s *Service) addMany(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, importID uuid.UUID, items []NewItem) ([]store.WorkItem, error) {
 	if len(items) == 0 {
-		return nil
+		return nil, nil
 	}
 	added := make([]newItem, len(items))
 	var people []uuid.UUID
@@ -173,6 +180,8 @@ func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, proj
 			Assignee: httpapi.Optional[uuid.UUID]{Sent: true, Value: item.AssigneeID},
 			DueDate:  httpapi.Optional[httpapi.Date]{Sent: true, Value: httpapi.NewDate(item.DueDate)},
 			Estimate: httpapi.Optional[int32]{Sent: true, Value: item.Estimate},
+			ParentID: httpapi.Optional[uuid.UUID]{Sent: true, Value: item.ParentID},
+			CycleID:  httpapi.Optional[uuid.UUID]{Sent: true, Value: item.CycleID},
 		}}
 		if item.AssigneeID != nil {
 			people = append(people, *item.AssigneeID)
@@ -182,10 +191,11 @@ func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, proj
 	}
 	actor, roles, err := s.hold(ctx, tx, actor, people)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c := command{tx: tx, q: store.New(tx), actor: actor, roles: roles, identifiers: map[uuid.UUID]string{}}
-	return s.add(ctx, &c, projectID, importID, added)
+	err = s.add(ctx, &c, projectID, importID, added)
+	return c.rows, err
 }
 
 // add creates work items at the end of a project. c.rows are the new ones afterwards. The

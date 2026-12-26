@@ -22,6 +22,12 @@ export const meQuery = queryOptions({
   },
 });
 
+/** The demo of the visitor, on an installation in demo mode. */
+export const demoQuery = queryOptions({
+  queryKey: ["demo"],
+  queryFn: async ({ signal }) => (await api.GET("/api/v1/demo", { signal })).data!,
+});
+
 /** The workspace to open after signing in: the one the user joined first. */
 export const firstWorkspaceQuery = queryOptions({
   queryKey: ["workspaces", "first"],

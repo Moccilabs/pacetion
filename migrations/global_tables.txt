@@ -17,6 +17,7 @@ instance_setup
 # locate a workspace
 workspaces
 memberships
+demos
 
 # run the system
 instance_events

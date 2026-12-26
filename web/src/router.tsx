@@ -1,8 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
-import { ApiError, type Project, type WorkItemDetails } from "./api/client";
+import { ApiError, type Instance, type Project, type WorkItemDetails } from "./api/client";
 import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
+import { isDemo } from "./demo";
 import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
@@ -12,6 +13,7 @@ import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
 import { DashboardScreen } from "./screens/dashboard";
+import { DemoScreen } from "./screens/demo";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
@@ -42,16 +44,30 @@ import { applyTheme } from "./theme";
 
 type Context = { queryClient: QueryClient };
 
-/** Returns the signed-in user, or sends the visitor to setup or sign-in. */
-async function requireUser({ queryClient }: Context, next?: string) {
+/** Returns the signed-in user, or null. */
+async function findUser({ queryClient }: Context) {
   const user = await queryClient.fetchQuery(meQuery);
-  if (user) {
-    applyTheme(user.theme);
-    return user;
-  }
-  const instance = await queryClient.fetchQuery(instanceQuery);
-  if (instance.setup_required) throw redirect({ to: "/setup" });
-  throw redirect({ to: "/sign-in", search: next ? { next } : {} });
+  if (user) applyTheme(user.theme);
+  return user;
+}
+
+/** Where somebody without a session gets one. */
+function entrance(instance: Instance, next?: string) {
+  if (isDemo(instance)) return redirect({ to: "/" });
+  if (instance.setup_required) return redirect({ to: "/setup" });
+  return redirect({ to: "/sign-in", search: next ? { next } : {} });
+}
+
+/** Returns the signed-in user, or sends the visitor to setup or sign-in. */
+async function requireUser(context: Context, next?: string) {
+  const user = await findUser(context);
+  if (user) return user;
+  throw entrance(await context.queryClient.fetchQuery(instanceQuery), next);
+}
+
+/** For the pages about accounts, passwords and invites. In demo mode there is only the front page instead. */
+async function leaveInDemo({ queryClient }: Context) {
+  if (isDemo(await queryClient.ensureQueryData(instanceQuery))) throw redirect({ to: "/" });
 }
 
 const rootRoute = createRootRouteWithContext<Context>()({
@@ -66,11 +82,14 @@ const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: async ({ context }) => {
-    await requireUser(context);
-    const workspace = await context.queryClient.fetchQuery(firstWorkspaceQuery);
+    const user = await findUser(context);
+    const workspace = user && (await context.queryClient.fetchQuery(firstWorkspaceQuery));
     if (workspace) throw redirect({ to: "/$slug", params: { slug: workspace.slug } });
-    throw redirect({ to: "/create-workspace" });
+    const instance = await context.queryClient.fetchQuery(instanceQuery);
+    if (isDemo(instance)) return;
+    throw user ? redirect({ to: "/create-workspace" }) : entrance(instance);
   },
+  component: DemoScreen,
 });
 
 const setupRoute = createRoute({
@@ -90,7 +109,7 @@ const signInRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): { next?: string | undefined } => ({ next: safeNext(search.next) }),
   beforeLoad: async ({ context }) => {
     const [user, instance] = await Promise.all([context.queryClient.fetchQuery(meQuery), context.queryClient.fetchQuery(instanceQuery)]);
-    if (user) throw redirect({ to: "/" });
+    if (user || isDemo(instance)) throw redirect({ to: "/" });
     if (instance.setup_required) throw redirect({ to: "/setup" });
     return { sso: ssoOf(instance) };
   },
@@ -104,6 +123,7 @@ const ssoRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in/sso/$page",
   beforeLoad: async ({ context, params }) => {
+    await leaveInDemo(context);
     const Page = ssoPage(await context.queryClient.fetchQuery(instanceQuery), params.page);
     if (!Page) throw notFound();
     return { Page };
@@ -117,7 +137,10 @@ const ssoRoute = createRoute({
 const createWorkspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/create-workspace",
-  beforeLoad: async ({ context }) => ({ user: await requireUser(context) }),
+  beforeLoad: async ({ context }) => {
+    await leaveInDemo(context);
+    return { user: await requireUser(context) };
+  },
   component: function CreateWorkspace() {
     return <CreateWorkspaceScreen user={createWorkspaceRoute.useRouteContext().user} />;
   },
@@ -136,6 +159,7 @@ async function loadInvitation({ queryClient }: Context, token: string) {
 const inviteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/invite/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context, params }) => loadInvitation(context, params.token),
   component: function Invite() {
     const { token } = inviteRoute.useParams();
@@ -146,6 +170,7 @@ const inviteRoute = createRoute({
 const joinRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/join/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context, params }) => loadInvitation(context, params.token),
   component: function Join() {
     const { token } = joinRoute.useParams();
@@ -156,6 +181,7 @@ const joinRoute = createRoute({
 const forgotPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forgot-password",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context }) => context.queryClient.fetchQuery(instanceQuery),
   component: function ForgotPassword() {
     return <ForgotPasswordScreen sendsEmail={forgotPasswordRoute.useLoaderData().features.includes("email")} />;
@@ -165,6 +191,7 @@ const forgotPasswordRoute = createRoute({
 const resetPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reset-password/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context, params }) => context.queryClient.fetchQuery(resetLinkQuery(params.token)),
   component: function ResetPassword() {
     const { token } = resetPasswordRoute.useParams();
@@ -187,7 +214,8 @@ const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$slug",
   beforeLoad: async ({ context, location, params }) => {
-    const user = await requireUser(context, location.pathname + location.searchStr);
+    // Without an answer about the installation, the page is as on any other one.
+    const [user] = await Promise.all([requireUser(context, location.pathname + location.searchStr), context.queryClient.prefetchQuery({ ...instanceQuery, staleTime: Infinity })]);
     const workspace = await findWorkspace(context.queryClient, params.slug);
     if (!workspace) throw notFound();
     return { user, workspace };
@@ -352,6 +380,7 @@ const importsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/import-export",
   beforeLoad: async ({ context: { queryClient, workspace } }) => {
+    if (isDemo(await queryClient.ensureQueryData(instanceQuery))) throw notFound();
     if (can(workspace, "project.manage")) return;
     const own = await queryClient.fetchInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
     if (!own.pages[0]?.items.length) throw notFound();

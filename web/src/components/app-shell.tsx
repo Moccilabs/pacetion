@@ -25,12 +25,14 @@ import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
 import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
+import { useDemo } from "../demo";
 import { installationParts, type PaidParts, type WorkspacePages, workspacePages } from "../paid";
 import { can } from "../roles";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { useSignOut } from "../session";
 import { initials, Picture } from "./avatar";
 import { WorkspaceLogo } from "./brand";
+import { DemoNotice } from "./demo-notice";
 import { Icon, type IconSvgElement } from "./icon";
 import { usePicture } from "./pictures";
 
@@ -57,11 +59,13 @@ export function AppShell({ user, workspace, title, section = "home", project, pa
   const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
   const parts = installationParts(instance, user);
   const pages = workspacePages(instance, user, workspace);
+  const demo = useDemo();
   return (
     <NewWorkItemProvider user={user} workspace={workspace} project={project}>
       <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
         <IconRail user={user} workspace={workspace} section={section} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
+          {demo && <DemoNotice />}
           {parts && <parts.InstallationNotice workspace={workspace} />}
           <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
           <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
@@ -267,7 +271,9 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
 
 /** For those who may import into every project, or into their own. */
 function ImportLink({ workspace }: { workspace: Workspace }) {
+  const demo = useDemo();
   const own = useInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
+  if (demo) return null;
   if (!can(workspace, "project.manage") && !own.data?.pages[0]?.items.length) return null;
   return (
     <SidebarLink to="/$slug/settings/import-export" workspace={workspace} icon={Download01Icon} withSubpages>

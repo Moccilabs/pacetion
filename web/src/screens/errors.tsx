@@ -1,20 +1,30 @@
 import { ArrowDown01Icon, CloudOffIcon, Copy01Icon, Home03Icon, RefreshIcon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { ApiError } from "../api/client";
+import { demoQuery } from "../api/queries";
 import { Brand } from "../components/brand";
 import { Button, buttonClass } from "../components/button";
+import { DemoNotice } from "../components/demo-notice";
 import { Icon } from "../components/icon";
+import { useDemo } from "../demo";
 
 function ErrorLayout({ title, children }: { title: string; children: ReactNode }) {
+  // Somebody without a demo can get here, too. Without an answer, the page is as on any other installation.
+  const demo = useQuery({ ...demoQuery, enabled: useDemo() });
+  const isOver = demo.error instanceof ApiError && demo.error.status === 401;
   return (
-    <div className="relative flex min-h-dvh flex-col gap-10 overflow-hidden px-4 py-8 md:gap-0 md:px-12">
-      <title>{`${title} · Pacetion`}</title>
-      <div aria-hidden className="bg-error-grid absolute inset-0" />
-      <div className="relative">
-        <Brand compact />
+    <div className="flex min-h-dvh flex-col">
+      {demo.data && !isOver && <DemoNotice />}
+      <div className="relative flex flex-1 flex-col gap-10 overflow-hidden px-4 py-8 md:gap-0 md:px-12">
+        <title>{`${title} · Pacetion`}</title>
+        <div aria-hidden className="bg-error-grid absolute inset-0" />
+        <div className="relative">
+          <Brand compact />
+        </div>
+        <main className="relative flex flex-1 flex-col items-center gap-5 text-center md:justify-center">{children}</main>
       </div>
-      <main className="relative flex flex-1 flex-col items-center gap-5 text-center md:justify-center">{children}</main>
     </div>
   );
 }
