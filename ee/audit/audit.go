@@ -16,7 +16,7 @@ const (
 	GroupProjectAccess     auditGroup = "project_access"
 	GroupSecurity          auditGroup = "security"
 	GroupWorkspaceSettings auditGroup = "workspace_settings"
-	GroupIntegrations      auditGroup = "integrations" // has no events yet
+	GroupIntegrations      auditGroup = "integrations"
 	GroupSAML              auditGroup = "saml"
 	GroupLicense           auditGroup = "license"
 	GroupExports           auditGroup = "exports"
@@ -58,6 +58,10 @@ var kinds = map[string]kind{
 
 	string(event.WorkspaceCreated): {GroupWorkspaceSettings, "Workspace created", nameOfSubject},
 	string(event.WorkspaceUpdated): {GroupWorkspaceSettings, "Workspace settings changed", changesOnly},
+
+	string(event.IntegrationConnected):    {GroupIntegrations, "Integration connected", withAccount},
+	string(event.IntegrationUpdated):      {GroupIntegrations, "Integration settings changed", changedIntegration},
+	string(event.IntegrationDisconnected): {GroupIntegrations, "Integration disconnected", withAccount},
 
 	string(event.SAMLSettingsChanged): {GroupSAML, "SAML settings changed", changesOnly},
 

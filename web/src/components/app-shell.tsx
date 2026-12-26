@@ -14,6 +14,7 @@ import {
   Logout01Icon,
   Menu01Icon,
   Notification01Icon,
+  Plug01Icon,
   PreferenceHorizontalIcon,
   RefreshIcon,
   Search01Icon,
@@ -259,6 +260,7 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
               <SidebarLink to="/$slug/settings/labels" workspace={workspace} icon={Tag01Icon}>
                 Labels
               </SidebarLink>
+              <IntegrationsLink workspace={workspace} />
               <ImportLink workspace={workspace} />
               <PaidLinks workspace={workspace} pages={pages} />
             </div>
@@ -313,6 +315,16 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
         </>
       )}
     </nav>
+  );
+}
+
+function IntegrationsLink({ workspace }: { workspace: Workspace }) {
+  const demo = useDemo();
+  if (demo || !can(workspace, "workspace.manage")) return null;
+  return (
+    <SidebarLink to="/$slug/settings/integrations" workspace={workspace} icon={Plug01Icon} withSubpages>
+      Integrations
+    </SidebarLink>
   );
 }
 
@@ -453,7 +465,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | "/$slug/docs" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
+  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | "/$slug/docs" | `/$slug/settings/${"general" | "members" | "labels" | "integrations" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */

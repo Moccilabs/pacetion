@@ -27,7 +27,7 @@ type UnreadNotification struct {
 	ID          uuid.UUID
 	Kind        string
 	InApp       bool
-	Actor       string     // empty when the account is gone, or when nobody did it
+	Actor       string     // or the service that did it; empty when the account is gone, or when nobody did it
 	PageID      *uuid.UUID // of the page, when it is about one
 	Code, Title string     // of the work item, or only the name of a cycle or a page
 	Project     string     // its identifier
@@ -37,6 +37,9 @@ type UnreadNotification struct {
 	From, To    string     // names of statuses
 	Completed   bool
 }
+
+// integrationNames has what people call the services that events name.
+var integrationNames = map[string]string{"github": "GitHub"}
 
 // Unread returns what waits for an email to the actor about one of these kinds, is still unread and
 // may be seen by them now, the latest first: all of it, and the content of the first ones.
@@ -71,6 +74,9 @@ func (Directory) Unread(ctx context.Context, tx pgx.Tx, actor authz.Actor, kinds
 	for n, row := range rows {
 		body := bodies[n]
 		u := UnreadNotification{ID: row.ID, Kind: row.Reason, InApp: row.InApp, Actor: row.ActorName, Project: row.Identifier, DueDate: row.DueDate}
+		if row.Integration != "" {
+			u.Actor = integrationNames[row.Integration]
+		}
 		if body.WorkItem != nil {
 			u.Code, u.Title = body.WorkItem.Code, body.WorkItem.Title
 		}

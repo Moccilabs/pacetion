@@ -22,12 +22,14 @@ import (
 	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
+	"github.com/Moccilabs/pacetion/internal/integration/github"
 	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
+	"github.com/Moccilabs/pacetion/internal/platform/webhook"
 	"github.com/Moccilabs/pacetion/internal/project"
 	"github.com/Moccilabs/pacetion/internal/workspace"
 )
@@ -374,6 +376,8 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 		i.app.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return i.app.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return i.app.imports }),
+		webhook.AddJobs(cfg, i.app.db),
+		github.AddJobs(cfg, func() *github.Service { return i.app.github }),
 		notify.AddJobs(cfg, notifyJobs(i.app.db, notify.NewLinks(signer, i.app.cfg.BaseURL), inboxMailer)),
 		event.AddWorkers(cfg.Workers, i.app.db, consumers(mailer != nil)),
 	); err != nil {

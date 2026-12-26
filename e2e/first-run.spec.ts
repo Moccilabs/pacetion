@@ -117,6 +117,7 @@ test("the phone layout has its own navigation, and errors have their own pages",
 });
 
 test("someone joins with an invite link, gets another role and is removed", async ({ page, context, browser, baseURL }) => {
+  test.setTimeout(120_000); // Many steps in three browsers.
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, "rafi@company.com");
   await page.goto("/acme");

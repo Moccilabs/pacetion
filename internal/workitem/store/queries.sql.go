@@ -752,6 +752,41 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 	return items, nil
 }
 
+const listItemsByNumber = `-- name: ListItemsByNumber :many
+SELECT id, number FROM work_items WHERE workspace_id = $1 AND project_id = $2 AND number = ANY ($3::int[])
+`
+
+type ListItemsByNumberParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Numbers     []int32
+}
+
+type ListItemsByNumberRow struct {
+	ID     uuid.UUID
+	Number int32
+}
+
+func (q *Queries) ListItemsByNumber(ctx context.Context, arg ListItemsByNumberParams) ([]ListItemsByNumberRow, error) {
+	rows, err := q.db.Query(ctx, listItemsByNumber, arg.WorkspaceID, arg.ProjectID, arg.Numbers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListItemsByNumberRow
+	for rows.Next() {
+		var i ListItemsByNumberRow
+		if err := rows.Scan(&i.ID, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMentions = `-- name: ListMentions :many
 SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 AND comment_id = $2 ORDER BY user_id
 `

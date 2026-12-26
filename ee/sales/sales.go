@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -64,11 +63,11 @@ func (s *Service) Register(api huma.API) {
 	})
 }
 
-func (s *Service) open(header http.Header, body []byte) (string, billing.Report, error) {
-	if err := s.cfg.Provider.Check(header, body); err != nil {
+func (s *Service) open(_ context.Context, r webhook.Request) (string, billing.Report, error) {
+	if err := s.cfg.Provider.Check(r.Header, r.Body); err != nil {
 		return "", billing.Report{}, err
 	}
-	report, err := s.cfg.Provider.Describe(body)
+	report, err := s.cfg.Provider.Describe(r.Body)
 	if err == nil {
 		err = report.Validate()
 	}

@@ -14,6 +14,8 @@ var labels = map[string]string{
 	"key": "License key", "valid_until": "Valid until", "features": "Features",
 	"metadata": "Metadata", "metadata_url": "Metadata URL", "id_attribute": "ID attribute", "session_hours": "Session length",
 	"enabled": "Continue with SSO", "required": "Require SSO", "password": "Password",
+	"provider": "Service", "account": "Account", "app_id": "App ID", "private_key": "Private key", "webhook_secret": "Webhook secret", "repository": "Repository", "project_id": "Project",
+	"opened_status_id": "Pull request opened", "merged_status_id": "Merged into the main branch", "closed_status_id": "Closed without merging",
 }
 
 // words has the values that are names for programs, by field.
@@ -155,6 +157,30 @@ func (e auditEntry) change(field string) auditChange {
 		}
 	}
 	return auditChange{}
+}
+
+// withAccount names the account at the other service, such as an organization.
+func withAccount(e auditEntry) string {
+	c := e.change("account")
+	account := c.New
+	if account == nil {
+		account = c.Old
+	}
+	if account == nil {
+		return nameOfSubject(e)
+	}
+	return nameOfSubject(e) + " · " + text("account", account)
+}
+
+// changedIntegration names what the change is about: a repository, or a project.
+func changedIntegration(e auditEntry) string {
+	parts := []string{nameOfSubject(e)}
+	if repository := e.change("repository").New; repository != nil {
+		parts = append(parts, text("repository", repository))
+	} else if e.Project != nil {
+		parts = append(parts, short(e.Project.Name))
+	}
+	return strings.Join(append(parts, changesOnly(e)), " · ")
 }
 
 // withRole is about the role that somebody got or would have got.

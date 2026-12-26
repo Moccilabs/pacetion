@@ -48,7 +48,7 @@ Copy the file to another server or disk, and keep it private: it is not encrypte
 
 **Not in the backup:**
 
-- `PACETION_SECRET_KEY`. Keep a copy of it in another safe place, such as a password manager. Without this key, stored credentials in the backup cannot be read.
+- `PACETION_SECRET_KEY`. Keep a copy of it in another safe place, such as a password manager. Without this key, stored credentials in the backup cannot be read, and [GitHub](#github) has to be connected again.
 - The rest of `.env`, and your reverse proxy with its certificates.
 - Exports of workspaces. After a restore on another server, make them again.
 - Files in [S3](#files), if you use it. The command says how many there are. Back up the bucket at its provider, for example with versioning.
@@ -164,7 +164,7 @@ If the restore is refused or fails, it says why and leaves the installation as i
 | Has only the database | The file is from before an upgrade. Use one from [Back up](#back-up) |
 | Damaged | Use another copy of the file |
 | The backup is newer | Install at least the version that the message names |
-| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials have to be entered again, and open invites, join links and reset links end |
+| `PACETION_SECRET_KEY` is not the key | Set the old key. If it is lost, add `-accept-other-key` after the file name: people can sign in, but stored credentials, such as those for [GitHub](#github), have to be entered again, and open invites, join links and reset links end |
 
 **If the server loses power, the restore is killed, or it cannot put the database back:**
 
@@ -211,6 +211,30 @@ To keep them in S3 instead, set the `PACETION_S3_…` variables in `.env` and ru
 - The key needs `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` for the objects, and `s3:ListBucket` and `s3:ListBucketMultipartUploads` for the bucket.
 - If the bucket cannot be reached, files cannot be opened or uploaded, and everything else works. The log says at the start whether the bucket can be used.
 - Do not remove the variables again while files are in the bucket: nobody could open those files any more.
+
+### GitHub
+
+A workspace can show the pull requests of its repositories on work items, and a merge can complete them. Each workspace uses its own GitHub App, which you create, so no data passes through anybody else. GitHub has to reach `PACETION_BASE_URL` from the internet, and Pacetion has to reach `api.github.com`. GitHub Enterprise Server is not supported. Until somebody connects GitHub, Pacetion sends nothing there.
+
+1. As an owner or admin of the workspace, open **Settings > Integrations** and select **Connect**. Keep this page open: it has the two addresses for the next step.
+2. On GitHub, open the settings of your organization, or of your account, and select **Developer settings > GitHub Apps > New GitHub App**.
+   - **GitHub App name** and **Homepage URL**: what you like, for example the address of Pacetion.
+   - **Setup URL**: paste the one from Pacetion, and turn on **Redirect on update**.
+   - **Webhook**: leave it active, and paste the webhook URL from Pacetion. Think of a long random secret, for example with `openssl rand -hex 32`, and enter it.
+   - **Repository permissions**: set **Pull requests** to **Read-only**. **Metadata** gets the same by itself. Pacetion needs nothing else.
+   - **Subscribe to events**: turn on **Pull request**.
+   - Let it be installed **only on this account**.
+3. Create the app. Its page shows the **App ID**. Further down, select **Generate a private key**, which downloads a `.pem` file.
+4. In Pacetion, enter the App ID, the webhook secret and the content of the `.pem` file, and select **Save and install**. GitHub then asks which repositories to share, and sends you back.
+5. Choose the project of each repository. Its pull requests can name only the work items of this project.
+
+A pull request appears on every work item whose code, such as `WEB-41`, is in its title, its text or the name of its branch. With `Fixes WEB-41`, `Closes WEB-41` or `Resolves WEB-41` in its title or text, merging it into the main branch also completes the work item. Under **Status changes** you decide what else happens when it is opened or closed. A work item that is done stays done. Pull requests from before you connected GitHub appear with their next change.
+
+**Webhook deliveries** shows for 30 days what GitHub has sent and what became of it. After a failure, select **Process again**.
+
+Pacetion encrypts the private key and the webhook secret with a key that it makes from `PACETION_SECRET_KEY`, and never shows them again. That key is not in the database and not in a [backup](#back-up), so keep a copy of it. If it is lost or changed, everything else works, and the page of GitHub asks you to connect again: enter the webhook secret and the private key, or new ones, and links and projects stay.
+
+When you disconnect GitHub, Pacetion deletes both secrets and refuses further webhooks. Pull requests that are linked already stay on their work items. The app itself remains on GitHub until you delete it there.
 
 ### License
 
@@ -275,7 +299,7 @@ The background jobs delete demos one after the other, so visitors do not notice 
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PACETION_BASE_URL` | app | Public address, for example `https://pacetion.example.com` |
-| `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs links, at least 32 characters. Back it up separately. Changing it ends all open invites, join links and reset links |
+| `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs links, at least 32 characters. Back it up separately. Changing it ends all open invites, join links and reset links, and [GitHub](#github) has to be connected again |
 | `PACETION_INTERNAL_SECRET` | migrate, app, collab | Optional: with it the app and `collab` know each other, at least 32 characters. Without it, `migrate` makes one |
 | `PACETION_INTERNAL_SECRET_FILE` | migrate, app, collab | Optional, default `/run/pacetion/internal-secret`: where the secret is that `migrate` makes |
 | `PACETION_COLLAB_URL` | app | Address of the service for [pages](#pages), in Compose `http://collab:8081`. Without it, pages can only be read |
@@ -342,7 +366,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except those of the five commands below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, and a fourth one is a public demo. Needs `openssl` |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, and a fourth one is a public demo. A fake GitHub sends webhooks. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
@@ -363,8 +387,10 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 |---|---|
 | `cmd/pacetion` | Commands, and the wiring between modules |
 | `cmd/loadtest` | The people of the [load test](#load-test) |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to addresses that a user has entered (`outbound`) |
+| `cmd/fake-github` | Acts as GitHub in `make e2e` |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
+| `internal/integration` | Import, export and connections with other services: `connection` keeps them and their secrets, `github` is the first one |
 | `internal/demo` | The [public demo](#public-demo): examples, limits, what is turned off, deletion |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |

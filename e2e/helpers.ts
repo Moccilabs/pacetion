@@ -7,9 +7,9 @@ export const password = "correct horse battery";
 export const schemaVersion = (JSON.parse(readFileSync("../packages/editor-schema/schema.json", "utf8")) as { "x-schema-version": number })["x-schema-version"];
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
 
-/** Runs docker compose for the installation under test. */
+/** Runs docker compose for the installation under test. In a full run, the log of the app has several megabytes. */
 export const compose = (...args: string[]) => composeWith("", ...args);
-export const composeWith = (input: string, ...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8", input });
+export const composeWith = (input: string, ...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8", input, maxBuffer: 64 << 20 });
 
 /** The same for the other installations. e2e/run.sh starts them like this. */
 const other =

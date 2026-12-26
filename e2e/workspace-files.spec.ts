@@ -160,8 +160,9 @@ test("a comment takes files along", async ({ page, baseURL }) => {
   await expect(page.getByRole("button", { name: "Comment", exact: true })).toBeDisabled();
   await composer.scrollIntoViewIfNeeded();
   await capture(page, "work-page-comment-uploads", 1600);
-  await allowSpeed();
+  // Still slow, or the upload could be done before the click.
   await page.getByRole("button", { name: "Cancel: demo-recording.mp4" }).click();
+  await allowSpeed();
   await page.getByRole("button", { name: "Try again: notes.txt" }).click();
   await expect(page.getByRole("button", { name: "Comment", exact: true })).toBeEnabled();
   // Nobody sees them before the comment.

@@ -124,6 +124,30 @@ sql:
         omit_unused_structs: true
         emit_pointers_for_null_types: true
         overrides: *types
+  - name: connection
+    engine: postgresql
+    schema: migrations
+    queries: internal/integration/connection/queries.sql
+    gen:
+      go:
+        package: store
+        out: internal/integration/connection/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true
+        overrides: *types
+  - name: github
+    engine: postgresql
+    schema: migrations
+    queries: internal/integration/github/queries.sql
+    gen:
+      go:
+        package: store
+        out: internal/integration/github/store
+        sql_package: pgx/v5
+        omit_unused_structs: true
+        emit_pointers_for_null_types: true
+        overrides: *types
   - name: readmodel
     engine: postgresql
     schema: migrations

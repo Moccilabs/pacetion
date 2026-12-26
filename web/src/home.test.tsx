@@ -157,6 +157,13 @@ describe("home", () => {
     expect(screen.getByRole("button", { name: "Mentions", pressed: true })).toBeTruthy();
   });
 
+  test("the latest activity names the service that did something", async () => {
+    const { actor: _, ...byGitHub } = latest("1", { type: "work_item.updated", integration: "github", changes: [{ field: "status", from: ["In review"], to: ["Completed"] }], completed: true });
+    fakeServer({ ...busy(), latest: [byGitHub] });
+    open("/acme/your-work?tab=activity");
+    expect(await screen.findByText(/^GitHub completed/)).toBeTruthy();
+  });
+
   test("an assignment to somebody with the same name is not one to oneself", async () => {
     fakeServer({ ...busy(), latest: [toRafi("1", "another-rafi"), toRafi("2", rafi.id), { ...toRafi("3", jon.user_id), actor: jon }] });
     open("/acme/your-work?tab=activity");

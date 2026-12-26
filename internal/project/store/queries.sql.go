@@ -470,6 +470,35 @@ func (q *Queries) ListEveryProject(ctx context.Context, workspaceID uuid.UUID) (
 	return items, nil
 }
 
+const listIdentifiers = `-- name: ListIdentifiers :many
+SELECT identifier FROM project_identifiers WHERE workspace_id = $1 AND project_id = $2::uuid ORDER BY identifier
+`
+
+type ListIdentifiersParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+}
+
+func (q *Queries) ListIdentifiers(ctx context.Context, arg ListIdentifiersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listIdentifiers, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var identifier string
+		if err := rows.Scan(&identifier); err != nil {
+			return nil, err
+		}
+		items = append(items, identifier)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLabelNames = `-- name: ListLabelNames :many
 SELECT id, name FROM labels WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
 `

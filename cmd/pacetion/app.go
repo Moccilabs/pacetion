@@ -21,6 +21,8 @@ import (
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
+	"github.com/Moccilabs/pacetion/internal/integration/connection"
+	"github.com/Moccilabs/pacetion/internal/integration/github"
 	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/planning"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
@@ -35,6 +37,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/platform/version"
+	"github.com/Moccilabs/pacetion/internal/platform/webhook"
 	"github.com/Moccilabs/pacetion/internal/project"
 	"github.com/Moccilabs/pacetion/internal/readmodel"
 	"github.com/Moccilabs/pacetion/internal/workitem"
@@ -83,6 +86,7 @@ type app struct {
 	documents  *document.Service
 	pages      *content.Service
 	imports    *integration.Service
+	github     *github.Service
 	inbox      *notify.Service
 	readmodel  *readmodel.Service
 	files      *storage.Store
@@ -143,6 +147,9 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
 		ProjectItems: a.readmodel, Files: a.files.Disk, Data: exportedData(a.files),
 	})
+	if a.github, err = a.newGitHub(signer); err != nil {
+		return nil, err
+	}
 	if cfg.Demo != nil {
 		if a.demo, err = a.newDemo(ctx); err != nil {
 			return nil, err
@@ -179,6 +186,7 @@ func exportedData(files *storage.Store) *export.Registry {
 	for _, register := range []func(*export.Registry){
 		workspace.RegisterExport, project.RegisterExport, planning.RegisterExport, workitem.RegisterExport, document.RegisterExport, content.RegisterExport,
 		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport, notify.RegisterExport,
+		connection.RegisterExport, github.RegisterExport,
 	} {
 		register(r)
 	}
@@ -239,6 +247,8 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 		a.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return a.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
+		webhook.AddJobs(cfg, a.db),
+		github.AddJobs(cfg, func() *github.Service { return a.github }),
 		notify.AddJobs(cfg, notifyJobs(a.db, inboxLinks, inboxMailer)),
 	); err != nil {
 		return nil, err
@@ -289,6 +299,7 @@ func (a *app) register(api huma.API) {
 	a.documents.Register(members)
 	a.pages.Register(members)
 	a.imports.Register(members)
+	a.github.Register(api, members)
 	a.inbox.Register(api, members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)

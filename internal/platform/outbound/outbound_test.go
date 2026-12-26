@@ -3,6 +3,7 @@ package outbound
 import (
 	"crypto/x509"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -77,5 +78,29 @@ func TestPrivateAddresses(t *testing.T) {
 		if _, err := New(loopback, roots).Get(t.Context(), address, 10); !errors.Is(err, ErrNotHTTPS) {
 			t.Errorf("%s: %v", address, err)
 		}
+	}
+}
+
+// Only a client for an address from the configuration may use http and private addresses.
+func TestDo(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("X-Got", r.Method+" "+r.Header.Get("Authorization")+" "+string(body))
+		w.WriteHeader(http.StatusTeapot)
+		_, _ = w.Write([]byte("0123456789"))
+	}))
+	t.Cleanup(server.Close)
+	r := Request{Method: http.MethodPost, Address: server.URL, Header: http.Header{"Authorization": {"Bearer x"}}, Body: []byte("hello"), MaxBytes: 10}
+	if _, err := New(loopback, nil).Do(t.Context(), r); !errors.Is(err, ErrNotHTTPS) {
+		t.Errorf("the client for addresses that people type in: %v", err)
+	}
+	response, err := NewTrusted().Do(t.Context(), r)
+	if err != nil || response.Status != http.StatusTeapot || string(response.Body) != "0123456789" || response.Header.Get("X-Got") != "POST Bearer x hello" {
+		t.Errorf("%+v, %v", response, err)
+	}
+	r.MaxBytes = 9
+	if _, err := NewTrusted().Do(t.Context(), r); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("a longer answer: %v", err)
 	}
 }

@@ -183,8 +183,9 @@ func TestAudience(t *testing.T) {
 	t.Parallel()
 	all := []event.Type{
 		event.WorkspaceUpdated, event.LabelUpdated, event.MemberJoined, event.InviteCreated, event.JoinLinkCreated, "secret.created",
+		event.IntegrationConnected, event.IntegrationSynced, event.IntegrationUpdated, event.IntegrationDisconnected,
 	}
-	for role, want := range map[authz.Role]int{authz.Guest: 2, authz.Member: 3, authz.Admin: 5, authz.Owner: 5, "nobody": 0} {
+	for role, want := range map[authz.Role]int{authz.Guest: 2, authz.Member: 3, authz.Admin: 9, authz.Owner: 9, "nobody": 0} {
 		got := 0
 		for _, t := range all {
 			if maySee(authz.Actor{WorkspaceID: workspace, Role: role}, event.Signal{WorkspaceID: workspace, Type: t}) {

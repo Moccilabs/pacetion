@@ -44,6 +44,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [viewsKey(slug, project)] };
     case "attachment":
       return { queries: [workItemKey(slug), homeKey(slug)] };
+    case "pull_request":
+      return { queries: [workItemKey(slug)] };
     case "document":
       // A page says who has changed its text, and when.
       return { queries: [about("documents"), workItemKey(slug), homeKey(slug), pagesKey(slug), docsKey(slug)] };
@@ -63,6 +65,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), cyclesKey(slug, project), viewsKey(slug, project), workItemsKey(slug, project), inboxKey(slug), docsKey(slug), referencesKey(slug), ...own] };
     case "label":
       return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug), workItemKey(slug), yourWorkKey(slug)] : [])] };
+    case "integration":
+      return { queries: [about("integrations")] };
     case "import":
       return { queries: [about("imports")] };
     case "export":

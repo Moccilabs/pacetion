@@ -1,4 +1,4 @@
-import type { Activity, Attachment, Comment, StoredDocument, WorkItemRef } from "../api/client";
+import type { Activity, Attachment, Comment, PullRequest, StoredDocument, WorkItemRef } from "../api/client";
 import type { FakeProject, State } from "./projects";
 import { notFound } from "./projects";
 import { type Answer, problem } from "./server";
@@ -13,6 +13,7 @@ export type Page = {
   activity?: Activity[];
   /** Files that are not in a comment, the oldest first. */
   attachments?: Attachment[];
+  pullRequests?: PullRequest[];
   /** Files that wait for a comment. */
   drafts?: Attachment[];
   archived_at?: string;
@@ -123,7 +124,7 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
     return { body: { items: ids.flatMap((wanted) => state.workItems.filter((item) => item.id === wanted)).map((item) => ref(state, item)) } };
   }
   const item = find(id);
-  if (!part || !["details", "links", "neighbors", "activity", "comments", "attachments"].includes(part)) return undefined;
+  if (!part || !["details", "links", "neighbors", "activity", "comments", "attachments", "pull-requests"].includes(part)) return undefined;
   if (!item) return notFound();
   const page = pageOf(state, item);
   switch (`${method} ${part}`) {
@@ -161,6 +162,8 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
       const to = from + Number(url.searchParams.get("limit"));
       return { body: { items: entries.slice(from, to), ...(to < entries.length && { next_cursor: String(to) }) } };
     }
+    case "GET pull-requests":
+      return { body: { items: page.pullRequests ?? [] } };
     case "GET attachments":
       return { body: { items: page.attachments ?? [] } };
     case "POST comments": {

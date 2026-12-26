@@ -14,6 +14,9 @@ WHERE project_identifiers.project_id = excluded.project_id;
 SELECT p.id FROM project_identifiers i JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
 WHERE i.workspace_id = @workspace_id AND i.identifier = @identifier;
 
+-- name: ListIdentifiers :many
+SELECT identifier FROM project_identifiers WHERE workspace_id = @workspace_id AND project_id = sqlc.arg(project_id)::uuid ORDER BY identifier;
+
 -- name: GetProject :one
 SELECT * FROM projects
 WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL
