@@ -1,4 +1,4 @@
-import type { Signal } from "./signals";
+import { inboxChanged, type Signal } from "./signals";
 
 /**
  * What the tabs of one browser tell each other. "reload" means that signals may be missing, and
@@ -32,7 +32,8 @@ export function follow(name: string, url: string, onMessage: (message: Message) 
   let toldAt = -Infinity;
   const tell = (message: Message) => {
     if (stopped.aborted) return;
-    toldAt = performance.now();
+    // A tab that joins after the stream was opened loads its inbox later than that anyway.
+    if (typeof message === "string" || message.signal !== inboxChanged) toldAt = performance.now();
     onMessage(message);
     // The rule means windows. A channel has no origin to name.
     // oxlint-disable-next-line unicorn/require-post-message-target-origin
@@ -94,7 +95,8 @@ function followWhileVisible(url: string, onMessage: (message: Message) => void, 
 
 /**
  * Keeps a stream open, and returns how to end it. The server knows what has changed since the
- * page was loaded. After every interruption the page has to load again anyway.
+ * page was loaded, but not of changes to the inbox, so that one loads again whenever a stream was
+ * opened. After every interruption the whole page has to.
  */
 function connect(url: string, tell: (message: Message) => void): () => void {
   let source: EventSource;
@@ -111,7 +113,7 @@ function connect(url: string, tell: (message: Message) => void): () => void {
     source.addEventListener("open", () => {
       heard = Date.now();
       retry = minRetry;
-      if (missed) tell("reload");
+      tell(missed ? "reload" : { signal: inboxChanged });
       missed = false;
     });
     source.addEventListener("heartbeat", () => {

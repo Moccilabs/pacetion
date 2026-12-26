@@ -165,8 +165,8 @@ func TestExportWorkspace(t *testing.T) {
 	want := []string{
 		"README.txt", "csv/OLD/comments.csv", "csv/OLD/work-items.csv", "csv/SEC/comments.csv", "csv/SEC/work-items.csv", "csv/WEB/comments.csv",
 		"csv/WEB/work-items.csv", "csv/labels.csv", "csv/members.csv",
-		"json/documents.json", "json/events.json", "json/files.json", "json/imports.json", "json/invites.json", "json/labels.json", "json/memberships.json", "json/people.json",
-		"json/project_identifiers.json", "json/project_members.json", "json/project_statuses.json", "json/projects.json", "json/work_item_attachments.json",
+		"json/documents.json", "json/events.json", "json/files.json", "json/imports.json", "json/invites.json", "json/labels.json", "json/memberships.json", "json/notifications.json", "json/people.json",
+		"json/project_identifiers.json", "json/project_members.json", "json/project_statuses.json", "json/projects.json", "json/subscriptions.json", "json/work_item_attachments.json",
 		"json/work_item_comment_mentions.json", "json/work_item_comments.json", "json/work_item_labels.json", "json/work_item_links.json", "json/work_items.json", "json/workspaces.json",
 	}
 	if !slices.Equal(names, want) {

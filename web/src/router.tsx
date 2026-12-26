@@ -17,6 +17,8 @@ import { GetStartedScreen } from "./screens/get-started";
 import { ChooseFileScreen } from "./screens/imports/choose-file";
 import { ImportScreen } from "./screens/imports/import";
 import { ImportExportScreen } from "./screens/imports/import-export";
+import { InboxScreen } from "./screens/inbox/inbox";
+import { parseInboxSearch } from "./screens/inbox/view";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
@@ -295,6 +297,18 @@ const archiveRoute = createRoute({
   },
 });
 
+const inboxRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/inbox",
+  validateSearch: parseInboxSearch,
+  component: function Inbox() {
+    const { user, workspace } = inboxRoute.useRouteContext();
+    // The router keeps rejected parameters.
+    const { tab = "all", notification } = parseInboxSearch(inboxRoute.useSearch());
+    return <InboxScreen key={workspace.id} user={user} workspace={workspace} tab={tab} open={notification} />;
+  },
+});
+
 const projectSettingsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/projects/$project",
@@ -486,6 +500,7 @@ const routeTree = rootRoute.addChildren([
     workItemsRoute,
     workItemRoute,
     archiveRoute,
+    inboxRoute,
     generalRoute,
     profileRoute,
     preferencesRoute,

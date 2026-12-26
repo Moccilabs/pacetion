@@ -574,6 +574,40 @@ func (q *Queries) ListCommentFiles(ctx context.Context, arg ListCommentFilesPara
 	return items, nil
 }
 
+const listInvolved = `-- name: ListInvolved :many
+SELECT w.created_by::uuid AS user_id FROM work_items w WHERE w.workspace_id = $1 AND w.id = $2 AND w.created_by IS NOT NULL
+UNION
+SELECT a.assignee_id::uuid FROM work_items a WHERE a.workspace_id = $1 AND a.id = $2 AND a.assignee_id IS NOT NULL
+UNION
+SELECT c.created_by::uuid FROM work_item_comments c WHERE c.workspace_id = $1 AND c.work_item_id = $2 AND c.created_by IS NOT NULL
+`
+
+type ListInvolvedParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// Who created a work item, has it, or has commented on it. Nobody once it is deleted.
+func (q *Queries) ListInvolved(ctx context.Context, arg ListInvolvedParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listInvolved, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItemLabels = `-- name: ListItemLabels :many
 SELECT work_item_id, label_id FROM work_item_labels
 WHERE workspace_id = $1 AND work_item_id = ANY ($2::uuid[])

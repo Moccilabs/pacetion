@@ -32,7 +32,8 @@ type ProviderProps = {
   children: ReactNode;
 };
 
-const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.matches("input:not([type=checkbox], [type=radio]), textarea, select"));
+/** Whether a key belongs to a text, and is no shortcut. */
+export const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.matches("input:not([type=checkbox], [type=radio]), textarea, select"));
 
 /** Lets every page below open the form, and everyone with the key C. */
 export function NewWorkItemProvider({ user, workspace, project, children }: ProviderProps) {

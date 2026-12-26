@@ -21,6 +21,7 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
+	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
@@ -364,7 +365,8 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 		i.app.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return i.app.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return i.app.imports }),
-		event.AddWorkers(cfg.Workers, i.app.db, nil),
+		notify.AddJobs(cfg, i.app.db, workspace.Directory{}),
+		event.AddWorkers(cfg.Workers, i.app.db, consumers),
 	); err != nil {
 		t.Fatal(err)
 	}

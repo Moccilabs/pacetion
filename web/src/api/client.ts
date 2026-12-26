@@ -31,6 +31,9 @@ export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
 export type Priority = WorkItem["priority"];
 export type Person = components["schemas"]["PersonBody"];
+/** What tells the user that somebody else did something. */
+export type Notification = components["schemas"]["NotificationBody"];
+export type InboxCounts = components["schemas"]["InboxCountsBody"];
 export type Import = components["schemas"]["ImportBody"];
 export type ImportMapping = components["schemas"]["ImportMappingBody"];
 export type ListedImport = components["schemas"]["ListedImportBody"];

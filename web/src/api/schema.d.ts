@@ -692,6 +692,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your notifications
+         * @description The latest first, without those that are done or snoozed. Those of projects that you may no longer see are missing, and come back when you see the project again.
+         */
+        get: operations["list-inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/inbox/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count your notifications
+         * @description How many each tab of list-inbox has.
+         */
+        get: operations["count-inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/inbox/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark everything in the inbox as read */
+        post: operations["read-inbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/inbox/{notification}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one of your notifications
+         * @description Also one that is done or snoozed. It does not mark it as read.
+         */
+        get: operations["get-notification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Read, finish or snooze a notification
+         * @description Send only what changes. A notification that is done comes back with `done` set to false.
+         */
+        patch: operations["update-notification"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/invites": {
         parameters: {
             query?: never;
@@ -1596,6 +1677,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/{item}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find out whether you follow a work item
+         * @description Whoever creates, gets or comments on a work item follows it, until they choose something else.
+         */
+        get: operations["get-subscription"];
+        /**
+         * Follow a work item, or stop following it
+         * @description The choice stays, also when you comment on the work item or get it later.
+         */
+        put: operations["set-subscription"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2034,6 +2139,26 @@ export interface components {
             status_id: string;
             value: string;
         };
+        InboxBody: {
+            items: components["schemas"]["NotificationBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        InboxCountsBody: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            assigned: number;
+            /** Format: int64 */
+            mentions: number;
+            /**
+             * Format: date-time
+             * @description When the latest one arrived. Send it along to mark everything up to it as read.
+             */
+            newest_at?: string;
+            /** Format: int64 */
+            unread: number;
+        };
         InstanceBody: {
             /** @enum {string} */
             edition: "core" | "enterprise";
@@ -2466,6 +2591,68 @@ export interface components {
             timezone?: string;
             use_cases?: ("product" | "engineering" | "design" | "marketing")[];
         };
+        NotificationBody: {
+            /** @description Who did it. Missing when the account is gone, or when the system did it. */
+            actor?: components["schemas"]["PersonBody"];
+            /**
+             * Format: date-time
+             * @description When it arrived, or came back after a snooze.
+             */
+            at: string;
+            /** @description For the reasons mention and comment. Missing when the comment is deleted. */
+            comment?: components["schemas"]["NotifiedCommentBody"];
+            done: boolean;
+            id: string;
+            read: boolean;
+            /**
+             * @description The most important reason for it.
+             * @enum {string}
+             */
+            reason: "mention" | "assignment" | "comment" | "status";
+            /**
+             * Format: date-time
+             * @description Set while it is not in the inbox because of a snooze.
+             */
+            snoozed_until?: string;
+            /** @description For the reason status. Missing when the work item is deleted. */
+            status?: components["schemas"]["NotifiedStatusBody"];
+            work_item: components["schemas"]["NotifiedItemBody"];
+        };
+        NotifiedCommentBody: {
+            /** @description How the comment begins, on one line and with the names of the people in it. */
+            excerpt: string;
+            id: string;
+        };
+        NotifiedItemBody: {
+            /**
+             * @description Empty when it is not known any more.
+             * @example WEB-12
+             */
+            code: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            id: string;
+            /** @enum {string} */
+            priority?: "none" | "low" | "medium" | "high" | "urgent";
+            /**
+             * @description An archived work item can be restored, a deleted one is gone for good.
+             * @enum {string}
+             */
+            state: "open" | "archived" | "deleted";
+            /** @description Empty when it is deleted. */
+            title: string;
+        };
+        NotifiedStatusBody: {
+            /** @description Whether the work item was completed. */
+            completed: boolean;
+            /** @description The name of the status before. */
+            from: string;
+            /** @description The name of the status after. The same as before when somebody changed it back. */
+            to: string;
+        };
         PasswordChangeBody: {
             current_password: string;
             new_password: string;
@@ -2667,6 +2854,13 @@ export interface components {
              */
             total: number;
         };
+        ReadInboxInputBody: {
+            /**
+             * Format: date-time
+             * @description newest_at of the counts that the page shows. What arrived later stays unread.
+             */
+            until: string;
+        };
         RegisterBody: {
             /** @description Needed with a join link. An invite already has an address, and no other one is accepted. */
             email?: string;
@@ -2776,11 +2970,11 @@ export interface components {
             percent: number;
         };
         SignalBody: {
-            /** @description The ID of the event. */
+            /** @description The ID of the event. inbox.changed has one of its own. */
             id: string;
             /** @description Missing for what belongs to no project. */
             project_id?: string;
-            /** @description The work item, project, person and so on that it is about. */
+            /** @description The work item, project, person and so on that it is about. inbox.changed is only sent to the person it is about. */
             subject_id: string;
             /**
              * @description What happened. Clients ignore names they do not know.
@@ -2855,6 +3049,10 @@ export interface components {
             /** @description All statuses of the project in their new order. */
             status_ids: string[];
         };
+        SubscriptionBody: {
+            /** @description Whether you are notified of comments and changes of the status. Mentions and assignments arrive anyway. */
+            following: boolean;
+        };
         TeamMemberBody: {
             is_lead: boolean;
             name: string;
@@ -2874,6 +3072,17 @@ export interface components {
              * @description The version that the change is based on.
              */
             version: number;
+        };
+        UpdateNotificationInputBody: {
+            /** @description Whether it is finished. That also marks it as read, and takes it out of the inbox. */
+            done?: boolean;
+            /** @description Whether you have read it. A snoozed one stays unread. */
+            read?: boolean;
+            /**
+             * Format: date-time
+             * @description Takes it out of the inbox until then. It comes back as unread.
+             */
+            snoozed_until?: string;
         };
         UserBody: {
             email: string;
@@ -5297,6 +5506,224 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-inbox": {
+        parameters: {
+            query?: {
+                tab?: "all" | "mentions" | "assigned" | "unread";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "count-inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxCountsBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "read-inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadInboxInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-notification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the notification. */
+                notification: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-notification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the notification. */
+                notification: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNotificationInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unprocessable Entity */
             422: {
@@ -8635,6 +9062,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NeighborsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "set-subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionBody"];
                 };
             };
             /** @description Unprocessable Entity */

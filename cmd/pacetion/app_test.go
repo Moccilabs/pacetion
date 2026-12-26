@@ -676,12 +676,12 @@ func TestCommands(t *testing.T) {
 	var stderr bytes.Buffer
 	for _, args := range [][]string{nil, {"dance"}, {"serve", "extra"}, {"serve", "-nope"},
 		{"reset-password"}, {"reset-password", "a@b.co", "extra"}, {"restore-workspace"},
-		{"active-members", "extra"}, {"active-members", "-week", "soon"}, {"active-members", "-week", "2999-01-01"}} {
+		{"active-members", "extra"}, {"unread-notifications", "extra"}, {"active-members", "-week", "soon"}, {"active-members", "-week", "2999-01-01"}} {
 		stderr.Reset()
 		if err := run(t.Context(), args, io.Discard, &stderr); err != errUsage {
 			t.Errorf("run(%q) = %v, want a usage error", args, err)
 		}
-		for _, command := range []string{"serve", "worker", "migrate", "reset-password", "restore-workspace", "active-members"} {
+		for _, command := range []string{"serve", "worker", "migrate", "reset-password", "restore-workspace", "active-members", "unread-notifications"} {
 			if !strings.Contains(stderr.String(), command) {
 				t.Errorf("run(%q) does not mention %s", args, command)
 			}
@@ -699,6 +699,7 @@ func TestCommandsNameEveryMissingVariable(t *testing.T) {
 		"reset-password someone@company.com": app,
 		"restore-workspace acme":             app,
 		"active-members":                     app,
+		"unread-notifications":               app,
 		"migrate":                            {"PACETION_OWNER_DATABASE_URL", "PACETION_DATABASE_URL"},
 	} {
 		t.Run(command, func(t *testing.T) {

@@ -1,9 +1,12 @@
 import type { QueryKey } from "@tanstack/react-query";
-import { archiveKey, overviewKey, workItemKey, workItemsKey } from "../api/queries";
+import { archiveKey, inboxKey, overviewKey, workItemKey, workItemsKey } from "../api/queries";
 import type { components } from "../api/schema";
 
 /** Says that something changed, with names and IDs but without content (AD-5). */
 export type Signal = components["schemas"]["SignalBody"];
+
+/** For what the server does not store, so nobody can tell whether it was missed: only the inbox. */
+export const inboxChanged: Signal = { id: "", type: "inbox.changed", subject_id: "" };
 
 /** What a page has to load again. */
 export type Outdated = {
@@ -20,10 +23,13 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "work_item":
       // The projects show how much of them is done, and the settings how often a label is used.
       // Pages of other work items may mention it: their parent, sub-tasks, links and history.
-      return { queries: [workItemsKey(slug, project), workItemKey(slug), overviewKey(slug, project), archiveKey(slug), about("projects"), about("labels", "type"), about("labels", "area")] };
+      return { queries: [workItemsKey(slug, project), workItemKey(slug), overviewKey(slug, project), archiveKey(slug), about("projects"), about("labels", "type"), about("labels", "area"), inboxKey(slug)] };
     case "comment":
-      // Lists show how many there are.
-      return { queries: [workItemsKey(slug, project), workItemKey(slug)] };
+      // Lists show how many there are, and the inbox how they begin.
+      return { queries: [workItemsKey(slug, project), workItemKey(slug), inboxKey(slug)] };
+    case "inbox":
+      // Only the person whose inbox it is hears of it.
+      return { queries: [inboxKey(slug)] };
     case "attachment":
       return { queries: [workItemKey(slug)] };
     case "document":
@@ -32,9 +38,9 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [about("project", project), overviewKey(slug, project), workItemsKey(slug, project), workItemKey(slug), about("projects")] };
     case "project":
       // Codes of work items start with the identifier of the project.
-      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug)], route: true };
+      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug), inboxKey(slug)], route: true };
     case "project_member":
-      return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug)] };
+      return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), inboxKey(slug)] };
     case "label":
       return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug), workItemKey(slug)] : [])] };
     case "import":
@@ -42,7 +48,7 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "export":
       return { queries: [about("exports")] };
     case "member":
-      return { queries: [about("members"), about("project"), about("pictures"), overviewKey(slug), archiveKey(slug)] };
+      return { queries: [about("members"), about("project"), about("pictures"), overviewKey(slug), archiveKey(slug), inboxKey(slug)] };
     case "invite":
       return { queries: [about("invites")] };
     case "join_link":

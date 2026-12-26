@@ -64,6 +64,40 @@ func (q *Queries) CountLabels(ctx context.Context, arg CountLabelsParams) (int64
 	return count, err
 }
 
+const countLongUnread = `-- name: CountLongUnread :one
+SELECT count(*)::int AS total, count(*) FILTER (WHERE n.first_read_at IS NULL OR n.first_read_at > n.created_at + INTERVAL '7 days')::int AS unread
+FROM notifications n
+JOIN memberships m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+WHERE n.workspace_id = $1 AND n.created_at <= now() - INTERVAL '7 days' AND n.created_at > now() - INTERVAL '180 days'
+  AND p.archived_at IS NULL
+  AND (m.role = ANY ($2::text[]) OR p.visibility = 'workspace' AND m.role = ANY ($3::text[])
+    OR p.lead_id = m.user_id OR EXISTS (
+      SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = m.user_id))
+`
+
+type CountLongUnreadParams struct {
+	WorkspaceID uuid.UUID
+	AllRoles    []string
+	OpenRoles   []string
+}
+
+type CountLongUnreadRow struct {
+	Total  int32
+	Unread int32
+}
+
+// Of the notifications of present members that are older than a week, how many were not read
+// in their first one. Read ones are deleted later, so older ones would only count when they are not.
+// Like the inbox, it leaves out archived projects and those that the member may not see, with the
+// same rules as ListProjectPeople.
+func (q *Queries) CountLongUnread(ctx context.Context, arg CountLongUnreadParams) (CountLongUnreadRow, error) {
+	row := q.db.QueryRow(ctx, countLongUnread, arg.WorkspaceID, arg.AllRoles, arg.OpenRoles)
+	var i CountLongUnreadRow
+	err := row.Scan(&i.Total, &i.Unread)
+	return i, err
+}
+
 const countMembers = `-- name: CountMembers :one
 SELECT count(*) FROM memberships WHERE workspace_id = $1
 `
@@ -73,6 +107,49 @@ func (q *Queries) CountMembers(ctx context.Context, workspaceID uuid.UUID) (int6
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countNotifications = `-- name: CountNotifications :one
+SELECT count(*)::int AS everything, count(*) FILTER (WHERE n.reason = 'mention')::int AS mentions, count(*) FILTER (WHERE n.reason = 'assignment')::int AS assigned,
+    count(*) FILTER (WHERE n.read_at IS NULL)::int AS unread, COALESCE(max(n.shown_at), 'epoch')::timestamptz AS newest_at
+FROM notifications n JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+WHERE n.workspace_id = $1 AND n.user_id = $2 AND p.archived_at IS NULL
+  AND ($3::boolean OR p.id = ANY ($4::uuid[]))
+  AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+`
+
+type CountNotificationsParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+}
+
+type CountNotificationsRow struct {
+	Everything int32
+	Mentions   int32
+	Assigned   int32
+	Unread     int32
+	NewestAt   time.Time
+}
+
+// What ListNotifications finds in each tab.
+func (q *Queries) CountNotifications(ctx context.Context, arg CountNotificationsParams) (CountNotificationsRow, error) {
+	row := q.db.QueryRow(ctx, countNotifications,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AllProjects,
+		arg.Projects,
+	)
+	var i CountNotificationsRow
+	err := row.Scan(
+		&i.Everything,
+		&i.Mentions,
+		&i.Assigned,
+		&i.Unread,
+		&i.NewestAt,
+	)
+	return i, err
 }
 
 const countProgress = `-- name: CountProgress :one
@@ -1277,6 +1354,124 @@ func (q *Queries) ListNames(ctx context.Context, arg ListNamesParams) ([]ListNam
 	for rows.Next() {
 		var i ListNamesRow
 		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNotifications = `-- name: ListNotifications :many
+SELECT n.id, n.reason, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
+    p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
+    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
+    COALESCE((SELECT e.changes -> 'code' ->> 'old' FROM events e
+        WHERE w.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = n.work_item_id AND e.type = 'work_item.deleted' LIMIT 1), '')::text AS old_code
+FROM notifications n
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+LEFT JOIN users a ON a.id = n.actor_id
+LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+LEFT JOIN work_item_comments c ON c.workspace_id = n.workspace_id AND c.id = n.comment_id
+LEFT JOIN events first ON n.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
+LEFT JOIN events last ON n.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
+LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
+WHERE n.workspace_id = $1 AND n.user_id = $2 AND p.archived_at IS NULL
+  AND ($3::boolean OR p.id = ANY ($4::uuid[]))
+  AND (n.id = $5::uuid OR $5::uuid IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+    AND ($6::text = 'all' OR $6::text = 'unread' AND n.read_at IS NULL
+      OR $6::text = 'mentions' AND n.reason = 'mention' OR $6::text = 'assigned' AND n.reason = 'assignment'))
+  AND (NOT $7::boolean OR (n.shown_at, n.id) < ($8::timestamptz, $9::uuid))
+ORDER BY n.shown_at DESC, n.id DESC
+LIMIT $10::int
+`
+
+type ListNotificationsParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+	Only        *uuid.UUID
+	Tab         string
+	HasCursor   bool
+	BeforeTime  time.Time
+	BeforeID    uuid.UUID
+	MaxRows     int32
+}
+
+type ListNotificationsRow struct {
+	ID           uuid.UUID
+	Reason       string
+	ShownAt      time.Time
+	ReadAt       *time.Time
+	DoneAt       *time.Time
+	SnoozedUntil *time.Time
+	ProjectID    uuid.UUID
+	WorkItemID   uuid.UUID
+	ActorID      *uuid.UUID
+	ActorName    string
+	Identifier   string
+	Number       *int32
+	Title        *string
+	Priority     *string
+	DueDate      *time.Time
+	ArchivedAt   *time.Time
+	CommentID    *uuid.UUID
+	Comment      string
+	FirstChanges []byte
+	LastChanges  []byte
+	Completed    bool
+	OldCode      string
+}
+
+// One page of the inbox of one person, the latest first, or a single notification of theirs,
+// which may be done or snoozed. Those of projects that they do not see are missing.
+func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]ListNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, listNotifications,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Only,
+		arg.Tab,
+		arg.HasCursor,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNotificationsRow
+	for rows.Next() {
+		var i ListNotificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Reason,
+			&i.ShownAt,
+			&i.ReadAt,
+			&i.DoneAt,
+			&i.SnoozedUntil,
+			&i.ProjectID,
+			&i.WorkItemID,
+			&i.ActorID,
+			&i.ActorName,
+			&i.Identifier,
+			&i.Number,
+			&i.Title,
+			&i.Priority,
+			&i.DueDate,
+			&i.ArchivedAt,
+			&i.CommentID,
+			&i.Comment,
+			&i.FirstChanges,
+			&i.LastChanges,
+			&i.Completed,
+			&i.OldCode,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -140,6 +140,9 @@ ON CONFLICT (workspace_id, label_group, lower(name)) DO NOTHING;
 -- Also private and archived ones.
 SELECT id, identifier FROM projects WHERE workspace_id = @workspace_id ORDER BY identifier;
 
+-- name: ListArchivedProjects :many
+SELECT id FROM projects WHERE workspace_id = @workspace_id AND archived_at IS NOT NULL;
+
 -- name: LockExpiredProject :one
 -- One that was archived long enough ago.
 SELECT * FROM projects WHERE workspace_id = @workspace_id AND archived_at <= now() - sqlc.arg(retention)::interval

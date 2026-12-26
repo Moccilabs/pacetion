@@ -66,6 +66,8 @@ func (w *dispatchWorker) Work(ctx context.Context, job *river.Job[dispatchArgs])
 	params := make([]river.InsertManyParams, len(w.consumers))
 	for i, c := range w.consumers {
 		params[i].Args = consumeArgs{WorkspaceID: job.Args.WorkspaceID, EventID: job.Args.EventID, Consumer: c.Name}
+		// What people do goes before the thousands of events of an import here, too.
+		params[i].InsertOpts = &river.InsertOpts{Priority: job.Priority}
 	}
 	return w.db.InWorkspace(ctx, job.Args.WorkspaceID, func(tx pgx.Tx) error {
 		if _, err := river.ClientFromContext[pgx.Tx](ctx).InsertManyTx(ctx, tx, params); err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
+	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
@@ -52,7 +53,9 @@ const (
 )
 
 // consumers receive every event. Later modules add theirs here.
-var consumers []event.Consumer
+var consumers = []event.Consumer{
+	notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}),
+}
 
 // app wires the modules together.
 type app struct {
@@ -72,6 +75,7 @@ type app struct {
 	workItems  *workitem.Service
 	documents  *document.Service
 	imports    *integration.Service
+	inbox      *notify.Service
 	readmodel  *readmodel.Service
 	files      *storage.Store
 }
@@ -108,6 +112,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	}
 	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{}), integration.Directory{})
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
+	a.inbox = notify.New(a.db, project.Directory{}, a.workItems, workitem.Directory{})
 	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files)
 	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, a.passwordRule(), resetLinks, cfg.SMTP != nil, a.files); err != nil {
@@ -147,7 +152,7 @@ func exportedData(files *storage.Store) *export.Registry {
 	r := export.NewRegistry()
 	for _, register := range []func(*export.Registry){
 		workspace.RegisterExport, project.RegisterExport, workitem.RegisterExport, document.RegisterExport,
-		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport,
+		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport, notify.RegisterExport,
 	} {
 		register(r)
 	}
@@ -206,6 +211,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 		a.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return a.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
+		notify.AddJobs(cfg, a.db, workspace.Directory{}),
 	); err != nil {
 		return nil, err
 	}
@@ -237,6 +243,7 @@ func (a *app) register(api huma.API) {
 	a.workItems.Register(members)
 	a.documents.Register(members)
 	a.imports.Register(members)
+	a.inbox.Register(members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)
 	if a.paid != nil {

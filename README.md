@@ -262,6 +262,7 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
 | `pacetion active-members` | Prints how many members were active last week, for each workspace and in total. `-week 2026-12-14` takes the week with this day. Someone is active who created, changed or commented on a work item. Guests are left out |
+| `pacetion unread-notifications` | Prints how many notifications were still unread after 7 days, for each workspace and in total. It counts what came between 180 and 7 days ago, without what nobody can open: notifications of archived projects, and of projects that the member may not see any more |
 
 With Compose, run them in the container of the app:
 
@@ -273,9 +274,11 @@ A deleted workspace keeps its URL and its data for 90 days. After that, a daily 
 
 The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
 
+A notification that somebody has read is deleted after 180 days.
+
 ## Take your data out
 
-An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
+An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files, the notifications of each person and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
 
 Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 

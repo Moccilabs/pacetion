@@ -27,6 +27,16 @@ func (Directory) HoldRoles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID
 	} else if err != nil {
 		return nil, err
 	}
+	return roles(ctx, q, workspaceID, userIDs)
+}
+
+// Roles does the same without keeping anything as it is, also for an archived workspace: for
+// what happens after a change, and not as a part of it.
+func (Directory) Roles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) (map[uuid.UUID]authz.Role, error) {
+	return roles(ctx, store.New(tx), workspaceID, userIDs)
+}
+
+func roles(ctx context.Context, q *store.Queries, workspaceID uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]authz.Role, error) {
 	rows, err := q.ListRoles(ctx, store.ListRolesParams{WorkspaceID: workspaceID, UserIds: userIDs})
 	roles := make(map[uuid.UUID]authz.Role, len(rows))
 	for _, row := range rows {

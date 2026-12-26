@@ -78,6 +78,7 @@ func (s *Service) Register(members huma.API) {
 	s.registerImports(members)
 	s.registerOverview(members)
 	s.registerArchive(members)
+	s.registerInbox(members)
 }
 
 func (s *Service) listMembers(ctx context.Context, actor authz.Actor, in *listMembersInput) (memberListBody, error) {

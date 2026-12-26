@@ -218,6 +218,45 @@ export const archiveQuery = (slug: string, tab: ArchiveTab) =>
     getNextPageParam: (page) => page.next_cursor,
   });
 
+export type InboxTab = "all" | "mentions" | "assigned" | "unread";
+
+/** Everything about the inbox of the user, and what they follow. */
+export const inboxKey = (slug: string, ...part: string[]) => ["workspaces", "inbox", slug, ...part];
+
+/** What is neither done nor snoozed, the latest first. */
+export const inboxQuery = (slug: string, tab: InboxTab) =>
+  infiniteQueryOptions({
+    queryKey: inboxKey(slug, "list", tab),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { tab, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/inbox", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** How many there are in each tab. Every page shows the unread ones, and signals keep them right. */
+export const inboxCountsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "counts"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/inbox/counts", { params: { path: { slug } }, signal })).data!,
+    staleTime: 60_000,
+  });
+
+/** One notification, also when it is done or snoozed. */
+export const notificationQuery = (slug: string, id: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "one", id),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/inbox/{notification}", { params: { path: { slug, notification: id } }, signal })).data!,
+  });
+
+/** Whether the user follows a work item. */
+export const subscriptionQuery = (slug: string, item: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "subscription", item),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/subscription", { params: { path: { slug, item } }, signal })).data!,
+  });
+
 /** The projects that the user may import into. */
 export const useOwnProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug, { manage: true })));
 

@@ -8,8 +8,10 @@ import {
   Download01Icon,
   Folder01Icon,
   Home01Icon,
+  InboxIcon,
   Logout01Icon,
   Menu01Icon,
+  Notification01Icon,
   PreferenceHorizontalIcon,
   SecurityCheckIcon,
   Settings01Icon,
@@ -21,7 +23,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
-import { instanceQuery, projectsQuery } from "../api/queries";
+import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
 import { installationParts, type PaidParts } from "../paid";
 import { can } from "../roles";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
@@ -33,7 +35,7 @@ import { usePicture } from "./pictures";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "projects" | "archive" | "settings";
+type Section = "home" | "projects" | "inbox" | "archive" | "settings";
 
 type ShellProps = {
   user: User;
@@ -78,6 +80,7 @@ const railItem = (active: boolean) =>
 
 function IconRail({ user, workspace, section }: { user: User; workspace: Workspace; section: Section }) {
   const picture = usePicture(user.id);
+  const unread = useUnread(workspace);
   return (
     <nav aria-label="Main" className="hidden w-12 shrink-0 flex-col items-center gap-1.5 py-1 md:flex">
       <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} aria-label="Pacetion home" className="mb-4 rounded-[10px]">
@@ -107,13 +110,39 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         )}
       </button>
       <span className="h-px w-4 bg-border" />
+      <Link to="/$slug/inbox" params={{ slug: workspace.slug }} aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"} className={railItem(section === "inbox")}>
+        <Icon icon={InboxIcon} size={18} />
+      </Link>
       <Link to="/$slug/archive" params={{ slug: workspace.slug }} aria-label="Archive" className={railItem(section === "archive")}>
         <Icon icon={Archive01Icon} size={18} />
       </Link>
       <Link to={firstSettingsPage(workspace)} params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
         <Icon icon={Settings01Icon} size={18} />
       </Link>
+      <Bell workspace={workspace} size={18} className="mt-auto size-10 rounded-[10px] text-muted-foreground" />
     </nav>
+  );
+}
+
+/** How many notifications the user has not read yet. Undefined until it is known. */
+const useUnread = (workspace: Workspace) => useQuery(inboxCountsQuery(workspace.slug)).data?.unread;
+
+/** Leads to what is new in the inbox, which is the only page about notifications. */
+function Bell({ workspace, size, className }: { workspace: Workspace; size: number; className: string }) {
+  const unread = useUnread(workspace);
+  return (
+    <Link
+      to="/$slug/inbox"
+      params={{ slug: workspace.slug }}
+      search={{ tab: "unread" }}
+      aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
+      className={`flex shrink-0 items-center justify-center ${className}`}
+    >
+      <span className="relative">
+        <Icon icon={Notification01Icon} size={size} />
+        {unread ? <span className="absolute -top-[2px] -right-[2px] size-[7px] rounded-full bg-destructive outline-[1.5px] outline-background md:outline-canvas" /> : null}
+      </span>
+    </Link>
   );
 }
 
@@ -213,6 +242,11 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
           <SidebarLink to="/$slug" workspace={workspace} icon={Home01Icon}>
             Home
           </SidebarLink>
+          {withRail && (
+            <SidebarLink to="/$slug/inbox" workspace={workspace} icon={InboxIcon}>
+              Inbox
+            </SidebarLink>
+          )}
           {withRail && (
             <SidebarLink to="/$slug/archive" workspace={workspace} icon={Archive01Icon}>
               Archive
@@ -324,7 +358,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/projects" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "security"}`;
+  to: "/$slug" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */
@@ -361,7 +395,8 @@ function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellP
       >
         <Icon icon={Menu01Icon} size={20} />
       </button>
-      <span className="truncate text-[17px] font-semibold">{title}</span>
+      <span className="mr-auto truncate text-[17px] font-semibold">{title}</span>
+      <Bell workspace={workspace} size={20} className="size-9 rounded-full hover:bg-accent" />
       {/* A click on the dialog itself is a click on its backdrop; Escape closes it natively. */}
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
       <dialog
@@ -380,6 +415,7 @@ function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellP
 
 function TabBar({ workspace, section }: { workspace: Workspace; section: Section }) {
   const item = "flex flex-1 flex-col items-center gap-1 py-1 text-[10px] font-medium";
+  const unread = useUnread(workspace);
   return (
     <nav aria-label="Main" className="flex h-[84px] shrink-0 border-t border-border bg-background px-2 pt-2 pb-7 md:hidden">
       <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" ? "" : "text-muted-foreground"}`}>
@@ -389,6 +425,17 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
       <Link to="/$slug/projects" params={{ slug: workspace.slug }} className={`${item} ${section === "projects" ? "" : "text-muted-foreground"}`}>
         <Icon icon={CheckmarkCircle02Icon} size={22} />
         Work
+      </Link>
+      <Link to="/$slug/inbox" params={{ slug: workspace.slug }} aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"} className={`${item} ${section === "inbox" ? "" : "text-muted-foreground"}`}>
+        <span className="relative">
+          <Icon icon={InboxIcon} size={22} />
+          {unread ? (
+            <span className="absolute -top-1.5 left-3 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-on-destructive">
+              {unread > 99 ? "99+" : unread}
+            </span>
+          ) : null}
+        </span>
+        Inbox
       </Link>
       <button type="button" popoverTarget={accountMenuId} className={`${item} ${section === "settings" || section === "archive" ? "" : "text-muted-foreground"}`}>
         <Icon icon={UserIcon} size={22} />

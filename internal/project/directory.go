@@ -70,6 +70,12 @@ func (Directory) WithArchivedAccess(ctx context.Context, tx pgx.Tx, actor authz.
 	return withAccess(ctx, store.New(tx), actor, true)
 }
 
+// Archived returns the archived projects of a workspace. The scope of someone who may see all
+// projects covers them too.
+func (Directory) Archived(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	return store.New(tx).ListArchivedProjects(ctx, workspaceID)
+}
+
 // Statuses returns the statuses of a project in their order, and the one that new work items get.
 func (Directory) Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error) {
 	rows, err := store.New(tx).ListStatuses(ctx, store.ListStatusesParams{WorkspaceID: workspaceID, ProjectID: projectID})

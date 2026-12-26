@@ -169,3 +169,11 @@ RETURNING w.id, w.version, p.id AS parent_id, p.number AS parent_number;
 
 -- name: DeleteItems :exec
 DELETE FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]);
+
+-- name: ListInvolved :many
+-- Who created a work item, has it, or has commented on it. Nobody once it is deleted.
+SELECT w.created_by::uuid AS user_id FROM work_items w WHERE w.workspace_id = @workspace_id AND w.id = @id AND w.created_by IS NOT NULL
+UNION
+SELECT a.assignee_id::uuid FROM work_items a WHERE a.workspace_id = @workspace_id AND a.id = @id AND a.assignee_id IS NOT NULL
+UNION
+SELECT c.created_by::uuid FROM work_item_comments c WHERE c.workspace_id = @workspace_id AND c.work_item_id = @id AND c.created_by IS NOT NULL;
