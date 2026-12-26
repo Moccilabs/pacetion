@@ -1,7 +1,7 @@
-import { Add01Icon, Calendar03Icon, MoreHorizontalIcon, RefreshIcon, ReloadIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, CheckmarkCircle02Icon, MoreHorizontalIcon, RefreshIcon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Fragment, type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { Cycle, Project, User, Workspace } from "../../api/client";
 import { cyclesQuery, useAllCycles } from "../../api/queries";
 import { AppShell } from "../../components/app-shell";
@@ -17,16 +17,11 @@ import { canPlanCycles } from "../../roles";
 import { count } from "../../time";
 import { InviteButton } from "../members/invite-button";
 import { LoadMore, useAccessCheck } from "../members/table-parts";
+import { CycleCard, type State, StateBadge, states, WorkItemsLink } from "./card";
+import { CompleteCycleModal } from "./complete-modal";
 import { CycleModal, DeleteCycleModal } from "./cycle-modal";
-import { addDays, daysOf, timeOf } from "./days";
+import { daysOf, nextDays } from "./days";
 import { type Place, Progress, ProgressMissing, useCycleProgress } from "./progress";
-
-type State = Cycle["state"];
-const states: Record<State, { name: string; tone: "success" | "info" | "neutral" }> = {
-  active: { name: "Active", tone: "success" },
-  upcoming: { name: "Upcoming", tone: "info" },
-  completed: { name: "Completed", tone: "neutral" },
-};
 
 /** Which tab is open, as it stands in the URL. Without a state it is the one with all cycles. */
 export type CyclesSearch = { state?: State };
@@ -54,7 +49,7 @@ export function CyclesScreen({ user, workspace, project, state }: ScreenProps) {
   );
 }
 
-type Open = "new" | { edit: Cycle } | { remove: Cycle };
+type Open = "new" | { edit: Cycle } | { complete: Cycle } | { remove: Cycle };
 
 function Cycles({ user, place, state }: { user: User; place: Place; state: State | undefined }) {
   const { slug, project } = place;
@@ -134,7 +129,31 @@ function Cycles({ user, place, state }: { user: User; place: Place; state: State
             <section aria-label="Active cycle" className="flex flex-col gap-7">
               <h2 className={headingClass}>Active cycle</h2>
               {inState("active").map((cycle) => (
-                <ActiveCycle key={cycle.id} place={place} cycle={cycle} onOpen={onOpen} />
+                <CycleCard
+                  key={cycle.id}
+                  place={place}
+                  cycle={cycle}
+                  timezone={user.timezone}
+                  renderActions={(shown) => (
+                    <>
+                      <WorkItemsLink place={place} cycle={shown} className={buttonClass({ variant: "outline", size: "small" })} />
+                      {onOpen && (
+                        <>
+                          <Button size="small" icon={CheckmarkCircle02Icon} onClick={() => onOpen({ complete: shown })}>
+                            Complete cycle
+                          </Button>
+                          <Menu
+                            label={`Actions for ${shown.name}`}
+                            trigger={<Icon icon={MoreHorizontalIcon} />}
+                            triggerClassName="flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-control hover:bg-accent"
+                          >
+                            <PlanItems cycle={shown} onOpen={onOpen} />
+                          </Menu>
+                        </>
+                      )}
+                    </>
+                  )}
+                />
               ))}
             </section>
           )}
@@ -164,6 +183,9 @@ function Cycles({ user, place, state }: { user: User; place: Place; state: State
         <CycleModal user={user} place={place} {...(today && !all.error && { days: nextDays(all.items, today) })} onClose={close} />
       )}
       {typeof open === "object" && "edit" in open && <CycleModal key={open.edit.id} user={user} place={place} cycle={open.edit} onClose={close} />}
+      {typeof open === "object" && "complete" in open && today && (all.isComplete || all.error) && (
+        <CompleteCycleModal key={open.complete.id} place={place} cycle={open.complete} cycles={all.items} error={all.error} today={today} onClose={close} />
+      )}
       {typeof open === "object" && "remove" in open && <DeleteCycleModal place={place} cycle={open.remove} onClose={close} />}
     </>
   );
@@ -171,72 +193,7 @@ function Cycles({ user, place, state }: { user: User; place: Place; state: State
 
 const headingClass = "text-[15px] leading-[normal] font-semibold";
 
-/** Two weeks after the last cycle, but not in the past. */
-function nextDays(cycles: Cycle[], today: string) {
-  const first = cycles.reduce((day, cycle) => (cycle.ends_on >= day ? addDays(cycle.ends_on, 1) : day), today);
-  return { starts_on: first, ends_on: addDays(first, 13) };
-}
-
 type CycleProps = { place: Place; cycle: Cycle; onOpen: ((open: Open) => void) | undefined };
-
-const StateBadge = ({ state }: { state: State }) => (
-  <Badge dot tone={states[state].tone}>
-    {states[state].name}
-  </Badge>
-);
-
-function ActiveCycle({ place, cycle: listed, onOpen }: CycleProps) {
-  const query = useCycleProgress(place, listed.id);
-  // What stands next to the numbers is as old as they are.
-  const cycle = query.data?.cycle ?? listed;
-  const today = query.data?.today;
-  return (
-    <article aria-label={cycle.name} className="flex flex-col gap-6 rounded-lg border border-border bg-card p-4 shadow-control md:p-6">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex items-center gap-2.5">
-            <h3 className="min-w-0 text-[20px] leading-[normal] font-semibold tracking-[-0.4px] break-words">{cycle.name}</h3>
-            <StateBadge state={cycle.state} />
-          </div>
-          <p className="flex items-start gap-1.5 text-[13px] leading-[normal] text-muted-foreground">
-            <Icon icon={Calendar03Icon} size={14} className="mt-px" />
-            <span className="min-w-0 break-words">
-              {daysOf(cycle)}
-              {[today && timeOf(cycle, today), cycle.lead && `Lead: ${cycle.lead.name}`].map(
-                (part) =>
-                  part && (
-                    <Fragment key={part}>
-                      <span className="mr-1 ml-2">·</span> <span className="inline-block">{part}</span>
-                    </Fragment>
-                  ),
-              )}
-            </span>
-          </p>
-          {cycle.description && <p className="mt-1 text-[13px] leading-normal break-words whitespace-pre-line text-muted-foreground">{cycle.description}</p>}
-        </div>
-        <div className="flex shrink-0 gap-3">
-          <WorkItemsLink place={place} cycle={cycle} className={buttonClass({ variant: "outline", size: "small" })} />
-          {onOpen && (
-            <Menu
-              label={`Actions for ${cycle.name}`}
-              trigger={<Icon icon={MoreHorizontalIcon} />}
-              triggerClassName="flex size-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-control hover:bg-accent"
-            >
-              <PlanItems cycle={cycle} onOpen={onOpen} />
-            </Menu>
-          )}
-        </div>
-      </div>
-      {query.data ? <Progress place={place} progress={query.data} /> : <ProgressMissing query={query} />}
-    </article>
-  );
-}
-
-const WorkItemsLink = ({ place: { slug, project }, cycle, className }: { place: Place; cycle: Cycle; className: string }) => (
-  <Link to="/$slug/projects/$project/work-items" params={{ slug, project: project.identifier }} search={{ cycle: cycle.id }} className={className}>
-    View work items
-  </Link>
-);
 
 const PlanItems = ({ cycle, onOpen }: { cycle: Cycle; onOpen: (open: Open) => void }) => (
   <>
@@ -248,7 +205,9 @@ const PlanItems = ({ cycle, onOpen }: { cycle: Cycle; onOpen: (open: Open) => vo
   </>
 );
 
-/** One line for a cycle that is not active. Its name opens how far it is. */
+const nameClass = "max-w-full self-start truncate rounded-[2px] text-[14px] leading-[normal] font-semibold hover:underline";
+
+/** One line for a cycle that is not active. The name of a completed one leads to its page, and that of a planned one opens how far it is. */
 function CycleRow({ place, cycle, onOpen }: CycleProps) {
   const id = useId();
   const [shown, setShown] = useState(false);
@@ -259,9 +218,15 @@ function CycleRow({ place, cycle, onOpen }: CycleProps) {
       <div className="flex min-h-[59px] items-center gap-2.5 px-4 py-2 md:gap-3.5">
         <Ring percent={completed.percent} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 lg:w-60 lg:flex-none">
-          <button type="button" aria-expanded={shown} aria-controls={id} onClick={() => setShown(!shown)} className="max-w-full self-start truncate rounded-[2px] text-[14px] leading-[normal] font-semibold hover:underline">
-            {name}
-          </button>
+          {isPlanned ? (
+            <button type="button" aria-expanded={shown} aria-controls={id} onClick={() => setShown(!shown)} className={nameClass}>
+              {name}
+            </button>
+          ) : (
+            <Link to="/$slug/projects/$project/cycles/$cycle" params={{ slug: place.slug, project: place.project.identifier, cycle: cycle.id }} className={nameClass}>
+              {name}
+            </Link>
+          )}
           <span className="text-[12px] leading-[normal] text-muted-foreground">{daysOf(cycle)}</span>
         </div>
         <StateBadge state={state} />
@@ -290,12 +255,14 @@ function CycleRow({ place, cycle, onOpen }: CycleProps) {
           triggerClassName="-mr-2 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
         >
           <WorkItemsLink place={place} cycle={cycle} className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[13px] hover:bg-accent focus-visible:outline-offset-[-2px]" />
-          {onOpen && state !== "completed" && <PlanItems cycle={cycle} onOpen={onOpen} />}
+          {onOpen && isPlanned && <PlanItems cycle={cycle} onOpen={onOpen} />}
         </Menu>
       </div>
-      <div id={id} hidden={!shown} className="border-t border-border p-4 md:p-6">
-        {shown && <RowProgress place={place} cycle={cycle} />}
-      </div>
+      {isPlanned && (
+        <div id={id} hidden={!shown} className="border-t border-border p-4 md:p-6">
+          {shown && <RowProgress place={place} cycle={cycle} />}
+        </div>
+      )}
     </li>
   );
 }

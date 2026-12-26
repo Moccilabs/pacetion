@@ -1,5 +1,164 @@
 components:
   schemas:
+    AuditChange:
+      additionalProperties: false
+      properties:
+        field:
+          examples:
+            - role
+          type: string
+        new: {}
+        new_name:
+          type: string
+        old:
+          description: null if there was nothing before.
+        old_name:
+          description: The name of the person whose ID is in old.
+          type: string
+        secret:
+          description: The value changed, but it is not recorded.
+          type: boolean
+      required:
+        - field
+        - old
+        - new
+      type: object
+    AuditEntry:
+      additionalProperties: false
+      properties:
+        actor:
+          $ref: "#/components/schemas/AuditPerson"
+          description: Missing when nobody did it, but Pacetion itself.
+        changes:
+          items:
+            $ref: "#/components/schemas/AuditChange"
+          type: array
+        created_at:
+          format: date-time
+          type: string
+        event:
+          description: Clients show entries with types that they do not know too.
+          examples:
+            - member.role_changed
+          type: string
+        id:
+          type: string
+        project:
+          $ref: "#/components/schemas/AuditProject"
+        subject:
+          $ref: "#/components/schemas/AuditSubject"
+      required:
+        - id
+        - created_at
+        - event
+        - subject
+        - changes
+      type: object
+    AuditLicenseBody:
+      additionalProperties: false
+      properties:
+        ended_at:
+          description: Missing if the license is valid, but has no audit log.
+          format: date-time
+          type: string
+        state:
+          description: "ended: everything here goes on as before."
+          enum:
+            - active
+            - ended
+          type: string
+      required:
+        - state
+      type: object
+    AuditLogBody:
+      additionalProperties: false
+      properties:
+        empty:
+          description: Whether nothing has been recorded in this workspace yet, whatever the filter.
+          type: boolean
+        items:
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+          type: array
+        license:
+          $ref: "#/components/schemas/AuditLicenseBody"
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+        recording_since:
+          description: When this installation got its first license with the audit log. There are no entries from before.
+          format: date-time
+          type: string
+      required:
+        - items
+        - recording_since
+        - empty
+        - license
+      type: object
+    AuditPeopleBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AuditPersonBody"
+          type: array
+      required:
+        - items
+      type: object
+    AuditPerson:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    AuditPersonBody:
+      additionalProperties: false
+      properties:
+        name:
+          description: The name in the latest entry.
+          type: string
+        ref:
+          description: The ID of the person, or pacetion. This is what the filter takes.
+          type: string
+      required:
+        - ref
+        - name
+      type: object
+    AuditProject:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    AuditSubject:
+      additionalProperties: false
+      properties:
+        email:
+          description: Only of a person.
+          type: string
+        id:
+          description: Missing for the installation.
+          type: string
+        name:
+          type: string
+        type:
+          examples:
+            - person
+          type: string
+      required:
+        - type
+        - name
+      type: object
     ChangeBody:
       additionalProperties: false
       properties:
@@ -710,3 +869,269 @@ paths:
       tags:
         - Installation
       x-paid-feature: saml
+  /api/v1/workspaces/{slug}/audit-log:
+    get:
+      description: For owners and admins. Who changed access, settings and security, the newest first. Names are those from the time of the entry. Nobody can change or delete an entry. After the end of the license, recording and reading go on.
+      operationId: list-audit-log
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of who did it. Several stand with commas between them. pacetion stands for what nobody did, but Pacetion itself.
+          explode: false
+          in: query
+          name: person
+          schema:
+            description: The ID of who did it. Several stand with commas between them. pacetion stands for what nobody did, but Pacetion itself.
+            items:
+              type: string
+            maxItems: 100
+            type: array
+        - description: What it is about. Several stand with commas between them.
+          explode: false
+          in: query
+          name: group
+          schema:
+            description: What it is about. Several stand with commas between them.
+            items:
+              enum:
+                - members
+                - invites
+                - project_access
+                - security
+                - workspace_settings
+                - integrations
+                - saml
+                - license
+                - exports
+                - archive
+              type: string
+            maxItems: 100
+            type: array
+        - description: Only the last days, and all time without it.
+          explode: false
+          in: query
+          name: days
+          schema:
+            description: Only the last days, and all time without it.
+            format: int64
+            maximum: 36500
+            minimum: 0
+            type: integer
+        - description: The next_cursor of the page before.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: The next_cursor of the page before.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the entries of the audit log
+      tags:
+        - Audit log
+      x-paid-feature: audit_log
+  /api/v1/workspaces/{slug}/audit-log/export:
+    get:
+      description: For owners and admins. A CSV file with all entries that match the filter, the newest first. Times are in UTC. Values that a spreadsheet would run as a formula start with an apostrophe.
+      operationId: export-audit-log
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of who did it. Several stand with commas between them. pacetion stands for what nobody did, but Pacetion itself.
+          explode: false
+          in: query
+          name: person
+          schema:
+            description: The ID of who did it. Several stand with commas between them. pacetion stands for what nobody did, but Pacetion itself.
+            items:
+              type: string
+            maxItems: 100
+            type: array
+        - description: What it is about. Several stand with commas between them.
+          explode: false
+          in: query
+          name: group
+          schema:
+            description: What it is about. Several stand with commas between them.
+            items:
+              enum:
+                - members
+                - invites
+                - project_access
+                - security
+                - workspace_settings
+                - integrations
+                - saml
+                - license
+                - exports
+                - archive
+              type: string
+            maxItems: 100
+            type: array
+        - description: Only the last days, and all time without it.
+          explode: false
+          in: query
+          name: days
+          schema:
+            description: Only the last days, and all time without it.
+            format: int64
+            maximum: 36500
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            text/csv:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The file
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Download the audit log
+      tags:
+        - Audit log
+      x-paid-feature: audit_log
+  /api/v1/workspaces/{slug}/audit-log/people:
+    get:
+      description: For owners and admins. Everyone who did something that is in the log, also people who have left.
+      operationId: list-audit-log-people
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: Only these, in the form that list-audit-log takes. Several stand with commas between them.
+          explode: false
+          in: query
+          name: id
+          schema:
+            description: Only these, in the form that list-audit-log takes. Several stand with commas between them.
+            items:
+              type: string
+            maxItems: 100
+            type: array
+        - description: Finds names that people have now or had before.
+          explode: false
+          in: query
+          name: search
+          schema:
+            description: Finds names that people have now or had before.
+            maxLength: 200
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPeopleBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List who is in the audit log
+      tags:
+        - Audit log
+      x-paid-feature: audit_log

@@ -74,6 +74,9 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID uuid.UUI
 		return err
 	}
 	if !checked.ok {
+		if err := s.recordRefused(ctx, userID, event.PasswordRefused, methodPassword, reasonWrongPassword); err != nil {
+			return err
+		}
 		return errWrongPassword
 	}
 	hash, err := s.hasher.hash(ctx, changed)
@@ -100,7 +103,10 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID uuid.UUI
 		if err := q.SetPassword(ctx, store.SetPasswordParams{ID: userID, PasswordHash: hash}); err != nil {
 			return err
 		}
-		return deleteOtherSessions(ctx, tx, userID, sessionID)
+		if err := recordNewPassword(ctx, tx, userID, methodPassword); err != nil {
+			return err
+		}
+		return deleteOtherSessions(ctx, tx, userID, sessionID, reasonNewPassword)
 	})
 }
 
@@ -146,7 +152,7 @@ func (s *Service) sessions(ctx context.Context, userID, current uuid.UUID, curso
 
 // Logout ends the session of the request. Someone else may have ended it a moment earlier.
 func (s *Service) Logout(ctx context.Context, userID, sessionID uuid.UUID) error {
-	err := s.EndSession(ctx, userID, sessionID)
+	err := s.endSession(ctx, userID, sessionID, reasonSignedOut)
 	if errors.Is(err, errSessionNotFound) {
 		return nil
 	}
@@ -155,6 +161,10 @@ func (s *Service) Logout(ctx context.Context, userID, sessionID uuid.UUID) error
 
 // EndSession signs one browser of the user out. Another user's session is not found.
 func (s *Service) EndSession(ctx context.Context, userID, sessionID uuid.UUID) error {
+	return s.endSession(ctx, userID, sessionID, reasonRevoked)
+}
+
+func (s *Service) endSession(ctx context.Context, userID, sessionID uuid.UUID, reason string) error {
 	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
 		deleted, err := store.New(tx).DeleteSession(ctx, store.DeleteSessionParams{ID: sessionID, UserID: userID})
 		if err != nil {
@@ -163,6 +173,9 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID uuid.UUID) e
 		if deleted == 0 {
 			return errSessionNotFound
 		}
+		if err := recordEnded(ctx, tx, userID, userID, reason, deleted); err != nil {
+			return err
+		}
 		return event.AnnounceSessionEnded(ctx, tx, userID)
 	})
 }
@@ -170,14 +183,18 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID uuid.UUID) e
 // endOtherSessions signs the user out everywhere else.
 func (s *Service) endOtherSessions(ctx context.Context, userID, kept uuid.UUID) error {
 	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
-		return deleteOtherSessions(ctx, tx, userID, kept)
+		return deleteOtherSessions(ctx, tx, userID, kept, reasonRevoked)
 	})
 }
 
 // deleteOtherSessions ends every session of the user but one, also for the pages that are
 // open in them. No session has the ID uuid.Nil.
-func deleteOtherSessions(ctx context.Context, tx pgx.Tx, userID, kept uuid.UUID) error {
-	if err := store.New(tx).DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: userID, Kept: kept}); err != nil {
+func deleteOtherSessions(ctx context.Context, tx pgx.Tx, userID, kept uuid.UUID, reason string) error {
+	deleted, err := store.New(tx).DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: userID, Kept: kept})
+	if err != nil {
+		return err
+	}
+	if err := recordEnded(ctx, tx, userID, userID, reason, deleted); err != nil {
 		return err
 	}
 	return event.AnnounceSessionEnded(ctx, tx, userID)

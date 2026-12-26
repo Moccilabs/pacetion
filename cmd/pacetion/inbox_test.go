@@ -36,7 +36,13 @@ func (c *client) told(query string) string {
 	c.t.Helper()
 	lines := []string{}
 	for _, n := range c.notifications(query) {
-		line := fmt.Sprint(n["reason"], " ", n["work_item"].(map[string]any)["code"])
+		var about any
+		if item, ok := n["work_item"].(map[string]any); ok {
+			about = item["code"]
+		} else {
+			about = n["cycle"].(map[string]any)["name"]
+		}
+		line := fmt.Sprint(n["reason"], " ", about)
 		if actor, ok := n["actor"].(map[string]any); ok {
 			first, _, _ := strings.Cut(actor["name"].(string), " ")
 			line = first + " " + line
@@ -182,8 +188,8 @@ func TestImportsNotifyNobody(t *testing.T) {
 	if n := tm.count(t, "SELECT count(*) FROM notifications"); n != 0 {
 		t.Errorf("an import made %d notifications", n)
 	}
-	if n := tm.count(t, "SELECT count(*) FROM river_job j WHERE kind = 'event.consume' AND priority <> CASE WHEN (SELECT import_id FROM events WHERE id::text = j.args ->> 'event_id') IS NULL THEN 1 ELSE 4 END"); n != 0 {
-		t.Errorf("%d jobs of an import are in the way of others", n)
+	if n := tm.count(t, "SELECT count(*) FROM river_job j WHERE kind = 'event.consume' AND (SELECT import_id FROM events WHERE id::text = j.args ->> 'event_id') IS NOT NULL"); n != 0 {
+		t.Errorf("an import made %d jobs that do nothing", n)
 	}
 	// Whoever has an imported work item follows it like any other.
 	tm.jon.comment(map[string]any{"id": tm.text(t, "SELECT id::text FROM work_items WHERE title = 'One'")}, "Hi").want(t, http.StatusCreated, "")

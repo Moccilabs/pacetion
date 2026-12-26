@@ -1,7 +1,14 @@
 -- name: CreateWorkspace :one
-INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone)
-VALUES (@id, @name, @slug, @team_size, @use_cases, @timezone)
+INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone, is_demo)
+VALUES (@id, @name, @slug, @team_size, @use_cases, @timezone, @is_demo)
 RETURNING *;
+
+-- name: EnterDemo :exec
+-- The trigger on workspaces lets only a transaction that says so create or delete one of a demo.
+SELECT set_config('app.demo', 'on', true);
+
+-- name: PurgeDemo :execrows
+DELETE FROM workspaces WHERE id = @id AND is_demo;
 
 -- name: CreateMembership :exec
 INSERT INTO memberships (id, workspace_id, user_id, role)
@@ -126,7 +133,7 @@ UPDATE invites i SET expires_at = now()
 FROM invites before
 WHERE i.workspace_id = @workspace_id AND i.role = ANY (sqlc.arg(roles)::text[]) AND i.expires_at > now()
   AND before.id = i.id
-RETURNING i.id, before.expires_at AS old_expires_at, i.expires_at;
+RETURNING i.id, i.email, before.expires_at AS old_expires_at, i.expires_at;
 
 -- name: GetJoinLink :one
 SELECT id, expires_at FROM join_links WHERE workspace_id = @workspace_id AND expires_at > now();
@@ -159,6 +166,14 @@ SELECT user_id, role FROM memberships WHERE workspace_id = @workspace_id AND use
 -- name: ListWorkspaceIDs :many
 -- Of all workspaces, for daily work that every one of them needs.
 SELECT id FROM workspaces;
+
+-- name: ListLastingWorkspaceIDs :many
+-- Also of archived ones that can come back, but not of those that are purged.
+SELECT id FROM workspaces WHERE archived_at IS NULL OR archived_at > now() - sqlc.arg(retention)::interval;
+
+-- name: ListLastingWorkspaceIDsOfUser :many
+SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.user_id = @user_id AND (w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval);
 
 -- name: ListOwnerIDs :many
 -- Of all workspaces that are not archived and were created before that time.

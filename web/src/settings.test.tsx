@@ -18,10 +18,10 @@ const comeBack = () => window.dispatchEvent(new Event("visibilitychange"));
 
 describe("the settings menu", () => {
   test.each([
-    ["owner", ["Profile", "Preferences", "Security", "General", "Members", "Labels", "Import & export"], "/acme/settings/general"],
-    ["admin", ["Profile", "Preferences", "Security", "General", "Members", "Labels", "Import & export"], "/acme/settings/general"],
-    ["member", ["Profile", "Preferences", "Security", "Members", "Labels"], "/acme/settings/profile"],
-    ["guest", ["Profile", "Preferences", "Security"], "/acme/settings/profile"],
+    ["owner", ["Profile", "Preferences", "Notifications", "Security", "General", "Members", "Labels", "Import & export"], "/acme/settings/general"],
+    ["admin", ["Profile", "Preferences", "Notifications", "Security", "General", "Members", "Labels", "Import & export"], "/acme/settings/general"],
+    ["member", ["Profile", "Preferences", "Notifications", "Security", "Members", "Labels"], "/acme/settings/profile"],
+    ["guest", ["Profile", "Preferences", "Notifications", "Security"], "/acme/settings/profile"],
   ] as const)("lists what an %s can open", async (role, pages, first) => {
     fakeServer({ user: rafi, workspaces: [acmeAs(role)] });
     const app = open("/acme");

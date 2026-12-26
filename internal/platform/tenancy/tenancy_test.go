@@ -127,3 +127,49 @@ func TestInWorkspace(t *testing.T) {
 		t.Errorf("%d workspaces after rollback (err %v)", n, err)
 	}
 }
+
+// Something about an account belongs to several workspaces at once.
+func TestVisit(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t, dbtest.New(t).AppURL())
+	db := tenancy.New(pool)
+	a, b := uuid.New(), uuid.New()
+	for id, slug := range map[uuid.UUID]string{a: "alpha", b: "beta"} {
+		if _, err := pool.Exec(t.Context(), "INSERT INTO workspaces (id, name, slug) VALUES ($1, $2, $2)", id, slug); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visit := func(tx pgx.Tx) error {
+		return tenancy.Visit(t.Context(), tx, []uuid.UUID{a, b}, func(id uuid.UUID) error { return addEvent(tx, t, id) })
+	}
+	if err := db.InWorkspace(t.Context(), a, func(tx pgx.Tx) error {
+		if err := visit(tx); err != nil {
+			return err
+		}
+		if n := countEvents(tx, t); n != 1 {
+			t.Errorf("back in the first workspace, the transaction sees %d events, want 1", n)
+		}
+		return addEvent(tx, t, a)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InGlobal(t.Context(), func(tx pgx.Tx) error {
+		if err := visit(tx); err != nil {
+			return err
+		}
+		if n := countEvents(tx, t); n != 0 {
+			t.Errorf("outside again, the transaction sees %d events", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InWorkspace(t.Context(), b, func(tx pgx.Tx) error {
+		if n := countEvents(tx, t); n != 2 {
+			t.Errorf("the second workspace has %d events, want 2", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

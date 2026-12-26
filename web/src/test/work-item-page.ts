@@ -110,8 +110,17 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
   if (id === "search") {
     const search = url.searchParams.get("search")!.toLowerCase();
     const project = url.searchParams.get("project");
+    const limit = Number(url.searchParams.get("limit"));
     const found = state.workItems.filter((item) => `${item.code} ${item.title}`.toLowerCase().includes(search) && (!project || item.project === project));
-    return { body: { items: found.map((item) => ref(state, item)) } };
+    const hits = found.map((item) => {
+      const start = item.title.toLowerCase().indexOf(search);
+      return { ...ref(state, item), found_in: start < 0 ? "code" : "title", title_matches: start < 0 ? [] : [{ start, end: start + search.length }] };
+    });
+    return { body: { items: hits.slice(0, limit), has_more: hits.length > limit } };
+  }
+  if (id === "refs") {
+    const ids = url.searchParams.get("id")!.split(",");
+    return { body: { items: ids.flatMap((wanted) => state.workItems.filter((item) => item.id === wanted)).map((item) => ref(state, item)) } };
   }
   const item = find(id);
   if (!part || !["details", "links", "neighbors", "activity", "comments", "attachments"].includes(part)) return undefined;

@@ -22,6 +22,8 @@ const other =
 export const seller = other("seller", { COMPOSE_FILE: `${process.env.COMPOSE_FILE}:e2e/sales.yaml` });
 /** It has an https address, which SAML needs. */
 export const sso = other("sso", { PACETION_BASE_URL: "https://pacetion.example" });
+/** It gives every visitor a workspace of their own. */
+export const demo = other("demo", {});
 
 /** Changes what no user can, such as the time. */
 export const sql = (statements: string) => composeWith(statements, "exec", "-T", "postgres", "psql", "-U", "pacetion_owner", "-d", "pacetion", "-v", "ON_ERROR_STOP=1", "-At");

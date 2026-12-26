@@ -24,4 +24,6 @@ type Cycle struct {
 	Version     int32
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	CompletedBy *uuid.UUID
+	Result      []byte
 }

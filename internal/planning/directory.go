@@ -36,6 +36,15 @@ func (Directory) CycleNames(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUI
 	return names, err
 }
 
+// OpenCycles returns the cycles of a project that work items can come into, the first one first.
+func (Directory) OpenCycles(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, names []string, err error) {
+	rows, err := store.New(tx).ListOpenCycles(ctx, store.ListOpenCyclesParams{WorkspaceID: workspaceID, ProjectID: projectID})
+	for _, row := range rows {
+		ids, names = append(ids, row.ID), append(names, row.Name)
+	}
+	return ids, names, err
+}
+
 // Upkeep keeps cycles right when the people of their project change. It works inside the
 // transactions of the project module, which holds the lock on the project or on the whole
 // workspace. Cycles of archived projects change too, because those can come back.
@@ -51,7 +60,8 @@ func (*Upkeep) CycleLeads(ctx context.Context, tx pgx.Tx, workspaceID, projectID
 	return store.New(tx).ListLeads(ctx, store.ListLeadsParams{WorkspaceID: workspaceID, ProjectID: projectID})
 }
 
-// ClearCycleLead leaves the cycles that someone leads without a lead, except in some projects.
+// ClearCycleLead leaves the cycles that someone leads without a lead, except completed ones and those
+// in some projects.
 func (u *Upkeep) ClearCycleLead(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, except authz.ProjectScope) error {
 	if except.All {
 		return nil

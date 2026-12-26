@@ -1,6 +1,7 @@
 import type { Notification } from "../../api/client";
 import type { InboxTab } from "../../api/queries";
 import { momentOf, wallTime } from "../../timezone";
+import { count } from "../../time";
 import { dayOf, plainDate, priorities, shortDate, today } from "../work-items/view";
 
 export const tabs: Record<InboxTab, string> = { all: "All", mentions: "Mentions", assigned: "Assigned", unread: "Unread" };
@@ -18,20 +19,38 @@ export function parseInboxSearch({ tab, notification }: Record<string, unknown>)
 
 export const inboxSearch = (tab: InboxTab, notification?: string): InboxSearch => ({ ...(tab !== "all" && { tab }), ...(notification && { notification }) });
 
+/** What the notification begins with: who did it, or for a reminder when something is due. */
+export function lead({ reason, actor, due_date: due }: Notification, timezone: string, now = new Date()): string {
+  const day = today(timezone, now);
+  if (reason === "cycle") return due ? `Cycle ${due < day ? "ended" : "ends"} ${due === day ? "today" : due === plusDays(day, 1) ? "tomorrow" : shortDate(due, day)}` : "Cycle ends soon";
+  if (reason !== "due_date") return actor?.name ?? "Someone";
+  if (!due) return "Due soon";
+  return due === day ? "Due today" : due === plusDays(day, 1) ? "Due tomorrow" : `Due ${shortDate(due, day)}`;
+}
+
 /** What somebody did, after their name. */
 export function verb({ reason, status }: Notification): string {
   if (reason === "status") return status?.completed ? "completed" : "changed status";
-  return { mention: "mentioned you", comment: "commented", assignment: "assigned you" }[reason];
+  return { due_date: "", cycle: "", mention: "mentioned you", comment: "commented", assignment: "assigned you" }[reason];
 }
 
-/** The same before the code of the work item. */
+/** The same before the code of the work item, or the name of the cycle. */
 export function subject({ reason, status }: Notification): string {
   if (reason === "status") return status?.completed ? "Completed" : "Changed the status of";
-  return { mention: "Mentioned you in", comment: "Commented on", assignment: "Assigned you" }[reason];
+  return { due_date: "Reminder for", cycle: "Reminder for", mention: "Mentioned you in", comment: "Commented on", assignment: "Assigned you" }[reason];
+}
+
+/** What the user still has to do in a cycle. */
+function openIn({ state, open_count: open }: NonNullable<Notification["cycle"]>): string {
+  if (state === "deleted") return "It was deleted.";
+  if (state === "completed") return "It is completed.";
+  return open === 0 ? "All your work items in it are done." : `You have ${count(open, "open work item")} in it.`;
 }
 
 /** One line about it, below the title of the work item. */
-export function detail({ reason, comment, status, work_item: item }: Notification, timezone: string): string {
+export function detail({ reason, comment, status, due_date: due, work_item: item, cycle }: Notification, timezone: string): string {
+  if (cycle) return openIn(cycle);
+  if (!item) return ""; // from a newer version
   if (item.state === "deleted") return "It was deleted for good.";
   switch (reason) {
     case "mention":
@@ -41,10 +60,16 @@ export function detail({ reason, comment, status, work_item: item }: Notificatio
       const parts = [item.due_date && `Due ${shortDate(item.due_date, today(timezone))}`, item.priority && item.priority !== "none" && `${priorities[item.priority]} priority`];
       return parts.filter(Boolean).join(" · ") || "No due date";
     }
+    case "due_date": {
+      const parts = [due && shortDate(due, today(timezone)), item.priority && item.priority !== "none" && `${priorities[item.priority]} priority`];
+      return parts.filter(Boolean).join(" · ");
+    }
     case "status":
       if (!status) return "";
       if (status.completed) return "Marked as done";
       return status.from === status.to ? `Back to ${status.to}` : `${status.from} → ${status.to}`;
+    case "cycle":
+      return "";
   }
 }
 

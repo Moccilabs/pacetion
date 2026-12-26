@@ -104,8 +104,13 @@ func lock(ctx context.Context, pool *pgxpool.Pool, query string, id int64) (func
 		return nil, ErrSchemaLocked
 	}
 	return func() {
-		// Closing the connection releases the lock, whatever state it is in.
-		_ = conn.Hijack().Close(context.WithoutCancel(ctx))
+		// Closing the connection releases the lock, whatever state it is in. But PostgreSQL does that a
+		// moment later, and whoever tries to take the lock right after this must not find it held.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		c := conn.Hijack()
+		_, _ = c.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+		_ = c.Close(ctx)
 	}, nil
 }
 
@@ -227,9 +232,21 @@ func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, app AppRole) error {
 			"REVOKE INSERT, UPDATE, DELETE ON goose_db_version, schema_info, river_migration FROM %s",
 			// Events are a record of what happened: append only.
 			"REVOKE UPDATE, DELETE ON events, instance_events FROM %s",
+			// So is the audit log, and that this installation has one.
+			"REVOKE UPDATE, DELETE ON audit_entries, audit_recording FROM %s",
 		} {
 			if _, err := tx.Exec(ctx, fmt.Sprintf(grant, quoted)); err != nil {
 				return fmt.Errorf("grant access to role %s: %w", role, err)
+			}
+		}
+		// Nobody else may call it. Schemas from before the search do not have it.
+		var search *string
+		if err := tx.QueryRow(ctx, "SELECT to_regprocedure('public.search_work_items(text, boolean, uuid[], int)')::text").Scan(&search); err != nil {
+			return fmt.Errorf("look for the search function: %w", err)
+		}
+		if search != nil {
+			if _, err := tx.Exec(ctx, fmt.Sprintf("GRANT EXECUTE ON FUNCTION %s TO %s", *search, quoted)); err != nil {
+				return fmt.Errorf("grant the search to role %s: %w", role, err)
 			}
 		}
 		// In the same transaction that lets the app in: the upgrade is over (MarkUpgrade).

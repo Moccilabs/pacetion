@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import type { Instance, Invite, Label, LatestActivity, Member, Notification, Session, User, Workspace } from "../api/client";
 import { answerHome } from "./home";
-import { answerInbox } from "./inbox";
+import { answerInbox, changed, settings } from "./inbox";
 import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
 import type { Page } from "./work-item-page";
@@ -22,8 +22,8 @@ export const rafi: User = {
   has_password: true,
 };
 export const permissions = {
-  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
-  admin: ["workspace.view", "workspace.manage", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
+  admin: ["workspace.view", "workspace.manage", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage"],
   member: ["workspace.view", "project.create", "member.view"],
   guest: ["workspace.view"],
 };
@@ -96,6 +96,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     inbox: initial.inbox ?? [],
     following: {} as Record<string, boolean>,
     latest: initial.latest ?? [],
+    settings: settings(initial.sendsEmail ? (initial.user ?? rafi).email : undefined),
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];
   let pictures = 0;
@@ -215,6 +216,9 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
       case "PUT /join-link":
         if (operation.endsWith("reset")) state.joinToken = "fresh-token";
         return { body: { url: `http://localhost:3000/join/${state.joinToken}`, expires_at: new Date(Date.now() + 6.5 * 86_400_000).toISOString() } };
+      case "GET /notification-settings":
+      case "PATCH /notification-settings":
+        return { body: (state.settings = changed(state.settings, body)) };
       default:
         return answerHome(state, operation, url) ?? answerInbox(state, operation.split(" ")[0]!, operation.split("/").slice(1), url, body) ?? answerProjects(state, operation, url, body);
     }

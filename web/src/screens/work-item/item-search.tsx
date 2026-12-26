@@ -17,14 +17,14 @@ type Props = {
   onPick: (item: WorkItemRef) => void;
 };
 
-/** Finds a work item by its code or title. */
+/** Finds a work item by its code or by words. */
 export function ItemSearch({ slug, project, without, disabled = false, onPick }: Props) {
   const { search, ...field } = useSearch();
   const found = useQuery({ ...foundWorkItemsQuery(slug, search, project), enabled: search !== "", placeholderData: keepPreviousData });
   const items = search ? (found.data?.filter(({ id }) => !without.has(id)) ?? []) : [];
   return (
     <div className="flex flex-col gap-1">
-      <SearchField label="Find a work item" placeholder="Code or title…" search={field} maxLength={maxTitle} className="h-8 w-full text-[13px]" />
+      <SearchField label="Find a work item" placeholder="Code or words…" search={field} maxLength={maxTitle} className="h-8 w-full text-[13px]" />
       {found.error && search ? (
         <Alert title="Couldn't search">{found.error.message}</Alert>
       ) : (
@@ -42,7 +42,7 @@ export function ItemSearch({ slug, project, without, disabled = false, onPick }:
       )}
       {items.length === 0 && !found.error && (
         <p aria-live="polite" className="px-2 py-1.5 text-[13px] text-muted-foreground">
-          {!search ? "Type a code or a part of a title." : found.isFetching ? "Searching…" : "Nothing matches."}
+          {!search ? "Type a code or some words." : found.isFetching ? "Searching…" : search.length === 1 && !/^[1-9]$/.test(search) ? "Type at least two characters." : "Nothing matches."}
         </p>
       )}
     </div>

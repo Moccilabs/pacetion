@@ -186,7 +186,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 		if err := event.RecordFirst(ctx, tx, event.FirstAccountCreated, user.ID); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, user.ID, withPassword, in.UserAgent, shortSession)
+		session, err = createSession(ctx, tx, user.ID, withPassword, in.UserAgent, shortSession)
 		return err
 	})
 	return session, err
@@ -258,7 +258,7 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 		if err := s.invites.Join(ctx, tx, in.Token, user.ID, user.Email); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, user.ID, withPassword, in.UserAgent, shortSession)
+		session, err = createSession(ctx, tx, user.ID, withPassword, in.UserAgent, shortSession)
 		return err
 	})
 	var pgErr *pgconn.PgError
@@ -303,8 +303,14 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) 
 	if err != nil {
 		return NewSession{}, err
 	}
+	refuse := func() error {
+		if err := s.recordRefused(ctx, checked.userID, event.SignInFailed, methodPassword, reasonWrongPassword); err != nil {
+			return err
+		}
+		return errInvalidCredentials
+	}
 	if !checked.ok {
-		return NewSession{}, errInvalidCredentials
+		return NewSession{}, refuse()
 	}
 	lifetime := shortSession
 	if in.Remember {
@@ -327,13 +333,20 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) 
 			return err
 		}
 		// Only somebody with the right password learns this. It is not a failed attempt.
-		if refused, err = s.rule.refuses(ctx, tx, checked.userID); err != nil || refused {
+		if refused, err = s.rule.refuses(ctx, tx, checked.userID); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, q, checked.userID, withPassword, in.UserAgent, lifetime)
+		if refused {
+			return record(ctx, tx, event.SignInFailed, checked.userID,
+				map[string]event.Change{"method": {New: methodPassword}, "reason": {New: reasonSSORequired}})
+		}
+		session, err = createSession(ctx, tx, checked.userID, withPassword, in.UserAgent, lifetime)
 		return err
 	})
-	if err == nil && refused {
+	switch {
+	case errors.Is(err, errInvalidCredentials):
+		err = refuse()
+	case err == nil && refused:
 		err = errSSORequired
 	}
 	return session, err
@@ -451,15 +464,18 @@ func (s *Service) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 // withPassword stands in sessions for the name of a Provider.
 const withPassword = ""
 
-func createSession(ctx context.Context, q *store.Queries, userID uuid.UUID, provider, userAgent string, lifetime time.Duration) (NewSession, error) {
+func createSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, provider, userAgent string, lifetime time.Duration) (NewSession, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return NewSession{}, err
 	}
-	token := newToken()
+	q, token := store.New(tx), newToken()
 	if err := q.CreateSession(ctx, store.CreateSessionParams{
 		ID: id, UserID: userID, TokenHash: hashToken(token), UserAgent: cleanUserAgent(userAgent), Provider: provider, Lifetime: lifetime,
 	}); err != nil {
+		return NewSession{}, err
+	}
+	if err := record(ctx, tx, event.SignedIn, userID, map[string]event.Change{"method": {New: method(provider)}}); err != nil {
 		return NewSession{}, err
 	}
 	user, err := q.GetUser(ctx, userID)
@@ -499,15 +515,16 @@ func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[cleanupArgs]) err
 	})
 }
 
-// AddJobs registers the job that sends reset links, and the hourly removal of expired
-// sessions, reset links, old sign-in attempts, and sessions that go against the rule. mailer is nil when the installation
-// sends no email.
+// AddJobs registers the jobs that send reset links and record failed sign-ins, and the hourly
+// removal of expired sessions, reset links, old sign-in attempts, and sessions that go against the
+// rule. mailer is nil when the installation sends no email.
 func AddJobs(cfg *river.Config, db *tenancy.DB, rule *PasswordRule, links *Links, mailer Mailer) error {
 	cfg.PeriodicJobs = append(cfg.PeriodicJobs, river.NewPeriodicJob(river.PeriodicInterval(time.Hour),
 		func() (river.JobArgs, *river.InsertOpts) { return cleanupArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: true}))
 	return errors.Join(
 		river.AddWorkerSafely(cfg.Workers, &cleanupWorker{db: db, rule: rule}),
+		river.AddWorkerSafely(cfg.Workers, &refusedWorker{db: db}),
 		river.AddWorkerSafely(cfg.Workers, &resetEmailWorker{db: db, rule: rule, links: links, mailer: mailer}),
 	)
 }

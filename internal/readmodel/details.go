@@ -63,7 +63,8 @@ type itemProjectBody struct {
 	Name       string    `json:"name"`
 }
 
-type workItemRefBody struct {
+// WorkItemRefBody is what other places show of a work item. It is exported so that the schemas can embed it.
+type WorkItemRefBody struct {
 	ID         uuid.UUID `json:"id"`
 	Code       string    `json:"code" example:"API-3"`
 	Title      string    `json:"title"`
@@ -76,7 +77,7 @@ type workItemRefBody struct {
 type workItemDetailsBody struct {
 	WorkItem   ListedWorkItemBody `json:"work_item"`
 	Project    itemProjectBody    `json:"project"`
-	Parent     *workItemRefBody   `json:"parent,omitempty" doc:"The work item that this one is a sub-task of. Missing while that one is archived."`
+	Parent     *WorkItemRefBody   `json:"parent,omitempty" doc:"The work item that this one is a sub-task of. Missing while that one is archived."`
 	ArchivedAt *time.Time         `json:"archived_at,omitempty" doc:"Set while it is archived. Then nobody can change it, and those who may archive it can restore it."`
 }
 
@@ -91,26 +92,12 @@ type listLinksInput struct {
 }
 
 type workItemRefsBody struct {
-	Items      []workItemRefBody `json:"items" nullable:"false"`
+	Items      []WorkItemRefBody `json:"items" nullable:"false"`
 	NextCursor string            `json:"next_cursor,omitempty" doc:"Missing on the last page."`
 }
 
 type workItemRefsOutput struct {
 	Body workItemRefsBody
-}
-
-type searchWorkItemsInput struct {
-	Slug   string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
-	Search string `query:"search" required:"true" minLength:"1" maxLength:"255" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line" doc:"Part of a title, or the beginning of a code."`
-	// Only for narrowing down: the actor's scope decides what is found.
-	Project string `query:"project" format:"uuid" doc:"The ID of a project, for only its work items."`
-	Limit   int    `query:"limit" minimum:"1" maximum:"50" default:"10"`
-}
-
-type foundWorkItemsOutput struct {
-	Body struct {
-		Items []workItemRefBody `json:"items" nullable:"false"`
-	}
 }
 
 type neighborsInput struct {
@@ -150,17 +137,6 @@ func (s *Service) registerDetails(members huma.API) {
 	}, func(ctx context.Context, in *listLinksInput) (*workItemRefsOutput, error) {
 		body, err := s.listLinks(ctx, httpapi.CurrentActor(ctx), in)
 		return &workItemRefsOutput{Body: body}, err
-	})
-
-	huma.Register(members, huma.Operation{
-		OperationID: "search-work-items", Method: http.MethodGet, Path: "/work-items/search", Tags: tags,
-		Summary: "Find work items in all projects", Description: "In the projects that the signed-in user may see. One with exactly this code comes first, then the ones that changed last.",
-		Errors: []int{http.StatusUnprocessableEntity},
-	}, func(ctx context.Context, in *searchWorkItemsInput) (*foundWorkItemsOutput, error) {
-		out := &foundWorkItemsOutput{}
-		var err error
-		out.Body.Items, err = s.searchWorkItems(ctx, httpapi.CurrentActor(ctx), in)
-		return out, err
 	})
 
 	huma.Register(members, huma.Operation{
@@ -219,8 +195,8 @@ func (s *Service) workItemDetails(ctx context.Context, actor authz.Actor, ref st
 	return body, err
 }
 
-func toRef(row store.ListLinkedWorkItemsRow) workItemRefBody {
-	return workItemRefBody{
+func toRef(row store.ListLinkedWorkItemsRow) WorkItemRefBody {
+	return WorkItemRefBody{
 		ID: row.ID, Code: code(row.Identifier, row.Number), Title: row.Title, StatusName: row.StatusName, StatusColor: row.StatusColor, StatusCategory: row.StatusCategory,
 	}
 }
@@ -258,32 +234,13 @@ func (s *Service) listLinks(ctx context.Context, actor authz.Actor, in *listLink
 			rows = rows[:in.Limit]
 			body.NextCursor = httpapi.EncodeCursor(rows[in.Limit-1].ID)
 		}
-		body.Items = make([]workItemRefBody, len(rows))
+		body.Items = make([]WorkItemRefBody, len(rows))
 		for n, row := range rows {
 			body.Items[n] = toRef(row)
 		}
 		return nil
 	})
 	return body, err
-}
-
-func (s *Service) searchWorkItems(ctx context.Context, actor authz.Actor, in *searchWorkItemsInput) (found []workItemRefBody, err error) {
-	scope := authz.Scope(actor, authz.ProjectView)
-	var project *uuid.UUID
-	if id, err := uuid.Parse(in.Project); err == nil {
-		project = &id
-	}
-	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		rows, err := store.New(tx).SearchWorkItems(ctx, store.SearchWorkItemsParams{
-			WorkspaceID: actor.WorkspaceID, AllProjects: scope.All, Projects: filled(scope.Projects), Search: in.Search, OnlyProject: project, MaxRows: int32(in.Limit),
-		})
-		found = make([]workItemRefBody, len(rows))
-		for n, row := range rows {
-			found[n] = toRef(store.ListLinkedWorkItemsRow(row))
-		}
-		return err
-	})
-	return found, err
 }
 
 func (s *Service) neighbors(ctx context.Context, actor authz.Actor, in *neighborsInput) (body neighborsBody, err error) {
@@ -374,6 +331,7 @@ type activityBody struct {
 	Actor    *personBody          `json:"actor,omitempty" doc:"Missing when the account is gone, or when the system did it."`
 	Imported bool                 `json:"imported,omitempty" doc:"Whether an import did it."`
 	Comment  *activityCommentBody `json:"comment,omitempty" doc:"Only for the type comment."`
+	Cause    string               `json:"cause,omitempty" example:"cycle.completed" doc:"The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in."`
 	Changes  []fieldChangeBody    `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
 	WorkItem *namedWorkItemBody   `json:"work_item,omitempty" doc:"The sub-task or the linked work item that it is about."`
 	FileName string               `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
@@ -509,7 +467,7 @@ func explain(ctx context.Context, q *store.Queries, actor authz.Actor, rows []st
 
 	entries := make([]activityBody, len(rows))
 	for n, row := range rows {
-		entry := activityBody{ID: row.ID, Type: row.Type, At: row.CreatedAt.UTC(), Imported: row.Imported}
+		entry := activityBody{ID: row.ID, Type: row.Type, At: row.CreatedAt.UTC(), Imported: row.Imported, Cause: row.Cause}
 		if row.ActorID != nil {
 			entry.Actor = &personBody{UserID: *row.ActorID, Name: row.ActorName}
 		}

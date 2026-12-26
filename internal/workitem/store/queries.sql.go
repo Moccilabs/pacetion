@@ -964,6 +964,60 @@ func (q *Queries) LockSome(ctx context.Context, arg LockSomeParams) ([]uuid.UUID
 	return items, nil
 }
 
+const moveUnfinished = `-- name: MoveUnfinished :many
+WITH unfinished AS (
+    SELECT i.id FROM work_items i
+    WHERE i.workspace_id = $1 AND i.project_id = $2 AND i.cycle_id = $3::uuid AND i.status_id <> ALL ($4::uuid[])
+    ORDER BY i.id FOR UPDATE
+)
+UPDATE work_items w SET cycle_id = $5::uuid, version = w.version + 1, updated_at = now()
+FROM unfinished u
+WHERE w.workspace_id = $1 AND w.id = u.id
+RETURNING w.id, w.version, (w.archived_at IS NOT NULL)::boolean AS archived
+`
+
+type MoveUnfinishedParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	FromCycle   uuid.UUID
+	Done        []uuid.UUID
+	ToCycle     *uuid.UUID
+}
+
+type MoveUnfinishedRow struct {
+	ID       uuid.UUID
+	Version  int32
+	Archived bool
+}
+
+// What is not completed goes from one cycle into another one, or out of any. The rows are locked in
+// the order of their IDs, as by other changes of many work items.
+func (q *Queries) MoveUnfinished(ctx context.Context, arg MoveUnfinishedParams) ([]MoveUnfinishedRow, error) {
+	rows, err := q.db.Query(ctx, moveUnfinished,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.FromCycle,
+		arg.Done,
+		arg.ToCycle,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MoveUnfinishedRow
+	for rows.Next() {
+		var i MoveUnfinishedRow
+		if err := rows.Scan(&i.ID, &i.Version, &i.Archived); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const rankAfter = `-- name: RankAfter :one
 SELECT COALESCE((
     SELECT rank FROM work_items

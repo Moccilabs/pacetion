@@ -19,6 +19,9 @@ const systems: [RegExp, string][] = [
   [/\bLinux\b/, "Linux"],
 ];
 
+/** The key that keyboards call shortcuts with. */
+export const modifierKey = /\b(Mac|iPhone|iPad)/.test(navigator.userAgent) ? "⌘" : "Ctrl";
+
 /** A name for the browser that a user agent header describes, such as "Chrome on macOS". */
 export function deviceOf(userAgent: string): Device {
   const find = (list: [RegExp, string][]) => list.find(([pattern]) => pattern.test(userAgent))?.[1];

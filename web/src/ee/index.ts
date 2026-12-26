@@ -1,5 +1,6 @@
-import { File02Icon, Key01Icon } from "@hugeicons/core-free-icons";
+import { Audit02Icon, File02Icon, Key01Icon } from "@hugeicons/core-free-icons";
 import type { PaidParts } from "../paid";
+import { AuditLogScreen } from "./audit-log";
 import { LicenseNotice } from "./license-notice";
 import { LicenseScreen } from "./license";
 import { licenseQuery, samlQuery } from "./queries";
@@ -10,6 +11,9 @@ export const paid: PaidParts = {
   installationPages: {
     license: { title: "License", icon: File02Icon, load: (queryClient) => queryClient.fetchQuery(licenseQuery), Component: LicenseScreen },
     saml: { title: "SAML", icon: Key01Icon, load: (queryClient) => queryClient.fetchQuery(samlQuery), Component: SAMLScreen },
+  },
+  workspacePages: {
+    "audit-log": { title: "Audit log", icon: Audit02Icon, permission: "audit_log.view", feature: "audit_log", Component: AuditLogScreen },
   },
   InstallationNotice: LicenseNotice,
   signIn: { feature: "saml", Button: ContinueWithSSO, pages: { connect: ConnectScreen, refused: RefusedScreen, back: ComeBack } },

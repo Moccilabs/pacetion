@@ -19,7 +19,7 @@ var reservedSlugs = map[string]bool{
 	"login": true, "logout": true, "new": true, "onboarding": true, "pacetion": true,
 	"privacy": true, "profile": true, "register": true, "reset-password": true, "security": true,
 	"settings": true, "setup": true, "sign-in": true, "sign-out": true, "sign-up": true,
-	"static": true, "status": true, "support": true, "terms": true, "workspace": true,
+	"static": true, "status": true, "support": true, "terms": true, "unsubscribe": true, "workspace": true,
 	"workspaces": true, "www": true,
 }
 

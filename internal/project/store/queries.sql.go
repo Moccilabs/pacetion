@@ -514,6 +514,41 @@ func (q *Queries) ListLabelsByName(ctx context.Context, arg ListLabelsByNamePara
 	return items, nil
 }
 
+const listProjectNames = `-- name: ListProjectNames :many
+SELECT id, name FROM projects WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+`
+
+type ListProjectNamesParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+type ListProjectNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// Also of archived projects.
+func (q *Queries) ListProjectNames(ctx context.Context, arg ListProjectNamesParams) ([]ListProjectNamesRow, error) {
+	rows, err := q.db.Query(ctx, listProjectNames, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectNamesRow
+	for rows.Next() {
+		var i ListProjectNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStatuses = `-- name: ListStatuses :many
 SELECT id, workspace_id, project_id, name, category, color, position, version, created_at, updated_at FROM project_statuses WHERE workspace_id = $1 AND project_id = $2 ORDER BY position, id
 `

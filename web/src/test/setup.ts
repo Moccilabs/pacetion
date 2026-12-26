@@ -7,6 +7,7 @@ configure({ asyncUtilTimeout: 10_000 });
 
 // jsdom has no scrolling.
 window.scrollTo = vi.fn();
+Element.prototype.scrollIntoView = vi.fn();
 
 // Nor can it open dialogs.
 HTMLDialogElement.prototype.showModal = function showModal() {

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{.Title}}</title>
+<style>
+:root { color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  .page { background-color: #09090b !important; }
+  .text { color: #fafafa !important; }
+  .muted { color: #a1a1aa !important; }
+  .line { border-color: #27272a !important; }
+  .button { background-color: #fafafa !important; color: #18181b !important; }
+}
+</style>
+</head>
+<body class="page" style="margin:0;padding:0;background-color:#ffffff;">
+<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:640px;">
+<tr><td style="padding:32px;text-align:left;">
+<p class="text" style="margin:0 0 20px;font-size:16px;line-height:20px;font-weight:600;color:#09090b;">Pacetion</p>
+<h1 class="text" style="margin:0 0 20px;font-size:22px;line-height:27px;font-weight:600;letter-spacing:-0.4px;color:#09090b;word-break:break-word;">{{.Title}}</h1>
+<table role="presentation" class="line" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e4e4e7;border-radius:12px;border-collapse:separate;">
+{{- range $n, $entry := .Entries}}
+<tr><td class="line" style="padding:16px;{{if $n}}border-top:1px solid #e4e4e7;{{end}}word-break:break-word;">
+<p class="muted" style="margin:0 0 4px;font-size:13px;line-height:16px;color:#71717a;">{{.Lead}}</p>
+<p style="margin:0;font-size:14px;line-height:17px;font-weight:600;"><a class="text" href="{{.URL}}" style="color:#09090b;text-decoration:none;">{{.Item}}</a></p>
+{{- if .Detail}}
+<p class="text" style="margin:4px 0 0;font-size:13px;line-height:20px;color:#09090b;">{{.Detail}}</p>
+{{- end}}
+</td></tr>
+{{- end}}
+{{- if .More}}
+<tr><td class="line muted" style="padding:16px;border-top:1px solid #e4e4e7;font-size:13px;line-height:16px;color:#71717a;">and {{.More}} more</td></tr>
+{{- end}}
+</table>
+<p style="margin:20px 0;"><a class="button" href="{{.Inbox}}" style="display:inline-block;padding:0 12px;border-radius:8px;background-color:#18181b;color:#fafafa;font-size:14px;line-height:40px;font-weight:500;text-decoration:none;">Open inbox</a></p>
+<p class="muted" style="margin:0;font-size:12px;line-height:18px;color:#71717a;">You get this email because these notifications stayed unread for 5 minutes. Stop emails about:
+{{- range $n, $stop := .Stops}}{{if $n}},{{end}} <a class="muted" href="{{.URL}}" style="color:#71717a;">{{.Name}}</a>{{end}}. Or <a class="muted" href="{{.Settings}}" style="color:#71717a;">choose what you get in the settings</a>.</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

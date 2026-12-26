@@ -122,7 +122,9 @@ func TestExportWorkspace(t *testing.T) {
 	old := tm.rafi.createProject("OLD")
 	bug, design := tm.rafi.createLabel("type", "Bug"), tm.rafi.createLabel("area", "Design, web")
 	const formula = `=HYPERLINK("http://evil","x")`
+	cycle := tm.rafi.createCycle("Sprint 1", 0, 13)
 	first := tm.rafi.createItem("WEB", formula, object{
+		"cycle_id":  cycle["id"],
 		"label_ids": []string{bug, design}, "assignee_id": jon, "priority": "high", "due_date": "2027-03-04", "estimate": 5, "description": "@one\n\ntwo",
 	})
 	archived := tm.rafi.createItem("WEB", "Put away")
@@ -130,7 +132,7 @@ func TestExportWorkspace(t *testing.T) {
 	tm.rafi.archive(archived["id"].(string))
 	tm.maya.link(first, tm.maya.createItem("SEC", "Hidden")["id"]).want(t, http.StatusNoContent, "")
 	tm.rafi.createItem("OLD", "From before")
-	tm.rafi.createCycle("Sprint 1", 0, 13)
+	tm.maya.finish(tm.rafi.createCycle("Sprint 0", -20, -7), object{"to": "none"}).want(t, http.StatusOK, "")
 	tm.exec(t, "UPDATE projects SET archived_at = now() WHERE id::text = $1", old["id"])
 	tm.rafi.remove(tm.rafi.member("priya@company.com")).want(t, http.StatusNoContent, "")
 	secrets := []string{
@@ -164,9 +166,9 @@ func TestExportWorkspace(t *testing.T) {
 	files := unzip(t, r.raw)
 	names := slices.Sorted(maps.Keys(files))
 	want := []string{
-		"README.txt", "csv/OLD/comments.csv", "csv/OLD/work-items.csv", "csv/SEC/comments.csv", "csv/SEC/work-items.csv", "csv/WEB/comments.csv",
-		"csv/WEB/work-items.csv", "csv/labels.csv", "csv/members.csv",
-		"json/cycles.json", "json/documents.json", "json/events.json", "json/files.json", "json/imports.json", "json/invites.json", "json/labels.json", "json/memberships.json", "json/notifications.json", "json/people.json",
+		"README.txt", "csv/OLD/comments.csv", "csv/OLD/cycles.csv", "csv/OLD/work-items.csv", "csv/SEC/comments.csv", "csv/SEC/cycles.csv", "csv/SEC/work-items.csv",
+		"csv/WEB/comments.csv", "csv/WEB/cycles.csv", "csv/WEB/work-items.csv", "csv/labels.csv", "csv/members.csv",
+		"json/cycles.json", "json/documents.json", "json/events.json", "json/files.json", "json/imports.json", "json/invites.json", "json/labels.json", "json/memberships.json", "json/notification_settings.json", "json/notifications.json", "json/people.json",
 		"json/project_identifiers.json", "json/project_members.json", "json/project_statuses.json", "json/projects.json", "json/subscriptions.json", "json/work_item_attachments.json",
 		"json/work_item_comment_mentions.json", "json/work_item_comments.json", "json/work_item_labels.json", "json/work_item_links.json", "json/work_items.json", "json/workspaces.json",
 	}
@@ -194,11 +196,11 @@ func TestExportWorkspace(t *testing.T) {
 	}
 	rows := readCSV(t, files["csv/WEB/work-items.csv"], ',')
 	if got, want := rows[1], []string{
-		"WEB-1", "'" + formula, "Backlog", "High", "jon@company.com", `Bug, "Design, web"`, "2027-03-04", "5", "'@one\n\ntwo", "",
+		"WEB-1", "'" + formula, "Backlog", "High", "jon@company.com", `Bug, "Design, web"`, "2027-03-04", "5", "Sprint 1", "'@one\n\ntwo", "",
 	}; !slices.Equal(got, want) {
 		t.Errorf("CSV %q, want %q", got, want)
 	}
-	if len(rows) != 3 || rows[2][1] != "Put away" || rows[2][9] != time.Now().UTC().Format(time.DateOnly) {
+	if len(rows) != 3 || rows[2][1] != "Put away" || rows[2][10] != time.Now().UTC().Format(time.DateOnly) {
 		t.Errorf("CSV %q", rows)
 	}
 	if rows := readCSV(t, files["csv/SEC/work-items.csv"], ','); len(rows) != 2 || rows[1][1] != "Hidden" {
@@ -684,20 +686,23 @@ func TestExportedProjectCanBeImported(t *testing.T) {
 		tm.rafi.createItem("WEB", title, item)
 	}
 	tm.exec(t, "UPDATE work_items SET assignee_text = '+Budi' WHERE title = '-5'")
+	// E06-REQ-12: the cycles of the other project have the same names.
+	tm.rafi.plan(tm.rafi.createCycle("Sprint 1", 0, 6)["id"], tm.rafi.get(webProject + "/work-items").items(t)[0]).want(t, http.StatusOK, "")
+	tm.rafi.post(projects+"/NEW/cycles", cycleBody("Sprint 1", 20, 26)).want(t, http.StatusCreated, "")
 
 	raw := tm.rafi.get(webProject+"/export").want(t, http.StatusOK, "").raw
 	created := tm.rafi.upload(acme, "NEW", "WEB-work-items.csv", raw).want(t, http.StatusCreated, "").body
 	d := &draft{c: tm.rafi, path: imports + "/" + created["id"].(string), body: created}
-	if d.fields() != ",title,status,priority,assignee,labels,due_date,estimate,description" || d.missing() != "" || d.problems() != "" {
+	if d.fields() != ",title,status,priority,assignee,labels,due_date,estimate,cycle,description" || d.missing() != "" || d.problems() != "" {
 		t.Fatalf("suggested %s, missing %q, problems %s", d.fields(), d.missing(), d.problems())
 	}
 	d.start()
 	tm.work(t, nil, "integration.import_batch")
 	d.wait("completed")
-	const query = `SELECT string_agg(concat_ws(' | ', w.title, s.name, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, d.plain_text,
+	const query = `SELECT string_agg(concat_ws(' | ', w.title, s.name, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, c.name, d.plain_text,
 			ARRAY(SELECT l.label_group || l.name FROM work_item_labels wl JOIN labels l ON l.id = wl.label_id WHERE wl.work_item_id = w.id ORDER BY 1)), E'\n' ORDER BY w.rank)
 		FROM work_items w JOIN projects p ON p.id = w.project_id JOIN project_statuses s ON s.id = w.status_id LEFT JOIN documents d ON d.id = w.document_id
-		WHERE p.identifier = `
+		LEFT JOIN cycles c ON c.id = w.cycle_id WHERE p.identifier = `
 	if before, after := tm.text(t, query+"'WEB'"), tm.text(t, query+"'NEW'"); before != after || strings.Count(after, "\n") < 4 {
 		t.Errorf("came back as\n%s\nwant\n%s", after, before)
 	}

@@ -2,14 +2,14 @@ import { Search01Icon } from "@hugeicons/core-free-icons";
 import { useEffect, useState } from "react";
 import { Icon } from "./icon";
 
-/** What someone types into a search field. The search follows once the typing pauses. */
-export function useSearch(initial = "") {
+/** What someone types into a search field. The search follows once the typing pauses, for so many milliseconds. */
+export function useSearch(initial = "", pause = 300) {
   const [typed, setTyped] = useState(initial);
   const [search, setSearch] = useState(initial);
   useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), 300);
+    const timer = setTimeout(() => setSearch(typed.trim()), pause);
     return () => clearTimeout(timer);
-  }, [typed]);
+  }, [typed, pause]);
   return { typed, setTyped, search };
 }
 

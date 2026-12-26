@@ -22,6 +22,8 @@ export type SavedWorkItem = components["schemas"]["WorkItemBody"];
 export type WorkItemDetails = components["schemas"]["WorkItemDetailsBody"];
 /** Another work item, where a page mentions it. */
 export type WorkItemRef = components["schemas"]["WorkItemRefBody"];
+/** One that a search found, with the words that it was found by. */
+export type FoundWorkItem = components["schemas"]["FoundWorkItemBody"];
 export type Activity = components["schemas"]["ActivityBody"];
 export type FieldChange = components["schemas"]["FieldChangeBody"];
 export type Comment = components["schemas"]["ActivityCommentBody"];
@@ -36,6 +38,10 @@ export type Burndown = components["schemas"]["BurndownBody"];
 export type Person = components["schemas"]["PersonBody"];
 /** What tells the user that somebody else did something. */
 export type Notification = components["schemas"]["NotificationBody"];
+/** What the user hears about, and where. */
+export type NotificationSettings = components["schemas"]["NotificationSettingsBody"];
+/** Who a link to stop emails is for, and what those are about. */
+export type Subscriber = components["schemas"]["SubscriberBody"];
 export type InboxCounts = components["schemas"]["InboxCountsBody"];
 export type Home = components["schemas"]["HomeBody"];
 export type TeamPerformance = components["schemas"]["TeamPerformanceBody"];

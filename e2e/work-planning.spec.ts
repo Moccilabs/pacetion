@@ -31,7 +31,7 @@ const card = (page: Page, name: string) => page.getByRole("article", { name });
 const numbers = async (page: Page, name: string) => (await card(page, name).getByRole("definition").allInnerTexts()).map((text) => text.replace(/\s+/g, " "));
 /** What the burndown says in words: what remained on each day that is not in the future. */
 const remaining = async (page: Page, name: string) => (await card(page, name).locator("figure tbody tr td:nth-child(2)").allTextContents()).filter((text) => /^\d+$/.test(text)).map(Number);
-const row = (page: Page, name: string) => page.getByRole("listitem").filter({ has: page.getByRole("button", { name, exact: true }) });
+const row = (page: Page, name: string) => page.getByRole("listitem").filter({ has: page.getByRole("button", { name: `Actions for ${name}`, exact: true }) });
 const day = (today: string, days: number) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10);
 
 // E06-REQ-01, E06-REQ-04, E06-REQ-05, E06-REQ-06
@@ -156,6 +156,10 @@ test("the page of the cycles looks like its design", async ({ page }) => {
     }
     passDays(daysAgo);
   }
+  for (const name of ["Sprint 11", "Sprint 12", "Sprint 13"]) {
+    const answer = await page.request.post(`${api}/projects/STO/cycles/${cycle[name]}/complete`, { data: { version: 1, leftovers: { to: "none" } } });
+    expect(answer.status(), await answer.text()).toBe(200);
+  }
   sql(`UPDATE cycles SET completed_at = (ends_on + 1)::timestamptz WHERE project_id = '${project.id}' AND name IN ('Sprint 11', 'Sprint 12', 'Sprint 13')`);
 
   await page.goto("/acme-corp/projects/STO/cycles");
@@ -213,6 +217,83 @@ test("the page of the cycles looks like its design", async ({ page }) => {
   await expect(card(page, "Sprint 14")).toContainText("Ended 2 days ago");
   await expect(card(page, "Sprint 14").getByText("Today")).toHaveCount(0);
   await capture(page, "cycles-ended", 1261);
+});
+
+// E06-REQ-08, E06-REQ-09, E06-REQ-10
+test("a cycle is completed, what is left goes on in the next one, and its numbers stay", async ({ page, baseURL }) => {
+  test.setTimeout(120_000);
+  await signIn(page, rafi);
+  const project = await post(page, "/projects", { name: "Campaign", identifier: "CAM" });
+  const status = await ids(page, "/projects/CAM/statuses");
+  const people = await ids(page, "/projects/CAM/people", "name", "user_id");
+  const { today } = (await (await page.request.get(`${api}/projects/CAM/cycles`)).json()) as { today: string };
+  const plan = (name: string, first: number, last: number) =>
+    post(page, "/projects/CAM/cycles", { name, starts_on: day(today, first), ends_on: day(today, last), lead_id: people["Rafi Pratama"] });
+  const cycle = await plan("Sprint 1", -12, 1);
+  const next = await plan("Sprint 2", 2, 15);
+  const items: { id: string; version: number }[] = [];
+  for (let n = 0; n < 15; n++) {
+    const assignee = people[n % 3 ? "Priya Nair" : "Rafi Pratama"];
+    items.push(await post(page, "/projects/CAM/work-items", { title: `Step ${n + 1}`, priority: "none", status_id: status["Not started"], cycle_id: cycle.id, assignee_id: assignee }));
+  }
+  /** Everything up to now happened some days earlier. */
+  const passDays = (days: number) => sql(`UPDATE events SET created_at = created_at - interval '${days} days' WHERE project_id = '${project.id}'`);
+  passDays(2);
+  for (let n = 0; n < 11; n++) {
+    await patch(page, `/work-items/${items[n]!.id}`, { version: items[n]!.version, status_id: status.Completed });
+    passDays(1);
+  }
+  await patch(page, `/work-items/${items[11]!.id}`, { version: items[11]!.version, status_id: status.Completed });
+  await patch(page, `/work-items/${items[12]!.id}`, { version: items[12]!.version, status_id: status["Working on"] });
+
+  await page.goto("/acme-corp/projects/CAM/cycles");
+  const before = ["15 items", "12 80%", "1 7%", "2 13%"];
+  await expect.poll(() => numbers(page, "Sprint 1")).toEqual(before);
+  const days = await remaining(page, "Sprint 1");
+
+  // Someone else is about to do the same.
+  const other = await secondBrowser(page, baseURL!);
+  await signIn(other, priya);
+  await other.goto("/acme-corp/projects/CAM/cycles");
+  const dialog = (at: Page) => at.getByRole("dialog", { name: "Complete Sprint 1?" });
+  for (const at of [other, page]) {
+    await card(at, "Sprint 1").getByRole("button", { name: "Complete cycle" }).click();
+    await expect(dialog(at)).toContainText("12 of 15 work items are done. Choose where the other 3 go.");
+  }
+  await expect(dialog(page).getByRole("radio", { name: /Move to Sprint 2/ })).toBeChecked();
+  await expect(dialog(page).getByRole("radio", { name: /Move to Sprint 2/ })).toBeFocused();
+  await capture(page, "cycles-complete");
+  await dialog(page).getByRole("radio", { name: /Move to a new cycle/ }).check();
+  await expect(dialog(page).getByLabel("Name", { exact: true })).toHaveValue("Sprint 3");
+  await expect(dialog(page).getByLabel("Starts", { exact: true })).toHaveValue(day(today, 16));
+  await expect(dialog(page).getByLabel("Ends", { exact: true })).toHaveValue(day(today, 29));
+  await capture(page, "cycles-complete-new");
+  await dialog(page).getByRole("radio", { name: /Move to Sprint 2/ }).check();
+  await dialog(page).getByRole("button", { name: "Complete cycle" }).click();
+  await expect(page.getByText("3 work items moved to Sprint 2.")).toBeVisible();
+  await expect(card(page, "Sprint 1")).toHaveCount(0);
+  await expect(row(page, "Sprint 1")).toContainText("12 / 15 items");
+  await expect(row(page, "Sprint 2")).toContainText("3 items planned");
+  await expect(other.getByRole("dialog", { name: "Sprint 1 is completed" })).toContainText("Rafi Pratama has already completed this cycle.");
+  await other.context().close();
+
+  // What happens later changes nothing in it.
+  for (const n of [12, 13]) await patch(page, `/work-items/${items[n]!.id}`, { version: items[n]!.version + (n === 12 ? 2 : 1), status_id: status.Completed });
+  await patch(page, `/work-items/${items[0]!.id}`, { version: items[0]!.version + 1, status_id: status.Backlog });
+  await patch(page, `/projects/CAM/cycles/${next.id}`, { version: next.version, name: "Sprint two" });
+  await row(page, "Sprint 1").getByRole("link", { name: "Sprint 1", exact: true }).click();
+  await expect(heading(page, "Sprint 1").first()).toBeVisible();
+  await expect(card(page, "Sprint 1")).toContainText("by Rafi Pratama");
+  await expect(card(page, "Sprint 1").getByRole("region", { name: "Scope changes" })).toContainText("3 items went to Sprint 2");
+  expect(await numbers(page, "Sprint 1")).toEqual(before);
+  expect(await remaining(page, "Sprint 1")).toEqual(days);
+  await capture(page, "cycles-completed");
+
+  await page.goto("/acme-corp/projects/CAM/work-items?group=cycle");
+  await expect(page.getByRole("rowheader").filter({ hasText: "Sprint two" })).toHaveText("Sprint two3");
+  await page.getByRole("link", { name: "Step 14" }).click();
+  await expect(page.getByText(/completed Sprint 1 and moved this to Sprint 2/)).toBeVisible();
+  await capture(page, "work-item-left-over");
 });
 
 // E06-REQ-01, E06-REQ-04

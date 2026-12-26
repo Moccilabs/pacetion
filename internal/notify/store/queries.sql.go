@@ -12,6 +12,22 @@ import (
 	"github.com/google/uuid"
 )
 
+const awaitsEmail = `-- name: AwaitsEmail :one
+SELECT EXISTS (SELECT FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND awaits_email)
+`
+
+type AwaitsEmailParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+}
+
+func (q *Queries) AwaitsEmail(ctx context.Context, arg AwaitsEmailParams) (bool, error) {
+	row := q.db.QueryRow(ctx, awaitsEmail, arg.WorkspaceID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const chooseSubscription = `-- name: ChooseSubscription :exec
 INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state) VALUES ($1, $2, $3, $4)
 ON CONFLICT (workspace_id, work_item_id, user_id) DO UPDATE SET state = excluded.state,
@@ -37,8 +53,8 @@ func (q *Queries) ChooseSubscription(ctx context.Context, arg ChooseSubscription
 }
 
 const createNotification = `-- name: CreateNotification :execrows
-INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, shown_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, clock_timestamp())
+INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, shown_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11::date, $12, $13::text, $13::text IS NOT NULL, clock_timestamp())
 ON CONFLICT ON CONSTRAINT notifications_user_event_key DO NOTHING
 `
 
@@ -47,11 +63,15 @@ type CreateNotificationParams struct {
 	WorkspaceID uuid.UUID
 	UserID      uuid.UUID
 	ProjectID   uuid.UUID
-	WorkItemID  uuid.UUID
+	WorkItemID  *uuid.UUID
+	CycleID     *uuid.UUID
 	CommentID   *uuid.UUID
 	ActorID     *uuid.UUID
 	Reason      string
 	EventID     uuid.UUID
+	DueDate     *time.Time
+	InApp       bool
+	EmailReason *string
 }
 
 // Nothing happens for an event that the person was already told about.
@@ -62,10 +82,14 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 		arg.UserID,
 		arg.ProjectID,
 		arg.WorkItemID,
+		arg.CycleID,
 		arg.CommentID,
 		arg.ActorID,
 		arg.Reason,
 		arg.EventID,
+		arg.DueDate,
+		arg.InApp,
+		arg.EmailReason,
 	)
 	if err != nil {
 		return 0, err
@@ -74,7 +98,7 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 }
 
 const deleteOldNotifications = `-- name: DeleteOldNotifications :exec
-DELETE FROM notifications WHERE workspace_id = $1 AND read_at IS NOT NULL AND shown_at < now() - $2::interval
+DELETE FROM notifications WHERE workspace_id = $1 AND (read_at IS NOT NULL OR NOT in_app) AND shown_at < now() - $2::interval
 `
 
 type DeleteOldNotificationsParams struct {
@@ -82,8 +106,32 @@ type DeleteOldNotificationsParams struct {
 	Retention   time.Duration
 }
 
+// Nobody can read those that are not in the inbox.
 func (q *Queries) DeleteOldNotifications(ctx context.Context, arg DeleteOldNotificationsParams) error {
 	_, err := q.db.Exec(ctx, deleteOldNotifications, arg.WorkspaceID, arg.Retention)
+	return err
+}
+
+const finishEmails = `-- name: FinishEmails :exec
+UPDATE notifications SET awaits_email = false, emailed_at = now()
+WHERE workspace_id = $1 AND user_id = $2 AND id = ANY ($3::uuid[]) AND shown_at <= $4::timestamptz
+`
+
+type FinishEmailsParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Ids         []uuid.UUID
+	Until       time.Time
+}
+
+// Not for one that has become news again while the email went out.
+func (q *Queries) FinishEmails(ctx context.Context, arg FinishEmailsParams) error {
+	_, err := q.db.Exec(ctx, finishEmails,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Ids,
+		arg.Until,
+	)
 	return err
 }
 
@@ -112,6 +160,17 @@ func (q *Queries) FollowItem(ctx context.Context, arg FollowItemParams) error {
 	return err
 }
 
+const getClock = `-- name: GetClock :one
+SELECT clock_timestamp()::timestamptz AS now
+`
+
+func (q *Queries) GetClock(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getClock)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
+}
+
 const getSubscription = `-- name: GetSubscription :one
 SELECT state FROM subscriptions WHERE workspace_id = $1 AND work_item_id = $2 AND user_id = $3
 `
@@ -127,6 +186,40 @@ func (q *Queries) GetSubscription(ctx context.Context, arg GetSubscriptionParams
 	var state string
 	err := row.Scan(&state)
 	return state, err
+}
+
+const giveUpEmails = `-- name: GiveUpEmails :exec
+UPDATE notifications SET awaits_email = false
+WHERE workspace_id = $1 AND user_id = $2 AND awaits_email AND shown_at < now() - $3::interval
+`
+
+type GiveUpEmailsParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Age         time.Duration
+}
+
+// An email that could not be sent for so long says nothing new any more.
+func (q *Queries) GiveUpEmails(ctx context.Context, arg GiveUpEmailsParams) error {
+	_, err := q.db.Exec(ctx, giveUpEmails, arg.WorkspaceID, arg.UserID, arg.Age)
+	return err
+}
+
+const keepEmails = `-- name: KeepEmails :exec
+UPDATE notifications SET awaits_email = false
+WHERE workspace_id = $1 AND user_id = $2 AND awaits_email AND id <> ALL ($3::uuid[])
+`
+
+type KeepEmailsParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Ids         []uuid.UUID
+}
+
+// Of what waits for an email, only these still do. The rest was read, or may not be seen any more.
+func (q *Queries) KeepEmails(ctx context.Context, arg KeepEmailsParams) error {
+	_, err := q.db.Exec(ctx, keepEmails, arg.WorkspaceID, arg.UserID, arg.Ids)
+	return err
 }
 
 const listFollowers = `-- name: ListFollowers :many
@@ -158,6 +251,107 @@ func (q *Queries) ListFollowers(ctx context.Context, arg ListFollowersParams) ([
 	return items, nil
 }
 
+const listKnownCycleReminders = `-- name: ListKnownCycleReminders :many
+SELECT event_id FROM notifications WHERE workspace_id = $1 AND cycle_id = ANY ($2::uuid[])
+`
+
+type ListKnownCycleRemindersParams struct {
+	WorkspaceID uuid.UUID
+	Cycles      []uuid.UUID
+}
+
+// What was already said about when these cycles end.
+func (q *Queries) ListKnownCycleReminders(ctx context.Context, arg ListKnownCycleRemindersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listKnownCycleReminders, arg.WorkspaceID, arg.Cycles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var event_id uuid.UUID
+		if err := rows.Scan(&event_id); err != nil {
+			return nil, err
+		}
+		items = append(items, event_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKnownReminders = `-- name: ListKnownReminders :many
+SELECT event_id FROM notifications WHERE workspace_id = $1 AND reason = 'due_date' AND work_item_id = ANY ($2::uuid[])
+`
+
+type ListKnownRemindersParams struct {
+	WorkspaceID uuid.UUID
+	WorkItems   []uuid.UUID
+}
+
+// What was already said about when these work items are due.
+func (q *Queries) ListKnownReminders(ctx context.Context, arg ListKnownRemindersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listKnownReminders, arg.WorkspaceID, arg.WorkItems)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var event_id uuid.UUID
+		if err := rows.Scan(&event_id); err != nil {
+			return nil, err
+		}
+		items = append(items, event_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSettings = `-- name: ListSettings :many
+SELECT user_id, kind, channel, enabled FROM notification_settings WHERE workspace_id = $1 AND user_id = ANY ($2::uuid[])
+`
+
+type ListSettingsParams struct {
+	WorkspaceID uuid.UUID
+	UserIds     []uuid.UUID
+}
+
+type ListSettingsRow struct {
+	UserID  uuid.UUID
+	Kind    string
+	Channel string
+	Enabled bool
+}
+
+func (q *Queries) ListSettings(ctx context.Context, arg ListSettingsParams) ([]ListSettingsRow, error) {
+	rows, err := q.db.Query(ctx, listSettings, arg.WorkspaceID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSettingsRow
+	for rows.Next() {
+		var i ListSettingsRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Kind,
+			&i.Channel,
+			&i.Enabled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockInbox = `-- name: LockInbox :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || $2::uuid::text, 14))
 `
@@ -176,7 +370,7 @@ func (q *Queries) LockInbox(ctx context.Context, arg LockInboxParams) error {
 }
 
 const lockNotification = `-- name: LockNotification :one
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 FOR UPDATE
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND in_app FOR UPDATE
 `
 
 type LockNotificationParams struct {
@@ -205,13 +399,19 @@ func (q *Queries) LockNotification(ctx context.Context, arg LockNotificationPara
 		&i.FirstReadAt,
 		&i.DoneAt,
 		&i.SnoozedUntil,
+		&i.DueDate,
+		&i.InApp,
+		&i.EmailReason,
+		&i.AwaitsEmail,
+		&i.EmailedAt,
+		&i.CycleID,
 	)
 	return i, err
 }
 
 const lockStatusNotifications = `-- name: LockStatusNotifications :many
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until FROM notifications
-WHERE workspace_id = $1 AND work_item_id = $2 AND user_id = $3 AND actor_id IS NOT DISTINCT FROM $4::uuid AND reason = 'status'
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id FROM notifications
+WHERE workspace_id = $1 AND work_item_id = $2::uuid AND user_id = $3 AND actor_id IS NOT DISTINCT FROM $4::uuid AND reason = 'status'
 ORDER BY last_event_id DESC
 FOR UPDATE
 `
@@ -255,6 +455,12 @@ func (q *Queries) LockStatusNotifications(ctx context.Context, arg LockStatusNot
 			&i.FirstReadAt,
 			&i.DoneAt,
 			&i.SnoozedUntil,
+			&i.DueDate,
+			&i.InApp,
+			&i.EmailReason,
+			&i.AwaitsEmail,
+			&i.EmailedAt,
+			&i.CycleID,
 		); err != nil {
 			return nil, err
 		}
@@ -268,7 +474,7 @@ func (q *Queries) LockStatusNotifications(ctx context.Context, arg LockStatusNot
 
 const readAll = `-- name: ReadAll :execrows
 UPDATE notifications SET read_at = now(), first_read_at = COALESCE(first_read_at, now())
-WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL AND done_at IS NULL
+WHERE workspace_id = $1 AND user_id = $2 AND in_app AND read_at IS NULL AND done_at IS NULL
   AND (snoozed_until IS NULL OR snoozed_until <= now()) AND shown_at <= $3::timestamptz
   AND ($4::boolean OR project_id = ANY ($5::uuid[])) AND project_id <> ALL ($6::uuid[])
 `
@@ -299,23 +505,51 @@ func (q *Queries) ReadAll(ctx context.Context, arg ReadAllParams) (int64, error)
 	return result.RowsAffected(), nil
 }
 
+const saveSetting = `-- name: SaveSetting :exec
+INSERT INTO notification_settings (workspace_id, user_id, kind, channel, enabled) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (workspace_id, user_id, kind, channel) DO UPDATE SET enabled = excluded.enabled, updated_at = now()
+`
+
+type SaveSettingParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Kind        string
+	Channel     string
+	Enabled     bool
+}
+
+func (q *Queries) SaveSetting(ctx context.Context, arg SaveSettingParams) error {
+	_, err := q.db.Exec(ctx, saveSetting,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Kind,
+		arg.Channel,
+		arg.Enabled,
+	)
+	return err
+}
+
 const stretchNotification = `-- name: StretchNotification :exec
-UPDATE notifications SET event_id = $1, last_event_id = $2, shown_at = clock_timestamp()
-WHERE workspace_id = $3 AND id = $4
+UPDATE notifications SET event_id = $1, last_event_id = $2, shown_at = clock_timestamp(),
+    email_reason = COALESCE($3::text, email_reason), awaits_email = awaits_email OR $3::text IS NOT NULL
+WHERE workspace_id = $4 AND id = $5
 `
 
 type StretchNotificationParams struct {
 	EventID     uuid.UUID
 	LastEventID uuid.UUID
+	EmailReason *string
 	WorkspaceID uuid.UUID
 	ID          uuid.UUID
 }
 
-// Makes one notification stand for more changes of the status, and puts it on top.
+// Makes one notification stand for more changes of the status, and puts it on top. An email about
+// it says something new again.
 func (q *Queries) StretchNotification(ctx context.Context, arg StretchNotificationParams) error {
 	_, err := q.db.Exec(ctx, stretchNotification,
 		arg.EventID,
 		arg.LastEventID,
+		arg.EmailReason,
 		arg.WorkspaceID,
 		arg.ID,
 	)

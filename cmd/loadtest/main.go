@@ -138,7 +138,7 @@ func report(out io.Writer, c config, samples []sample) error {
 const total = "total"
 
 // kinds are the reads that the report tells apart.
-var kinds = []string{"home", "your work", "projects", "overview", "list", "board", "filters", "title search", "detail", "activity"}
+var kinds = []string{"home", "your work", "projects", "overview", "list", "board", "filters", "title search", "search", "detail", "activity"}
 
 // person is someone with a session who reads one page after the other.
 type person struct {
@@ -301,14 +301,17 @@ func (p *person) open(ctx context.Context) {
 	case chance < 62:
 		filter := pick(p, "&priority=high,urgent", "&completed=false", "&assignee=none", "&priority=medium&completed=false")
 		p.list(ctx, "filters", in, at.statuses[p.random.IntN(len(at.statuses))], filter, open)
-	case chance < 72:
-		text := url.QueryEscape(pick(p, "broken", "slow list", "invoice", "Fix the", "avatar on phones", "dark theme", "nothing has this", at.Identifier+"-12"))
-		if p.random.IntN(2) == 0 {
-			// Somebody looks for a parent or a link on a page that is open already.
-			p.read(ctx, "title search", "/work-items/search?limit=10&search="+text, nil)
-			return
-		}
+	case chance < 67:
+		text := url.QueryEscape(pick(p, "broken", "slow list", "invoice", "Fix the", "avatar on phones", "dark theme", "nothing has this"))
 		p.list(ctx, "title search", in, at.statuses[p.random.IntN(len(at.statuses))], "&title="+text, open)
+	case chance < 77:
+		// Somebody searches on a page that is open already. The palette asks while someone types: words that are in many work items, in titles,
+		// descriptions and comments or spread over them, a code, and what nobody has written.
+		text := pick(p, "broken", "Fix the", "avatar phones", "invoice migration", "contrast dark theme", "header laptop", "the error only shows up with more than one tab",
+			"customers", "nothing has this", at.Identifier+"-12", "2026")
+		for _, typed := range []string{text[:len(text)/2+1], text} {
+			p.read(ctx, "search", "/work-items/search?limit=20&search="+url.QueryEscape(typed), nil)
+		}
 	default:
 		var wg sync.WaitGroup
 		defer wg.Wait()

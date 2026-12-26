@@ -21,7 +21,7 @@ import (
 // maxExcerpt is how many characters of a comment the inbox shows at most.
 const maxExcerpt = 200
 
-// What has become of the work item of a notification.
+// What has become of the work item or the cycle of a notification.
 const (
 	stateOpen     = "open"
 	stateArchived = "archived"
@@ -44,6 +44,14 @@ type notifiedItemBody struct {
 	DueDate  *httpapi.Date `json:"due_date,omitempty"`
 }
 
+type notifiedCycleBody struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name" doc:"Empty when it is not known any more."`
+	State     string    `json:"state" enum:"open,completed,deleted"`
+	Project   string    `json:"project" example:"WEB" doc:"The identifier of its project."`
+	OpenCount int       `json:"open_count" doc:"How many work items you still have to complete in it."`
+}
+
 type notifiedCommentBody struct {
 	ID      uuid.UUID `json:"id"`
 	Excerpt string    `json:"excerpt" doc:"How the comment begins, on one line and with the names of the people in it."`
@@ -57,12 +65,14 @@ type notifiedStatusBody struct {
 
 type notificationBody struct {
 	ID           uuid.UUID            `json:"id"`
-	Reason       string               `json:"reason" enum:"mention,assignment,comment,status" doc:"The most important reason for it."`
+	Reason       string               `json:"reason" enum:"mention,assignment,comment,status,due_date,cycle" doc:"The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle."`
 	At           time.Time            `json:"at" doc:"When it arrived, or came back after a snooze."`
 	Actor        *personBody          `json:"actor,omitempty" doc:"Who did it. Missing when the account is gone, or when the system did it."`
-	WorkItem     notifiedItemBody     `json:"work_item"`
+	WorkItem     *notifiedItemBody    `json:"work_item,omitempty" doc:"Missing only for the reason cycle."`
+	Cycle        *notifiedCycleBody   `json:"cycle,omitempty" doc:"Only for the reason cycle."`
 	Comment      *notifiedCommentBody `json:"comment,omitempty" doc:"For the reasons mention and comment. Missing when the comment is deleted."`
 	Status       *notifiedStatusBody  `json:"status,omitempty" doc:"For the reason status. Missing when the work item is deleted."`
+	DueDate      *httpapi.Date        `json:"due_date,omitempty" doc:"For the reason due_date: the date that it reminds of. The work item may have another one now. For the reason cycle: the last day of the cycle."`
 	Read         bool                 `json:"read"`
 	Done         bool                 `json:"done"`
 	SnoozedUntil *time.Time           `json:"snoozed_until,omitempty" doc:"Set while it is not in the inbox because of a snooze."`
@@ -142,7 +152,7 @@ func (s *Service) listInbox(ctx context.Context, actor authz.Actor, in *listInbo
 		q := store.New(tx)
 		rows, err := q.ListNotifications(ctx, store.ListNotificationsParams{
 			WorkspaceID: actor.WorkspaceID, UserID: actor.UserID, AllProjects: scope.All, Projects: filled(scope.Projects), Tab: in.Tab,
-			HasCursor: in.Cursor != "", BeforeTime: time.UnixMicro(before.Number), BeforeID: before.ID, MaxRows: int32(in.Limit + 1),
+			Only: []uuid.UUID{}, HasCursor: in.Cursor != "", BeforeTime: time.UnixMicro(before.Number), BeforeID: before.ID, MaxRows: int32(in.Limit + 1),
 		})
 		if err != nil {
 			return err
@@ -181,7 +191,7 @@ func (s *Service) notification(ctx context.Context, actor authz.Actor, id uuid.U
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		rows, err := q.ListNotifications(ctx, store.ListNotificationsParams{
-			WorkspaceID: actor.WorkspaceID, UserID: actor.UserID, AllProjects: scope.All, Projects: filled(scope.Projects), Only: &id, MaxRows: 1,
+			WorkspaceID: actor.WorkspaceID, UserID: actor.UserID, AllProjects: scope.All, Projects: filled(scope.Projects), Only: []uuid.UUID{id}, MaxRows: 1,
 		})
 		if err != nil {
 			return err
@@ -217,7 +227,7 @@ func toNotifications(ctx context.Context, q *store.Queries, actor authz.Actor, r
 	bodies := make([]notificationBody, len(rows))
 	for n, row := range rows {
 		body := notificationBody{
-			ID: row.ID, Reason: row.Reason, At: row.ShownAt.UTC(), WorkItem: toNotifiedItem(row), Read: row.ReadAt != nil, Done: row.DoneAt != nil,
+			ID: row.ID, Reason: row.Reason, At: row.ShownAt.UTC(), WorkItem: toNotifiedItem(row), Cycle: toNotifiedCycle(row), DueDate: httpapi.NewDate(row.RemindsOf), Read: row.ReadAt != nil, Done: row.DoneAt != nil,
 		}
 		if row.SnoozedUntil != nil && row.SnoozedUntil.After(time.Now()) {
 			until := row.SnoozedUntil.UTC()
@@ -226,7 +236,7 @@ func toNotifications(ctx context.Context, q *store.Queries, actor authz.Actor, r
 		if row.ActorID != nil {
 			body.Actor = &personBody{UserID: *row.ActorID, Name: row.ActorName}
 		}
-		if body.WorkItem.State != stateDeleted {
+		if body.WorkItem != nil && body.WorkItem.State != stateDeleted {
 			if row.CommentID != nil {
 				body.Comment = &notifiedCommentBody{ID: *row.CommentID, Excerpt: excerpt(row.Comment, names)}
 			}
@@ -239,8 +249,26 @@ func toNotifications(ctx context.Context, q *store.Queries, actor authz.Actor, r
 	return bodies, nil
 }
 
-func toNotifiedItem(row store.ListNotificationsRow) notifiedItemBody {
-	item := notifiedItemBody{ID: row.WorkItemID, Code: row.OldCode, State: stateDeleted}
+func toNotifiedCycle(row store.ListNotificationsRow) *notifiedCycleBody {
+	if row.CycleID == nil {
+		return nil
+	}
+	cycle := &notifiedCycleBody{ID: *row.CycleID, Name: row.OldCode, Project: row.Identifier, State: stateDeleted}
+	if row.CycleName == nil {
+		return cycle
+	}
+	cycle.Name, cycle.State, cycle.OpenCount = *row.CycleName, stateOpen, int(row.OpenCount)
+	if row.CycleCompleted {
+		cycle.State = "completed"
+	}
+	return cycle
+}
+
+func toNotifiedItem(row store.ListNotificationsRow) *notifiedItemBody {
+	if row.WorkItemID == nil {
+		return nil
+	}
+	item := &notifiedItemBody{ID: *row.WorkItemID, Code: row.OldCode, State: stateDeleted}
 	if row.Number == nil {
 		return item
 	}

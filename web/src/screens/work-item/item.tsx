@@ -17,6 +17,7 @@ import { SubscribeButton } from "../inbox/subscription";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
 import { useArchive, useItemChange, useRestore } from "../work-items/changes";
+import { useRemember } from "../search/recent";
 import { filtersOf, type ListSearch, priorities, viewOf } from "../work-items/view";
 import { Activity } from "./activity";
 import { Attachments } from "./attachments";
@@ -36,6 +37,7 @@ export function WorkItemScreen({ user, workspace, project, code }: ScreenProps) 
   const { data: details, error } = useQuery(workItemDetailsQuery(slug, code));
   useAccessCheck(error);
   const list = useListState();
+  useRemember(user.id, workspace.id, details?.work_item.id);
   // The route has loaded it.
   if (!details) return null;
   const item = details.work_item;

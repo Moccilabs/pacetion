@@ -80,10 +80,10 @@ func logRequests(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// HideToken hides the token in the address of an invite, a join link or a reset link:
-// whoever has it can join the workspace or take over the account.
+// HideToken hides the token in the address of an invite, a join link, a reset link or a link to stop
+// emails: whoever has it can join the workspace, take over the account or change its settings.
 func HideToken(path string) string {
-	for _, prefix := range []string{"/invite/", "/join/", "/reset-password/"} {
+	for _, prefix := range []string{"/invite/", "/join/", "/reset-password/", "/unsubscribe/"} {
 		if strings.HasPrefix(path, prefix) {
 			return prefix + "[hidden]"
 		}

@@ -72,7 +72,7 @@ export function useFinish(slug: string) {
         toast({
           topic: "inbox-done",
           title: "Marked as done",
-          description: `${item.work_item.code} ${item.work_item.title}`.trim() || "The notification is out of your inbox.",
+          description: (item.cycle?.name ?? `${item.work_item?.code ?? ""} ${item.work_item?.title ?? ""}`.trim()) || "The notification is out of your inbox.",
           action: { label: "Undo", run: () => undo(item) },
         }),
       failed("Couldn't mark it as done"),

@@ -140,6 +140,10 @@ ON CONFLICT (workspace_id, label_group, lower(name)) DO NOTHING;
 -- Also private and archived ones.
 SELECT id, identifier FROM projects WHERE workspace_id = @workspace_id ORDER BY identifier;
 
+-- name: ListProjectNames :many
+-- Also of archived projects.
+SELECT id, name FROM projects WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]);
+
 -- name: ListArchivedProjects :many
 SELECT id FROM projects WHERE workspace_id = @workspace_id AND archived_at IS NOT NULL;
 

@@ -17,8 +17,8 @@ export function useSubscription(slug: string, item: string) {
       queryClient.setQueryData(query.queryKey, { following });
       toast(
         following
-          ? { topic: "subscription", title: "Subscribed", description: "Comments and changes of the status arrive in your inbox." }
-          : { topic: "subscription", title: "Unsubscribed", description: "You only hear of this work item when somebody mentions or assigns you." },
+          ? { topic: "subscription", title: "Subscribed", description: "You hear of comments and changes of the status, as your notification settings say." }
+          : { topic: "subscription", title: "Unsubscribed", description: "You still hear of this work item when somebody mentions or assigns you." },
       );
     },
     onError: (error) => toast({ failed: true, title: "Couldn't change the subscription", description: error.message }),

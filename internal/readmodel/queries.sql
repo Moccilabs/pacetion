@@ -228,7 +228,7 @@ SELECT name, label_group, description, color FROM labels WHERE workspace_id = @w
 -- The next work items of a project in the order that people chose.
 SELECT w.id, w.rank, w.number, p.identifier, w.title, s.name AS status, w.priority, w.due_date, w.estimate, w.archived_at,
     COALESCE(w.assignee_text, CASE WHEN sqlc.arg(with_emails)::boolean THEN u.email ELSE u.name END, '')::text AS assignee,
-    COALESCE(d.plain_text, '') AS description,
+    COALESCE(d.plain_text, '') AS description, COALESCE(c.name, '') AS cycle,
     ARRAY(SELECT l.name FROM work_item_labels wl JOIN labels l ON l.workspace_id = wl.workspace_id AND l.id = wl.label_id
         WHERE wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id ORDER BY l.label_group DESC, lower(l.name))::text[] AS labels
 FROM work_items w
@@ -236,10 +236,19 @@ JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
 JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
 LEFT JOIN users u ON u.id = w.assignee_id
 LEFT JOIN documents d ON d.workspace_id = w.workspace_id AND d.id = w.document_id
+LEFT JOIN cycles c ON c.workspace_id = w.workspace_id AND c.id = w.cycle_id
 WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND (sqlc.arg(with_archived)::boolean OR w.archived_at IS NULL)
   AND (w.rank, w.id) > (sqlc.arg(after_rank)::text COLLATE "C", sqlc.arg(after_id)::uuid)
 ORDER BY w.rank, w.id
 LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListCyclesToExport :many
+-- Of completed cycles, the result has the lead. They end on a day where the workspace is.
+SELECT c.id, c.name, c.description, c.starts_on, c.ends_on, COALESCE(l.name, '') AS lead, (c.completed_at AT TIME ZONE ws.timezone)::date AS completed_on,
+    COALESCE(b.name, '') AS completer, COALESCE(c.result - 'burndown', '{}')::jsonb AS result
+FROM cycles c JOIN workspaces ws ON ws.id = c.workspace_id LEFT JOIN users l ON l.id = c.lead_id LEFT JOIN users b ON b.id = c.completed_by
+WHERE c.workspace_id = @workspace_id AND c.project_id = @project_id
+ORDER BY c.starts_on, c.id;
 
 -- name: ListCommentsToExport :many
 -- The next comments of a project, the oldest first. Mentions have the names that people have now.
@@ -305,28 +314,40 @@ WHERE w.archived_at IS NULL AND p.archived_at IS NULL AND w.id > sqlc.arg(after)
 ORDER BY w.id
 LIMIT sqlc.arg(max_rows)::int;
 
--- name: SearchWorkItems :many
--- By a part of the title or of the code, the one that has or had exactly this code first.
-WITH coded AS (
-    -- The projects that the search names: all of their codes begin with it, or it goes on with
-    -- the first digits of a number. This way no code has to be put together and compared.
-    SELECT i.project_id, bool_or(starts_with(i.identifier || '-', upper(sqlc.arg(search)::text))) AS everything,
-        max(substr(upper(sqlc.arg(search)::text), char_length(i.identifier) + 2)) FILTER (WHERE starts_with(upper(sqlc.arg(search)::text), i.identifier || '-')) AS digits
-    FROM project_identifiers i
-    WHERE i.workspace_id = @workspace_id AND i.project_id IS NOT NULL
-    GROUP BY i.project_id
-)
+-- name: FindCodes :many
+-- The work items whose code begins with this identifier and these digits, or without an identifier
+-- those with exactly this number. The one with exactly this number comes first. A project is found
+-- by all identifiers that it has or had.
 SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category
-FROM work_items w
+FROM (
+    -- In two parts, so that both can use the index on projects and numbers.
+    SELECT n.id FROM projects a JOIN work_items n ON n.workspace_id = a.workspace_id AND n.project_id = a.id
+    WHERE a.workspace_id = @workspace_id AND sqlc.arg(identifier)::text = '' AND n.number = sqlc.arg(number)::int
+    UNION ALL
+    SELECT c.id FROM project_identifiers i JOIN work_items c ON c.workspace_id = i.workspace_id AND c.project_id = i.project_id
+    WHERE i.workspace_id = @workspace_id AND i.identifier = upper(sqlc.arg(identifier)::text) AND starts_with(c.number::text, sqlc.arg(digits)::text)) f
+JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = f.id
 JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
 JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-LEFT JOIN coded c ON c.project_id = p.id
-WHERE w.workspace_id = @workspace_id AND w.archived_at IS NULL AND p.archived_at IS NULL
+WHERE w.archived_at IS NULL AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (sqlc.narg(only_project)::uuid IS NULL OR p.id = sqlc.narg(only_project)::uuid)
-  AND (c.everything OR c.digits IS NOT NULL AND starts_with(w.number::text, c.digits) OR strpos(lower(w.title), lower(sqlc.arg(search)::text)) > 0)
-ORDER BY COALESCE(w.number::text = c.digits, false) DESC, w.updated_at DESC, w.id
+ORDER BY w.number = sqlc.arg(number)::int DESC, w.updated_at DESC, w.id
 LIMIT sqlc.arg(max_rows)::int;
+
+-- name: FindWords :many
+-- The work items with all these words, the best first, and the text that has them.
+SELECT w.id, p.identifier, w.number, w.title, s.name AS status_name, s.color AS status_color, s.category AS status_category,
+    f.found_in::text AS found_in,
+    (CASE WHEN f.found_in = 'description' THEN COALESCE(d.plain_text, '') ELSE '' END)::text AS description,
+    c.id AS comment_id, COALESCE(c.body, '') AS comment
+FROM search_work_items(sqlc.arg(words)::text, sqlc.arg(all_projects)::boolean, sqlc.arg(projects)::uuid[], sqlc.arg(max_rows)::int) WITH ORDINALITY AS f (work_item_id, found_in, comment_id, place)
+JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = f.work_item_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN documents d ON d.workspace_id = w.workspace_id AND d.id = w.document_id
+LEFT JOIN work_item_comments c ON c.workspace_id = w.workspace_id AND c.id = f.comment_id
+WHERE sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[])
+ORDER BY f.place;
 
 -- name: PlaceWorkItem :one
 -- Where a work item is in a list with groups, and which ones are next to it. The filters are the
@@ -385,11 +406,11 @@ FROM me m;
 -- saves of the description by one person count as the last of them, as long as there are less
 -- than ten minutes between them.
 WITH entries AS (
-    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
+    SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, false AS imported, NULL::uuid AS cause_id, '{}'::jsonb AS changes, c.body, c.version, c.edited_at
     FROM work_item_comments c
     WHERE c.workspace_id = @workspace_id AND c.work_item_id = @work_item_id AND sqlc.arg(comments)::boolean
     UNION ALL
-    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.changes, '', 0, NULL
+    SELECT e.id, e.type, e.created_at, e.actor_id, e.import_id IS NOT NULL, e.cause_id, e.changes, '', 0, NULL
     FROM events e
     WHERE e.workspace_id = @workspace_id AND e.subject_id = @work_item_id AND sqlc.arg(history)::boolean AND e.type = ANY (sqlc.arg(types)::text[])
       AND (e.other_project_id IS NULL OR sqlc.arg(all_projects)::boolean OR e.other_project_id = ANY (sqlc.arg(projects)::uuid[]))
@@ -405,8 +426,8 @@ WITH entries AS (
           AND later.id > e.id AND later.created_at < e.created_at + INTERVAL '10 minutes'))
 )
 SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, n.imported::boolean AS imported, n.changes, n.body::text AS body,
-    n.version::int AS version, n.edited_at
-FROM entries n LEFT JOIN users u ON u.id = n.actor_id
+    n.version::int AS version, n.edited_at, COALESCE(cause.type, '')::text AS cause
+FROM entries n LEFT JOIN users u ON u.id = n.actor_id LEFT JOIN events cause ON cause.workspace_id = @workspace_id AND cause.id = n.cause_id
 WHERE NOT sqlc.arg(has_cursor)::boolean OR (n.created_at, n.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid)
 ORDER BY n.created_at DESC, n.id DESC
 LIMIT sqlc.arg(max_rows)::int;
@@ -547,24 +568,32 @@ WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestampt
   AND subject_type = 'work_item' AND actor_id IS NOT NULL;
 
 -- name: ListNotifications :many
--- One page of the inbox of one person, the latest first, or a single notification of theirs,
--- which may be done or snoozed. Those of projects that they do not see are missing.
-SELECT n.id, n.reason, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
+-- One page of the inbox of one person, the latest first, or only some notifications of theirs,
+-- which may be done or snoozed. Those of projects that they do not see are missing, and unless they
+-- are for an email, also those that somebody only wants by email. An email has a reason of its own.
+SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.cycle_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
     COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
-    COALESCE((SELECT e.changes -> 'code' ->> 'old' FROM events e
-        WHERE w.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = n.work_item_id AND e.type = 'work_item.deleted' LIMIT 1), '')::text AS old_code
+    cy.name AS cycle_name, (cy.completed_at IS NOT NULL)::boolean AS cycle_completed,
+    (SELECT count(*) FROM work_items o JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
+        WHERE o.workspace_id = cy.workspace_id AND o.project_id = cy.project_id AND o.cycle_id = cy.id AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done')::int AS open_count,
+    COALESCE((SELECT CASE e.type WHEN 'cycle.deleted' THEN e.changes -> 'name' ->> 'old' ELSE e.changes -> 'code' ->> 'old' END FROM events e
+        WHERE w.id IS NULL AND cy.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = COALESCE(n.work_item_id, n.cycle_id)
+          AND e.type IN ('work_item.deleted', 'cycle.deleted') LIMIT 1), '')::text AS old_code
 FROM notifications n
+CROSS JOIN LATERAL (SELECT CASE WHEN sqlc.arg(for_email)::boolean THEN COALESCE(n.email_reason, n.reason) ELSE n.reason END AS reason) why
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+LEFT JOIN cycles cy ON cy.workspace_id = n.workspace_id AND cy.id = n.cycle_id
 LEFT JOIN work_item_comments c ON c.workspace_id = n.workspace_id AND c.id = n.comment_id
-LEFT JOIN events first ON n.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
-LEFT JOIN events last ON n.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
+LEFT JOIN events first ON why.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
+LEFT JOIN events last ON why.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
 LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
 WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND (n.id = sqlc.narg(only)::uuid OR sqlc.narg(only)::uuid IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND (n.in_app OR sqlc.arg(for_email)::boolean)
+  AND (n.id = ANY (sqlc.arg(only)::uuid[]) OR cardinality(sqlc.arg(only)::uuid[]) = 0 AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
     AND (sqlc.arg(tab)::text = 'all' OR sqlc.arg(tab)::text = 'unread' AND n.read_at IS NULL
       OR sqlc.arg(tab)::text = 'mentions' AND n.reason = 'mention' OR sqlc.arg(tab)::text = 'assigned' AND n.reason = 'assignment'))
   AND (NOT sqlc.arg(has_cursor)::boolean OR (n.shown_at, n.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid))
@@ -578,7 +607,58 @@ SELECT count(*)::int AS everything, count(*) FILTER (WHERE n.reason = 'mention')
 FROM notifications n JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
-  AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now());
+  AND n.in_app AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now());
+
+-- name: ListForEmail :many
+-- What an email to one person has to say now, the latest first: what waits for one, is still unread
+-- and may still be seen by them. A comment that is deleted says nothing any more, and nobody needs a
+-- reminder of something that is finished, archived, due on another day or not theirs any more. The
+-- same goes for a cycle that ends.
+SELECT n.id, n.email_reason::text AS reason, n.shown_at
+FROM notifications n
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+WHERE n.workspace_id = @workspace_id AND n.user_id = @user_id AND n.awaits_email AND n.email_reason = ANY (sqlc.arg(reasons)::text[])
+  AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND p.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+  AND (n.email_reason = 'cycle' OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval))
+  AND (n.email_reason NOT IN ('mention', 'comment')
+    OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
+  AND (n.email_reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
+  AND (n.email_reason <> 'cycle' OR EXISTS (
+    SELECT FROM cycles c
+    JOIN work_items o ON o.workspace_id = c.workspace_id AND o.project_id = c.project_id AND o.cycle_id = c.id
+    JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
+    WHERE c.workspace_id = n.workspace_id AND c.id = n.cycle_id AND c.completed_at IS NULL AND c.ends_on = n.due_date
+      AND o.assignee_id = n.user_id AND o.archived_at IS NULL AND os.category <> 'done'))
+ORDER BY n.shown_at DESC, n.id DESC;
+
+-- name: ListDueItems :many
+-- What is due in these days and not completed, with the timezone of whoever has it.
+SELECT w.id, w.project_id, w.assignee_id::uuid AS assignee_id, w.due_date::date AS due_date, COALESCE(NULLIF(u.timezone, ''), ws.timezone)::text AS timezone
+FROM work_items w
+JOIN workspaces ws ON ws.id = w.workspace_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+JOIN users u ON u.id = w.assignee_id
+WHERE w.workspace_id = @workspace_id AND w.due_date BETWEEN sqlc.arg(first_day)::date AND sqlc.arg(last_day)::date
+  AND w.archived_at IS NULL AND p.archived_at IS NULL AND ws.archived_at IS NULL AND s.category <> 'done'
+ORDER BY w.id;
+
+-- name: ListEndingCycles :many
+-- The cycles that end in these days and are not completed, for everyone who has something to do in
+-- them, with their timezone.
+SELECT DISTINCT c.id, c.project_id, w.assignee_id::uuid AS assignee_id, c.ends_on, COALESCE(NULLIF(u.timezone, ''), ws.timezone)::text AS timezone
+FROM cycles c
+JOIN workspaces ws ON ws.id = c.workspace_id
+JOIN projects p ON p.workspace_id = c.workspace_id AND p.id = c.project_id
+JOIN work_items w ON w.workspace_id = c.workspace_id AND w.project_id = c.project_id AND w.cycle_id = c.id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+JOIN users u ON u.id = w.assignee_id
+WHERE c.workspace_id = @workspace_id AND c.ends_on BETWEEN sqlc.arg(first_day)::date AND sqlc.arg(last_day)::date
+  AND c.completed_at IS NULL AND w.archived_at IS NULL AND p.archived_at IS NULL AND ws.archived_at IS NULL AND s.category <> 'done'
+ORDER BY c.id, assignee_id;
 
 -- name: CountLongUnread :one
 -- Of the notifications of present members that are older than a week, how many were not read
@@ -590,7 +670,7 @@ FROM notifications n
 JOIN memberships m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id
 JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
 WHERE n.workspace_id = @workspace_id AND n.created_at <= now() - INTERVAL '7 days' AND n.created_at > now() - INTERVAL '180 days'
-  AND p.archived_at IS NULL
+  AND n.in_app AND p.archived_at IS NULL
   AND (m.role = ANY (sqlc.arg(all_roles)::text[]) OR p.visibility = 'workspace' AND m.role = ANY (sqlc.arg(open_roles)::text[])
     OR p.lead_id = m.user_id OR EXISTS (
       SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = m.user_id));
@@ -605,7 +685,7 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id AND completed_at
 
 -- name: ListCycles :many
 -- The active one first, then the next ones, then the completed ones, the last one first. place says
--- so with one number.
+-- so with one number. Only a single one has its burndown in the result.
 WITH placed AS (
     SELECT c.*, CASE WHEN c.completed_at IS NOT NULL THEN 'completed' WHEN c.starts_on <= sqlc.arg(today)::date THEN 'active' ELSE 'upcoming' END AS state,
         (CASE WHEN c.completed_at IS NOT NULL THEN 60000000 - (c.starts_on - DATE '2000-01-01')
@@ -614,8 +694,9 @@ WITH placed AS (
     FROM cycles c
     WHERE c.workspace_id = @workspace_id AND c.project_id = @project_id
 )
-SELECT c.id, c.name, c.description, c.starts_on, c.ends_on, c.lead_id, c.completed_at, c.version, c.created_at, c.state::text AS state, c.place, COALESCE(u.name, '') AS lead_name
-FROM placed c LEFT JOIN users u ON u.id = c.lead_id
+SELECT c.id, c.name, c.description, c.starts_on, c.ends_on, c.lead_id, c.completed_at, c.completed_by, c.version, c.created_at, c.state::text AS state, c.place, COALESCE(u.name, '') AS lead_name,
+    COALESCE(b.name, '') AS completer_name, COALESCE(CASE WHEN sqlc.narg(only_id)::uuid IS NULL THEN c.result - 'burndown' ELSE c.result END, '{}')::jsonb AS result
+FROM placed c LEFT JOIN users u ON u.id = c.lead_id LEFT JOIN users b ON b.id = c.completed_by
 WHERE (sqlc.arg(state)::text = '' OR c.state = sqlc.arg(state)::text)
   AND (sqlc.narg(only_id)::uuid IS NULL OR c.id = sqlc.narg(only_id)::uuid)
   AND (sqlc.arg(search)::text = '' OR strpos(lower(c.name), lower(sqlc.arg(search)::text)) > 0)

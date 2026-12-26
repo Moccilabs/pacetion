@@ -19,6 +19,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/notify"
@@ -335,9 +336,13 @@ type fakeMailer struct {
 	mu       sync.Mutex
 	failures int
 	sent     []mail.Message
+	during   func() // runs while an email is on its way
 }
 
 func (f *fakeMailer) Send(_ context.Context, m mail.Message) error {
+	if f.during != nil {
+		f.during()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failures > 0 {
@@ -355,6 +360,10 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 	if err != nil {
 		t.Fatal(err)
 	}
+	var inboxMailer notify.Mailer
+	if mailer != nil {
+		inboxMailer = mailer
+	}
 	cfg := &river.Config{
 		Workers: river.NewWorkers(), Logger: slog.New(slog.DiscardHandler), TestOnly: true,
 		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, integration.Queue: {MaxWorkers: 1}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}},
@@ -365,10 +374,16 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 		i.app.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return i.app.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return i.app.imports }),
-		notify.AddJobs(cfg, i.app.db, workspace.Directory{}),
-		event.AddWorkers(cfg.Workers, i.app.db, consumers),
+		notify.AddJobs(cfg, notifyJobs(i.app.db, notify.NewLinks(signer, i.app.cfg.BaseURL), inboxMailer)),
+		event.AddWorkers(cfg.Workers, i.app.db, consumers(mailer != nil)),
 	); err != nil {
 		t.Fatal(err)
+	}
+	if i.app.demo != nil {
+		cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
+		if err := demo.AddJobs(cfg, func() *demo.Service { return i.app.demo }); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if i.app.paid != nil {
 		var paidMailer emailSender

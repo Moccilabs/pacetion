@@ -75,6 +75,7 @@ export function PreviewScreen({ user, workspace, current, onBack }: ScreenProps)
               ]}
             />
             {data.kept_name_count > 0 && <KeptNames preview={data} />}
+            {data.unknown_cycle_count > 0 && <UnknownCycles preview={data} project={project.name} />}
           </>
         )
       }
@@ -123,21 +124,23 @@ export function PreviewScreen({ user, workspace, current, onBack }: ScreenProps)
 
 function Items({ preview }: { preview: ImportPreview }) {
   const { items, create_count: total } = preview;
+  const hasCycles = items.some(({ cycle }) => cycle);
   const title = items.length < total ? `First ${items.length} of ${total.toLocaleString("en")} rows` : `${count(total, "row")} to import`;
   return (
     <section aria-label={title} className="flex flex-col gap-5">
       <h2 className="text-[14px] font-semibold">{title}</h2>
       <Table
         label={title}
-        columns={[{ name: "Title" }, { name: "Status", width: 126 }, { name: "Assignee", width: 166 }, { name: "Due", width: 116 }, { name: "Labels", width: 142 }]}
-        minWidth={720}
+        columns={[{ name: "Title" }, { name: "Status", width: 126 }, { name: "Assignee", width: 166 }, { name: "Due", width: 116 }, ...(hasCycles ? [{ name: "Cycle", width: 126 }] : []), { name: "Labels", width: 142 }]}
+        minWidth={hasCycles ? 840 : 720}
       >
-        {items.map(({ row, title: name, status, assignee, assignee_text: text, due_date: due, labels }) => (
+        {items.map(({ row, title: name, status, assignee, assignee_text: text, due_date: due, cycle, labels }) => (
           <Row key={row} className="h-12 text-muted-foreground *:pr-3">
             <Cell className="truncate font-medium text-foreground">{name}</Cell>
             <Cell className="truncate">{status}</Cell>
             <Cell className={`truncate ${text ? "text-warning" : ""}`}>{text ? `${text} (as text)` : assignee?.name}</Cell>
             <Cell>{due && inFull(due)}</Cell>
+            {hasCycles && <Cell className="truncate">{cycle}</Cell>}
             <Cell className="truncate">{labels.join(", ")}</Cell>
           </Row>
         ))}
@@ -166,6 +169,19 @@ function KeptNames({ preview: { kept_names: names, kept_name_count: total } }: {
       <p className="break-words">
         {shown.join(", ")}
         {total > shown.length && ` and ${total - shown.length} more`}. Their names are kept on the work items as text.
+      </p>
+    </Warning>
+  );
+}
+
+/** Names in the column with the cycle that lead to none. */
+function UnknownCycles({ preview: { unknown_cycles: names, unknown_cycle_count: total }, project }: { preview: ImportPreview; project: string }) {
+  const shown = names.slice(0, maxNames).map(({ name, rows }) => `${name} (${count(rows, "row")})`);
+  return (
+    <Warning title={total === 1 ? "1 cycle is not there" : `${total} cycles are not there`}>
+      <p className="break-words">
+        {shown.join(", ")}
+        {total > shown.length && ` and ${total - shown.length} more`}. {project} has no cycle with {total === 1 ? "this name" : "these names"}, or it is completed. The work items are imported without a cycle.
       </p>
     </Warning>
   );

@@ -22,6 +22,12 @@ export const meQuery = queryOptions({
   },
 });
 
+/** The demo of the visitor, on an installation in demo mode. */
+export const demoQuery = queryOptions({
+  queryKey: ["demo"],
+  queryFn: async ({ signal }) => (await api.GET("/api/v1/demo", { signal })).data!,
+});
+
 /** The workspace to open after signing in: the one the user joined first. */
 export const firstWorkspaceQuery = queryOptions({
   queryKey: ["workspaces", "first"],
@@ -158,6 +164,21 @@ export const resetLinkQuery = (token: string) =>
         // 422: longer than any token.
         if (error instanceof ApiError && (error.status === 410 || error.status === 422)) return false;
         if (error instanceof ApiError && error.code === "sso_required") return "sso_required";
+        throw error;
+      }
+    },
+  });
+
+/** What a link to stop emails is about. Null when it does not work. */
+export const unsubscribeQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["unsubscribe", token],
+    queryFn: async ({ signal }) => {
+      try {
+        return (await api.POST("/api/v1/unsubscribe/lookup", { body: { token }, signal })).data!;
+      } catch (error) {
+        // 422: longer than any token.
+        if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return null;
         throw error;
       }
     },
@@ -352,6 +373,13 @@ export const yourWorkQuery = (slug: string, filters: YourWorkFilters, limit: num
 /** All projects that the user sees, for choosing one. */
 export const useAllProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug)));
 
+/** What the user hears about, and where. */
+export const notificationSettingsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "settings"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/notification-settings", { params: { path: { slug } }, signal })).data!,
+  });
+
 /** The projects that the user may import into. */
 export const useOwnProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug, { manage: true })));
 
@@ -507,7 +535,7 @@ export const activityQuery = (slug: string, id: string, show: ActivityFilter) =>
     getNextPageParam: (page) => page.next_cursor,
   });
 
-/** The work items that a code or a part of a title leads to, in one project or in every one that the user sees. */
+/** The work items that a code or some words lead to, in one project or in every one that the user sees. */
 export const foundWorkItemsQuery = (slug: string, search: string, project?: string) =>
   queryOptions({
     queryKey: [...workItemKey(slug), "found", project, search],
@@ -515,6 +543,21 @@ export const foundWorkItemsQuery = (slug: string, search: string, project?: stri
       const query = { search, limit: 10, ...(project && { project }) };
       return (await api.GET("/api/v1/workspaces/{slug}/work-items/search", { params: { path: { slug }, query }, signal })).data!.items;
     },
+  });
+
+/** The same for the search over every page, which shows more of them and says whether there are others. */
+export const searchQuery = (slug: string, search: string) =>
+  queryOptions({
+    queryKey: [...workItemKey(slug), "search", search],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/work-items/search", { params: { path: { slug }, query: { search, limit: 20 } }, signal })).data!,
+  });
+
+/** What to call the work items with these IDs. Those that the user may not see are missing. */
+export const workItemRefsQuery = (slug: string, ids: string[]) =>
+  queryOptions({
+    queryKey: [...workItemKey(slug), "refs", ids],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/refs", { params: { path: { slug }, query: { id: ids } }, signal })).data!.items,
   });
 
 /** The description of a work item. */
