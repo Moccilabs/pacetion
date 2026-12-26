@@ -28,10 +28,10 @@ export const workItem = (code: string, title: string, fields: Partial<FakeWorkIt
 
 const priorities: Priority[] = ["urgent", "high", "medium", "low", "none"];
 
-type Fields = Partial<Pick<WorkItem, "title" | "status_id" | "priority" | "label_ids">> & { [Name in "assignee_id" | "due_date" | "parent_id"]?: string | null } & { estimate?: number | null };
+type Fields = Partial<Pick<WorkItem, "title" | "status_id" | "priority" | "label_ids">> & { [Name in "assignee_id" | "due_date" | "parent_id" | "cycle_id"]?: string | null } & { estimate?: number | null };
 
 /** Changes the item if nobody else did before, and counts the change. */
-function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_date: due, estimate, parent_id: parent, ...fields }: Fields) {
+function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_date: due, estimate, parent_id: parent, cycle_id: cycleId, ...fields }: Fields) {
   Object.assign(item, fields, { version: item.version + 1 });
   if (assignee !== undefined) {
     const person = state.members.find((m) => m.user_id === assignee);
@@ -50,6 +50,10 @@ function change(state: State, item: FakeWorkItem, { assignee_id: assignee, due_d
   if (parent !== undefined) {
     delete item.parent_id;
     if (parent) item.parent_id = parent;
+  }
+  if (cycleId !== undefined) {
+    delete item.cycle_id;
+    if (cycleId) item.cycle_id = cycleId;
   }
 }
 
@@ -123,13 +127,14 @@ function filtered(state: State, project: FakeProject, { searchParams }: URL): Fa
       some("priority", item.priority) &&
       some("assignee", item.assignee?.user_id ?? "none") &&
       some("label", ...item.label_ids) &&
+      some("cycle", item.cycle_id ?? "none", ...state.cycles.filter((c) => c.id === item.cycle_id && c.state === "active").map(() => "active")) &&
       item.title.toLowerCase().includes((searchParams.get("title") ?? "").toLowerCase()) &&
       (searchParams.get("completed") !== "false" || !done(item)),
   );
 }
 
 const keysOf = (item: WorkItem, by: string | null): string[] =>
-  by === "label" ? item.label_ids : [by === "priority" ? item.priority : by === "assignee" ? (item.assignee?.user_id ?? "none") : item.status_id];
+  by === "label" ? item.label_ids : by === "cycle" ? [item.cycle_id ?? "none"] : [by === "priority" ? item.priority : by === "assignee" ? (item.assignee?.user_id ?? "none") : item.status_id];
 
 function list(state: State, project: FakeProject, url: URL): Answer {
   const group = url.searchParams.get("group");
@@ -150,7 +155,7 @@ function groups(state: State, project: FakeProject, url: URL): Answer {
   const items = filtered(state, project, url);
   const keys = [...new Set(items.flatMap((item) => keysOf(item, by)))];
   const order = by === "status" ? project.statuses.map((s) => s.id) : by === "priority" ? priorities : keys;
-  const nameOf = (key: string) => state.members.find((m) => m.user_id === key)?.name ?? key;
+  const nameOf = (key: string) => state.members.find((m) => m.user_id === key)?.name ?? state.cycles.find((c) => c.id === key)?.name ?? key;
   const found = order.filter((key) => keys.includes(key)).map((key) => ({ key, name: nameOf(key), count: items.filter((item) => keysOf(item, by).includes(key)).length }));
   return { body: { groups: found, total: state.workItems.filter((item) => item.project === project.id && !item.archived).length } };
 }

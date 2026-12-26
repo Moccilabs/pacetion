@@ -1,14 +1,14 @@
 import { Tick02Icon } from "@hugeicons/core-free-icons";
 import { type ReactNode, useState } from "react";
-import type { Label, Person, Priority, Status } from "../../api/client";
-import { useAllLabels, useProjectPeople } from "../../api/queries";
+import type { Cycle, Label, Person, Priority, Status } from "../../api/client";
+import { useAllCycles, useAllLabels, useProjectPeople } from "../../api/queries";
 import { Button } from "../../components/button";
 import { ColorDot } from "../../components/color";
 import { Alert } from "../../components/feedback";
 import { Checkbox } from "../../components/field";
 import { Icon } from "../../components/icon";
-import { Assignee, PriorityIcon, StatusIcon } from "./fields";
-import { nobody, priorities } from "./view";
+import { Assignee, CycleIcon, PriorityIcon, StatusIcon } from "./fields";
+import { activeCycle, noCycle, nobody, priorities } from "./view";
 
 /** More choices than this get a field to find one. */
 const manyChoices = 8;
@@ -150,6 +150,22 @@ export function LabelPicker({ slug, values, onChange }: { slug: string; values: 
   );
 }
 
+/** Leaves out completed cycles, because nothing can be added to them. `value` is null for no cycle. */
+export function CyclePicker({ slug, project, value, onPick }: Place & { value?: string | null | undefined; onPick: (id: string | undefined) => void }) {
+  const cycles = useAllCycles(slug, project);
+  if (cycles.error) return <Alert title="Couldn't load the cycles">{cycles.error.message}</Alert>;
+  const open = cycles.items.filter((cycle) => cycle.state !== "completed");
+  const choices = [{ value: "", name: "No cycle", icon: <CycleIcon /> }, ...open.map(cycleChoice)];
+  return (
+    <>
+      <OneOf choices={choices} value={value === null ? "" : value} onPick={(id) => onPick(id || undefined)} />
+      {cycles.isComplete && open.length === 0 && <p className="px-2 py-1.5 text-[13px] text-muted-foreground">This project has no active or upcoming cycle.</p>}
+    </>
+  );
+}
+
+const cycleChoice = ({ id, name, state }: Cycle): Choice => ({ value: id, name, icon: <CycleIcon state={state} /> });
+
 export function DueDatePicker({ value, onPick }: { value: string | undefined; onPick: (date: string | undefined) => void }) {
   const [date, setDate] = useState(value ?? "");
   return (
@@ -208,4 +224,12 @@ export function LabelFilter({ slug, counts, ...rest }: FilterProps & { slug: str
   if (labels.error) return <Alert title="Couldn't load the labels">{labels.error.message}</Alert>;
   const choices = labels.items.map((label) => ({ value: label.id, name: label.name, icon: labelIcon(label) }));
   return <AnyOf choices={counted(choices, counts)} empty={labels.isComplete ? "This workspace has no labels yet." : "Loading…"} {...rest} />;
+}
+
+export function CycleFilter({ slug, project, counts, ...rest }: FilterProps & Place) {
+  const cycles = useAllCycles(slug, project);
+  if (cycles.error) return <Alert title="Couldn't load the cycles">{cycles.error.message}</Alert>;
+  const active = cycles.items.filter((cycle) => cycle.state === "active").reduce((sum, { id }) => sum + (counts?.get(id) ?? 0), 0);
+  const choices = [{ value: activeCycle, name: "Active cycle", icon: <CycleIcon state="active" /> }, { value: noCycle, name: "No cycle", icon: <CycleIcon /> }, ...cycles.items.map(cycleChoice)];
+  return <AnyOf choices={counted(choices, counts && new Map(counts).set(activeCycle, active))} {...rest} />;
 }

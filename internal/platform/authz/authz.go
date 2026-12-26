@@ -37,6 +37,8 @@ const (
 	WorkItemEdit Permission = "work_item.edit"
 	// WorkItemArchive allows archiving work items and bringing them back.
 	WorkItemArchive Permission = "work_item.archive"
+	// CycleManage allows planning the cycles of a project. Putting work items into them only needs WorkItemEdit.
+	CycleManage Permission = "cycle.manage"
 	// CommentCreate allows adding comments to work items.
 	CommentCreate Permission = "comment.create"
 	// CommentEdit allows changing and deleting comments. No role has it: it is for whoever wrote them.
@@ -72,9 +74,9 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
@@ -82,6 +84,8 @@ var workspaceGrants = map[Role][]Permission{
 var (
 	// projectGrants hold for everyone in the projects that they may see.
 	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, AttachmentCreate}
+	// memberGrants also hold for everyone but guests there.
+	memberGrants = []Permission{CycleManage}
 	// leadGrants also hold for the lead of a project.
 	leadGrants = []Permission{ProjectManage, WorkItemArchive, AttachmentDelete}
 	// creatorGrants also hold for whoever created something, as long as they see its project.
@@ -105,7 +109,7 @@ func RolesWith(permission Permission) (roles []string) {
 // GrantsIn returns the permissions that the actor has in one project, wherever they come from.
 func GrantsIn(actor Actor, resource Resource) []Permission {
 	granted := []Permission{}
-	for _, permission := range slices.Concat(projectGrants, leadGrants) {
+	for _, permission := range slices.Concat(projectGrants, memberGrants, leadGrants) {
 		if Can(actor, permission, resource) {
 			granted = append(granted, permission)
 		}
@@ -184,7 +188,7 @@ func Scope(actor Actor, permission Permission) ProjectScope {
 		return ProjectScope{}
 	}
 	switch {
-	case slices.Contains(projectGrants, permission):
+	case slices.Contains(projectGrants, permission), slices.Contains(memberGrants, permission) && actor.Role != Guest:
 		return ProjectScope{Projects: slices.Clone(actor.Projects)}
 	case slices.Contains(leadGrants, permission):
 		return ProjectScope{Projects: slices.Clone(actor.Leads)}

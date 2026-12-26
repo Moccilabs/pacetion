@@ -10,6 +10,7 @@ import { installationParts, ssoOf, ssoPage } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
+import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
 import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
@@ -220,10 +221,10 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
-async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch = {}) {
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch | CyclesSearch = {}) {
   let project: Project;
   try {
     project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
@@ -260,6 +261,17 @@ const workItemsRoute = createRoute({
     // The router keeps rejected parameters.
     const search = parseSearch(workItemsRoute.useSearch());
     return <WorkItemsScreen key={project.id} user={user} workspace={workspace} project={project} search={search} />;
+  },
+});
+
+const cyclesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/cycles",
+  validateSearch: parseCyclesSearch,
+  beforeLoad: async ({ context, params, search }) => ({ project: await requireProject(context, params, "/$slug/projects/$project/cycles", search) }),
+  component: function Cycles() {
+    const { user, workspace, project } = cyclesRoute.useRouteContext();
+    return <CyclesScreen key={project.id} user={user} workspace={workspace} project={project} state={cyclesRoute.useSearch().state} />;
   },
 });
 
@@ -498,6 +510,7 @@ const routeTree = rootRoute.addChildren([
     projectsRoute,
     projectRoute,
     workItemsRoute,
+    cyclesRoute,
     workItemRoute,
     archiveRoute,
     inboxRoute,

@@ -1,10 +1,10 @@
-import { Archive02Icon, ArrowDown02Icon, ArrowLeft01Icon, ArrowUp02Icon, Calendar03Icon, CheckmarkCircle02Icon, Flag02Icon, Tag01Icon, UserIcon } from "@hugeicons/core-free-icons";
+import { Archive02Icon, ArrowDown02Icon, ArrowLeft01Icon, ArrowUp02Icon, Calendar03Icon, CheckmarkCircle02Icon, Flag02Icon, RefreshIcon, Tag01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Status, WorkItem } from "../../api/client";
 import { Icon, type IconSvgElement } from "../../components/icon";
 import { type Change, useArchive } from "./changes";
 import { NoAccount } from "./fields";
-import { AssigneePicker, choiceClass, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
+import { AssigneePicker, choiceClass, CyclePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
 
 /** What a card on the board can do besides. */
 export type CardMoves = {
@@ -23,8 +23,8 @@ type MenuProps = {
   moves?: CardMoves;
 };
 
-type Field = "status" | "priority" | "assignee" | "labels" | "due";
-const names: Record<Field, string> = { status: "Move to", priority: "Priority", assignee: "Assignee", labels: "Labels", due: "Due date" };
+type Field = "status" | "priority" | "assignee" | "labels" | "due" | "cycle";
+const names: Record<Field, string> = { status: "Move to", priority: "Priority", assignee: "Assignee", labels: "Labels", due: "Due date", cycle: "Cycle" };
 
 /** The content of the menu of one work item. It leads to all fields that the row or card has no button for. */
 export function ItemMenu({ place, item, onSet, close, moves }: MenuProps) {
@@ -64,6 +64,7 @@ export function ItemMenu({ place, item, onSet, close, moves }: MenuProps) {
           )}
           {field === "labels" && <LabelPicker slug={place.slug} values={item.label_ids} onChange={(ids) => onSet({ label_ids: ids })} />}
           {field === "due" && <DueDatePicker value={item.due_date} onPick={(date) => pick({ due_date: date })} />}
+          {field === "cycle" && <CyclePicker {...place} value={item.cycle_id ?? null} onPick={(id) => pick({ cycle_id: id })} />}
         </div>
       </>
     );
@@ -103,6 +104,9 @@ export function ItemMenu({ place, item, onSet, close, moves }: MenuProps) {
       </Action>
       <Action icon={Calendar03Icon} onClick={() => setField("due")}>
         Due date
+      </Action>
+      <Action icon={RefreshIcon} onClick={() => setField("cycle")}>
+        Cycle
       </Action>
       {item.can_archive && (
         <Action icon={Archive02Icon} onClick={run(() => archive.mutate([item]))}>

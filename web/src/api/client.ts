@@ -30,6 +30,9 @@ export type StoredDocument = components["schemas"]["DocumentBody"];
 export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
 export type Priority = WorkItem["priority"];
+export type Cycle = components["schemas"]["ListedCycleBody"];
+export type CycleProgress = components["schemas"]["CycleProgressBody"];
+export type Burndown = components["schemas"]["BurndownBody"];
 export type Person = components["schemas"]["PersonBody"];
 /** What tells the user that somebody else did something. */
 export type Notification = components["schemas"]["NotificationBody"];

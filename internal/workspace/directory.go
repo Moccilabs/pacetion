@@ -45,6 +45,12 @@ func roles(ctx context.Context, q *store.Queries, workspaceID uuid.UUID, userIDs
 	return roles, err
 }
 
+// Today returns the day that it is in the timezone of the workspace, as the start of that day in UTC.
+func (Directory) Today(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) (time.Time, error) {
+	today, err := store.New(tx).GetToday(ctx, workspaceID)
+	return today.Time, err
+}
+
 // Owners returns everyone who owns a workspace that was created before that time and is not
 // archived. It works outside of them.
 func (Directory) Owners(ctx context.Context, tx pgx.Tx, createdBefore time.Time) ([]uuid.UUID, error) {

@@ -186,6 +186,9 @@ function Pages({ slug, project, total }: { slug: string; project: Project; total
         Work items
         {total !== undefined && <span className="flex h-[18px] items-center rounded-full bg-muted px-1.5 text-[11px]">{total}</span>}
       </Link>
+      <Link to="/$slug/projects/$project/cycles" params={params} className={page}>
+        Cycles
+      </Link>
       {canManageProject(project) && (
         <Link to="/$slug/settings/projects/$project" params={params} className={page}>
           Settings

@@ -20,6 +20,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/notify"
+	"github.com/Moccilabs/pacetion/internal/planning"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
@@ -73,6 +74,7 @@ type app struct {
 	workspaces *workspace.Service
 	projects   *project.Service
 	workItems  *workitem.Service
+	planning   *planning.Service
 	documents  *document.Service
 	imports    *integration.Service
 	inbox      *notify.Service
@@ -110,8 +112,10 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{}), integration.Directory{})
-	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
+	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{})
+	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
+	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep)
 	a.inbox = notify.New(a.db, project.Directory{}, a.workItems, workitem.Directory{})
 	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files)
@@ -151,7 +155,7 @@ func (a *app) newStore() (*storage.Store, error) {
 func exportedData(files *storage.Store) *export.Registry {
 	r := export.NewRegistry()
 	for _, register := range []func(*export.Registry){
-		workspace.RegisterExport, project.RegisterExport, workitem.RegisterExport, document.RegisterExport,
+		workspace.RegisterExport, project.RegisterExport, planning.RegisterExport, workitem.RegisterExport, document.RegisterExport,
 		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport, notify.RegisterExport,
 	} {
 		register(r)
@@ -241,6 +245,7 @@ func (a *app) register(api huma.API) {
 	members := a.workspaces.MemberGroup(authed)
 	a.projects.Register(members)
 	a.workItems.Register(members)
+	a.planning.Register(members)
 	a.documents.Register(members)
 	a.imports.Register(members)
 	a.inbox.Register(members)

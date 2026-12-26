@@ -263,6 +263,8 @@ func TestPrivateProjectsSendNoSignalsToOthers(t *testing.T) {
 	wantNext(t, priya, "project.updated")
 	tm.rafi.createItem("WEB", "Hidden")
 	wantNext(t, priya, "work_item.created")
+	tm.rafi.createCycle("Sprint 1", 0, 13)
+	wantNext(t, priya, "cycle.created")
 	tm.rafi.createLabel("area", "Docs")
 	wantNext(t, jon, "label.created")
 
