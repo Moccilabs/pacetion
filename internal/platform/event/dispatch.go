@@ -17,6 +17,9 @@ import (
 type Consumer struct {
 	// Name identifies the consumer in queued jobs, so it never changes.
 	Name string
+	// Wants says which types of events reach Handle, also of those that an import causes by the
+	// thousand. Every one that does costs a job. Without it, all of them do.
+	Wants func(t Type, imported bool) bool
 	// Handle runs inside the event's workspace. Its database changes and the job's
 	// completion commit together. Anything outside the database can run again after
 	// a failure, so it has to use the event ID to recognize repeats.
@@ -26,6 +29,8 @@ type Consumer struct {
 type dispatchArgs struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	EventID     uuid.UUID `json:"event_id"`
+	Type        Type      `json:"type"`
+	Imported    bool      `json:"imported,omitempty"`
 }
 
 func (dispatchArgs) Kind() string { return "event.dispatch" }
@@ -60,14 +65,19 @@ type dispatchWorker struct {
 }
 
 func (w *dispatchWorker) Work(ctx context.Context, job *river.Job[dispatchArgs]) error {
-	if len(w.consumers) == 0 {
-		return nil
+	var params []river.InsertManyParams
+	for _, c := range w.consumers {
+		if c.Wants != nil && !c.Wants(job.Args.Type, job.Args.Imported) {
+			continue
+		}
+		params = append(params, river.InsertManyParams{
+			Args: consumeArgs{WorkspaceID: job.Args.WorkspaceID, EventID: job.Args.EventID, Consumer: c.Name},
+			// What people do goes before the thousands of events of an import here, too.
+			InsertOpts: &river.InsertOpts{Priority: job.Priority},
+		})
 	}
-	params := make([]river.InsertManyParams, len(w.consumers))
-	for i, c := range w.consumers {
-		params[i].Args = consumeArgs{WorkspaceID: job.Args.WorkspaceID, EventID: job.Args.EventID, Consumer: c.Name}
-		// What people do goes before the thousands of events of an import here, too.
-		params[i].InsertOpts = &river.InsertOpts{Priority: job.Priority}
+	if len(params) == 0 {
+		return nil
 	}
 	return w.db.InWorkspace(ctx, job.Args.WorkspaceID, func(tx pgx.Tx) error {
 		if _, err := river.ClientFromContext[pgx.Tx](ctx).InsertManyTx(ctx, tx, params); err != nil {
