@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { Instance, Invite, Label, Member, Notification, Session, User, Workspace } from "../api/client";
-import { answerInbox } from "./inbox";
+import { answerInbox, changed, settings } from "./inbox";
 import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
 import type { Page } from "./work-item-page";
@@ -94,6 +94,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     pages: initial.pages ?? {},
     inbox: initial.inbox ?? [],
     following: {} as Record<string, boolean>,
+    settings: settings(initial.sendsEmail ? (initial.user ?? rafi).email : undefined),
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];
   let pictures = 0;
@@ -213,6 +214,9 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
       case "PUT /join-link":
         if (operation.endsWith("reset")) state.joinToken = "fresh-token";
         return { body: { url: `http://localhost:3000/join/${state.joinToken}`, expires_at: new Date(Date.now() + 6.5 * 86_400_000).toISOString() } };
+      case "GET /notification-settings":
+      case "PATCH /notification-settings":
+        return { body: (state.settings = changed(state.settings, body)) };
       default:
         return answerInbox(state, operation.split(" ")[0]!, operation.split("/").slice(1), url, body) ?? answerProjects(state, operation, url, body);
     }

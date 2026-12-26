@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
 import { ApiError, type Instance, type Project, type WorkItemDetails } from "./api/client";
-import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
+import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { isDemo } from "./demo";
 import { PicturesProvider } from "./components/pictures";
@@ -30,6 +30,7 @@ import { ProjectsScreen } from "./screens/projects/projects";
 import { ResetPasswordScreen } from "./screens/reset-password";
 import { GeneralScreen } from "./screens/settings/general";
 import { LabelsScreen } from "./screens/settings/labels";
+import { NotificationsScreen } from "./screens/settings/notifications";
 import { PreferencesScreen } from "./screens/settings/preferences";
 import { ProfileScreen } from "./screens/settings/profile";
 import { ProjectSettingsScreen } from "./screens/settings/project";
@@ -39,6 +40,7 @@ import { SignInScreen } from "./screens/sign-in";
 import { WorkItemScreen } from "./screens/work-item/item";
 import { WorkItemsScreen } from "./screens/work-items/list";
 import { type ListSearch, parseSearch } from "./screens/work-items/view";
+import { UnsubscribeScreen } from "./screens/unsubscribe";
 import { safeNext } from "./session";
 import { applyTheme } from "./theme";
 
@@ -196,6 +198,18 @@ const resetPasswordRoute = createRoute({
   component: function ResetPassword() {
     const { token } = resetPasswordRoute.useParams();
     return <ResetPasswordScreen key={token} token={token} works={resetPasswordRoute.useLoaderData()} />;
+  },
+});
+
+/** From an email, for people who may not be signed in here. */
+const unsubscribeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/unsubscribe/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
+  loader: ({ context, params }) => context.queryClient.fetchQuery(unsubscribeQuery(params.token)),
+  component: function Unsubscribe() {
+    const { token } = unsubscribeRoute.useParams();
+    return <UnsubscribeScreen key={token} token={token} link={unsubscribeRoute.useLoaderData()} />;
   },
 });
 
@@ -456,6 +470,15 @@ const preferencesRoute = createRoute({
   },
 });
 
+const notificationsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/settings/notifications",
+  component: function Notifications() {
+    const { user, workspace } = notificationsRoute.useRouteContext();
+    return <NotificationsScreen key={workspace.id} user={user} workspace={workspace} />;
+  },
+});
+
 const securityRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/security",
@@ -537,6 +560,7 @@ const routeTree = rootRoute.addChildren([
   joinRoute,
   forgotPasswordRoute,
   resetPasswordRoute,
+  unsubscribeRoute,
   workspaceRoute.addChildren([
     dashboardRoute,
     projectsRoute,
@@ -549,6 +573,7 @@ const routeTree = rootRoute.addChildren([
     generalRoute,
     profileRoute,
     preferencesRoute,
+    notificationsRoute,
     securityRoute,
     membersRoute,
     labelsRoute,

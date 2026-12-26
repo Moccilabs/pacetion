@@ -54,9 +54,11 @@ const (
 	rescueAfter = 2 * time.Minute
 )
 
-// consumers receive every event. Later modules add theirs here.
-var consumers = []event.Consumer{
-	notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}),
+// consumers receive every event. Later modules add theirs here. sendsEmail is whether there is SMTP.
+func consumers(sendsEmail bool) []event.Consumer {
+	return []event.Consumer{
+		notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}, sendsEmail),
+	}
 }
 
 // app wires the modules together.
@@ -110,15 +112,18 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.files, err = a.newStore(); err != nil {
 		return nil, err
 	}
-	links, resetLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL)
-	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
+	links, resetLinks, inboxLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL), notify.NewLinks(signer, cfg.BaseURL)
+	if a.jobs, err = a.newJobClient(links, resetLinks, inboxLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
 	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
 	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{})
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
 	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep)
-	a.inbox = notify.New(a.db, project.Directory{}, a.workItems, workitem.Directory{})
+	a.inbox = notify.New(a.db, notify.Parts{
+		Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Items: a.workItems, Involved: workitem.Directory{},
+		Links: inboxLinks, SendsEmail: cfg.SMTP != nil,
+	})
 	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files)
 	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, a.passwordRule(), resetLinks, cfg.SMTP != nil, a.files); err != nil {
@@ -199,7 +204,7 @@ func (a *app) close() {
 }
 
 // newJobClient returns a client that can queue jobs, and run them if this process works.
-func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (*river.Client[pgx.Tx], error) {
+func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, inboxLinks *notify.Links) (*river.Client[pgx.Tx], error) {
 	cfg := &river.Config{
 		// River logs every maintenance pass; only problems matter here.
 		Logger:     slog.New(minLevel{a.log.Handler(), slog.LevelWarn}),
@@ -211,19 +216,20 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 	// These stay nil without SMTP. A nil *mail.Sender in an interface would not be nil.
 	var inviteMailer workspace.Mailer
 	var resetMailer identity.Mailer
+	var inboxMailer notify.Mailer
 	var paidMailer emailSender
 	if a.cfg.SMTP != nil {
 		sender := mail.NewSender(a.cfg.SMTP.URL, a.cfg.SMTP.From)
-		inviteMailer, resetMailer, paidMailer = sender, sender, sender
+		inviteMailer, resetMailer, inboxMailer, paidMailer = sender, sender, sender, sender
 	}
 	if err := errors.Join(
-		event.AddWorkers(cfg.Workers, a.db, consumers),
+		event.AddWorkers(cfg.Workers, a.db, consumers(a.cfg.SMTP != nil)),
 		identity.AddJobs(cfg, a.db, a.passwordRule(), resetLinks, resetMailer),
 		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer, a.files),
 		a.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return a.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
-		notify.AddJobs(cfg, a.db, workspace.Directory{}),
+		notify.AddJobs(cfg, notifyJobs(a.db, inboxLinks, inboxMailer)),
 	); err != nil {
 		return nil, err
 	}
@@ -272,7 +278,7 @@ func (a *app) register(api huma.API) {
 	a.planning.Register(members)
 	a.documents.Register(members)
 	a.imports.Register(members)
-	a.inbox.Register(members)
+	a.inbox.Register(api, members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)
 	if a.paid != nil {
@@ -338,7 +344,7 @@ func (a *app) registerInstance(api huma.API) {
 func (a *app) handler() http.Handler {
 	return httpapi.NewHandler(httpapi.Options{
 		BaseURL: a.cfg.BaseURL, Log: a.log, Healthy: a.db.Ping,
-		Web: httpapi.WebApp(web.Files()), CrossOrigin: paidCrossOrigin, Register: a.register,
+		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Register: a.register,
 	})
 }
 

@@ -18,20 +18,28 @@ export function parseInboxSearch({ tab, notification }: Record<string, unknown>)
 
 export const inboxSearch = (tab: InboxTab, notification?: string): InboxSearch => ({ ...(tab !== "all" && { tab }), ...(notification && { notification }) });
 
+/** What the notification begins with: who did it, or for a reminder when something is due. */
+export function lead({ reason, actor, due_date: due }: Notification, timezone: string, now = new Date()): string {
+  if (reason !== "due_date") return actor?.name ?? "Someone";
+  const day = today(timezone, now);
+  if (!due) return "Due soon";
+  return due === day ? "Due today" : due === plusDays(day, 1) ? "Due tomorrow" : `Due ${shortDate(due, day)}`;
+}
+
 /** What somebody did, after their name. */
 export function verb({ reason, status }: Notification): string {
   if (reason === "status") return status?.completed ? "completed" : "changed status";
-  return { mention: "mentioned you", comment: "commented", assignment: "assigned you" }[reason];
+  return { due_date: "", mention: "mentioned you", comment: "commented", assignment: "assigned you" }[reason];
 }
 
 /** The same before the code of the work item. */
 export function subject({ reason, status }: Notification): string {
   if (reason === "status") return status?.completed ? "Completed" : "Changed the status of";
-  return { mention: "Mentioned you in", comment: "Commented on", assignment: "Assigned you" }[reason];
+  return { due_date: "Reminder for", mention: "Mentioned you in", comment: "Commented on", assignment: "Assigned you" }[reason];
 }
 
 /** One line about it, below the title of the work item. */
-export function detail({ reason, comment, status, work_item: item }: Notification, timezone: string): string {
+export function detail({ reason, comment, status, due_date: due, work_item: item }: Notification, timezone: string): string {
   if (item.state === "deleted") return "It was deleted for good.";
   switch (reason) {
     case "mention":
@@ -40,6 +48,10 @@ export function detail({ reason, comment, status, work_item: item }: Notificatio
     case "assignment": {
       const parts = [item.due_date && `Due ${shortDate(item.due_date, today(timezone))}`, item.priority && item.priority !== "none" && `${priorities[item.priority]} priority`];
       return parts.filter(Boolean).join(" · ") || "No due date";
+    }
+    case "due_date": {
+      const parts = [due && shortDate(due, today(timezone)), item.priority && item.priority !== "none" && `${priorities[item.priority]} priority`];
+      return parts.filter(Boolean).join(" · ");
     }
     case "status":
       if (!status) return "";

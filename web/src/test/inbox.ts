@@ -1,4 +1,4 @@
-import type { InboxCounts, Notification } from "../api/client";
+import type { InboxCounts, Notification, NotificationSettings } from "../api/client";
 import type { InboxTab } from "../api/queries";
 import { type Answer, problem } from "./server";
 
@@ -20,6 +20,21 @@ export const notification = (id: string, change: Partial<Notification> = {}): No
   done: false,
   ...change,
 });
+
+/** What applies to somebody who has not chosen anything. Without an address the installation sends no email. */
+export const settings = (address: string | undefined): NotificationSettings => {
+  const kind = (name: NotificationSettings["kinds"][number]["kind"], email: boolean) => ({ kind: name, in_app: true, ...(address && { email }) });
+  return { ...(address && { email: { address, enabled: true } }), kinds: [kind("mention", true), kind("assignment", true), kind("status", false), kind("comment", false), kind("due_date", true)] };
+};
+
+/** The settings after a request that changes some of them, or none. */
+export function changed(before: NotificationSettings, body: unknown): NotificationSettings {
+  const { email_enabled: enabled, kinds = [] } = (body ?? {}) as { email_enabled?: boolean; kinds?: NotificationSettings["kinds"] };
+  return {
+    ...(before.email && { email: { ...before.email, enabled: enabled ?? before.email.enabled } }),
+    kinds: before.kinds.map((its) => ({ ...its, ...kinds.find(({ kind }) => kind === its.kind) })),
+  };
+}
 
 type State = { inbox: Notification[]; following: Record<string, boolean> };
 

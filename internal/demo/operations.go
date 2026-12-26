@@ -143,6 +143,12 @@ var Operations = map[string]bool{
 	"get-subscription":    true,
 	"set-subscription":    true,
 
+	// What somebody wants to hear about is theirs to try. The demo sends no email to stop.
+	"get-notification-settings":    true,
+	"update-notification-settings": true,
+	"unsubscribe":                  false,
+	"look-up-unsubscribe-link":     false,
+
 	// Paid features need a license or an admin, and a demo has neither.
 	"get-license":            false,
 	"save-license":           false,

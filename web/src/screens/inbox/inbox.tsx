@@ -1,4 +1,4 @@
-import { AtIcon, Comment01Icon, InboxCheckIcon, RefreshIcon, ReloadIcon, Tick02Icon, UserIcon } from "@hugeicons/core-free-icons";
+import { AtIcon, Calendar03Icon, Comment01Icon, InboxCheckIcon, RefreshIcon, ReloadIcon, Tick02Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
@@ -17,7 +17,7 @@ import { UnsavedGuard } from "../work-item/unsaved";
 import { isTyping } from "../work-items/new-work-item";
 import { useFinish, useReadAll } from "./changes";
 import { ItemPane } from "./item";
-import { byDay, detail, inboxSearch, type InboxSearch, tabs, verb } from "./view";
+import { byDay, detail, inboxSearch, type InboxSearch, lead, tabs, verb } from "./view";
 
 type Props = {
   user: User;
@@ -224,7 +224,7 @@ function List({ slug, tab, items, open, timezone }: ListProps) {
 }
 
 function Row({ slug, tab, item, timezone, replace }: { slug: string; tab: InboxTab; item: Notification; timezone: string; replace: boolean }) {
-  const actor = item.actor?.name ?? "Someone";
+  const first = lead(item, timezone);
   const { code, title, state } = item.work_item;
   return (
     <Link
@@ -238,14 +238,22 @@ function Row({ slug, tab, item, timezone, replace }: { slug: string; tab: InboxT
     >
       <span className="flex h-[34px] w-1.5 shrink-0 items-center">{!item.read && <span className="size-1.5 rounded-full bg-info" />}</span>
       <span className="relative size-[34px] shrink-0">
-        <span className="m-px flex w-8 rounded-full outline-2 outline-background">
-          <Avatar id={item.actor?.user_id ?? ""} name={actor} size={32} />
-        </span>
-        <Chip item={item} />
+        {item.reason === "due_date" ? (
+          <span className="m-px flex size-8 items-center justify-center rounded-full bg-warning-muted text-warning">
+            <Icon icon={Calendar03Icon} />
+          </span>
+        ) : (
+          <>
+            <span className="m-px flex w-8 rounded-full outline-2 outline-background">
+              <Avatar id={item.actor?.user_id ?? ""} name={first} size={32} />
+            </span>
+            <Chip item={item} />
+          </>
+        )}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex items-baseline gap-1.5 text-[13px]">
-          <span className="truncate font-semibold">{actor}</span>
+          <span className="truncate font-semibold">{first}</span>
           <span className="flex-1 whitespace-nowrap text-muted-foreground">{verb(item)}</span>
           {!item.read && <span className="sr-only">Unread</span>}
           <time dateTime={item.at} className={`text-[12px] ${item.read ? "text-muted-foreground" : "font-medium text-info"}`}>
@@ -267,6 +275,7 @@ const chips: Record<Notification["reason"], [IconSvgElement, string]> = {
   comment: [Comment01Icon, "bg-violet"],
   assignment: [UserIcon, "bg-success"],
   status: [RefreshIcon, "bg-warning"],
+  due_date: [Calendar03Icon, "bg-warning"],
 };
 
 function Chip({ item: { reason, status } }: { item: Notification }) {

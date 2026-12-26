@@ -201,6 +201,9 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
           <SidebarLink to="/$slug/settings/preferences" workspace={workspace} icon={PreferenceHorizontalIcon}>
             Preferences
           </SidebarLink>
+          <SidebarLink to="/$slug/settings/notifications" workspace={workspace} icon={Notification01Icon}>
+            Notifications
+          </SidebarLink>
           <SidebarLink to="/$slug/settings/security" workspace={workspace} icon={SecurityCheckIcon}>
             Security
           </SidebarLink>
@@ -379,7 +382,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "security"}`;
+  to: "/$slug" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */

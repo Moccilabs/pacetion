@@ -47,8 +47,78 @@ type subscriptionOutput struct {
 	Body subscriptionBody
 }
 
+type kindSettingsBody struct {
+	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date" doc:"The same as the reason of a notification."`
+	InApp bool   `json:"in_app" doc:"Whether these arrive in the inbox. Always for mentions."`
+	Email *bool  `json:"email,omitempty" doc:"Whether these are sent by email when they stay unread. Missing when the installation sends no email."`
+}
+
+type emailSettingsBody struct {
+	Address string `json:"address" doc:"Where emails go: the address of the account."`
+	Enabled bool   `json:"enabled" doc:"Without it, no email is sent, whatever the choices for each kind are."`
+}
+
+type notificationSettingsBody struct {
+	Email *emailSettingsBody `json:"email,omitempty" doc:"Missing when the installation sends no email."`
+	Kinds []kindSettingsBody `json:"kinds" nullable:"false" doc:"In the order in which to show them. Clients ignore kinds that they do not know."`
+}
+
+type settingsOutput struct {
+	Body notificationSettingsBody
+}
+
+type kindChangeBody struct {
+	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date"`
+	InApp *bool  `json:"in_app,omitempty"`
+	Email *bool  `json:"email,omitempty"`
+}
+
+type changeSettingsInput struct {
+	Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
+	Body struct {
+		EmailEnabled *bool            `json:"email_enabled,omitempty" doc:"Turns all emails off or on, and leaves the choices for each kind as they are."`
+		Kinds        []kindChangeBody `json:"kinds,omitempty" nullable:"false" maxItems:"20"`
+	}
+}
+
+type unsubscribeInput struct {
+	Body struct {
+		Token string `json:"token" doc:"The last part of the link in the email."`
+	}
+}
+
+type subscriberBody struct {
+	Email         string   `json:"email" doc:"Who gets the emails."`
+	WorkspaceName string   `json:"workspace_name"`
+	WorkspaceSlug string   `json:"workspace_slug"`
+	Kinds         []string `json:"kinds" nullable:"false" enum:"mention,assignment,status,comment,due_date" doc:"What the emails are about. Clients ignore kinds that they do not know."`
+	InInbox       bool     `json:"in_inbox" doc:"Whether all of this still arrives in the inbox."`
+	Stopped       bool     `json:"stopped" doc:"Whether all of these kinds are turned off for email already. Email as a whole does not count, because it can come back on."`
+}
+
+type subscriberOutput struct {
+	Body subscriberBody
+}
+
+func (s *Service) toSettings(found settings, email string) *settingsOutput {
+	out := &settingsOutput{Body: notificationSettingsBody{Kinds: make([]kindSettingsBody, len(kinds))}}
+	if s.SendsEmail {
+		out.Body.Email = &emailSettingsBody{Address: email, Enabled: found.Email}
+	}
+	for n, kind := range kinds {
+		chosen := found.Kinds[kind.Name]
+		out.Body.Kinds[n] = kindSettingsBody{Kind: kind.Name, InApp: chosen.InApp}
+		if s.SendsEmail {
+			out.Body.Kinds[n].Email = &chosen.Email
+		}
+	}
+	return out
+}
+
 // Register adds the operations. members is a group from workspace.Service.MemberGroup.
-func (s *Service) Register(members huma.API) {
+func (s *Service) Register(api, members huma.API) {
+	s.registerSettings(members)
+	s.registerUnsubscribe(api)
 	tags := []string{"Inbox"}
 	huma.Register(members, huma.Operation{
 		OperationID: "update-notification", Method: http.MethodPatch, Path: "/inbox/{notification}", Tags: tags,
@@ -83,4 +153,64 @@ func (s *Service) Register(members huma.API) {
 		err := s.follow(ctx, httpapi.CurrentActor(ctx), in.Item, in.Body.Following)
 		return &subscriptionOutput{Body: in.Body}, err
 	})
+}
+
+func (s *Service) registerSettings(members huma.API) {
+	tags := []string{"Inbox"}
+	huma.Register(members, huma.Operation{
+		OperationID: "get-notification-settings", Method: http.MethodGet, Path: "/notification-settings", Tags: tags,
+		Summary: "Get what you are notified of", Description: "The settings are yours alone, and count in this workspace.",
+	}, func(ctx context.Context, _ *struct {
+		Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
+	}) (*settingsOutput, error) {
+		found, email, err := s.settings(ctx, httpapi.CurrentActor(ctx))
+		if err != nil {
+			return nil, err
+		}
+		return s.toSettings(found, email), nil
+	})
+
+	huma.Register(members, huma.Operation{
+		OperationID: "update-notification-settings", Method: http.MethodPatch, Path: "/notification-settings", Tags: tags,
+		Summary:     "Choose what you are notified of",
+		Description: "Send only what changes. What is off is not made any more; what is in the inbox already stays there.",
+		Errors:      []int{http.StatusUnprocessableEntity},
+	}, func(ctx context.Context, in *changeSettingsInput) (*settingsOutput, error) {
+		c := settingsChange{Email: in.Body.EmailEnabled}
+		for _, kind := range in.Body.Kinds {
+			c.Kinds = append(c.Kinds, kindChange(kind))
+		}
+		found, email, err := s.changeSettings(ctx, httpapi.CurrentActor(ctx), c)
+		if err != nil {
+			return nil, err
+		}
+		return s.toSettings(found, email), nil
+	})
+}
+
+func (s *Service) registerUnsubscribe(api huma.API) {
+	tags := []string{"Inbox"}
+	for _, op := range []struct {
+		huma.Operation
+		do func(ctx context.Context, token string) (subscriber, error)
+	}{
+		{huma.Operation{
+			OperationID: "look-up-unsubscribe-link", Method: http.MethodPost, Path: "/unsubscribe/lookup", Tags: tags,
+			Summary: "See which emails a link would stop", Description: "Needs no account, and changes nothing. A link that this server did not make gets 400.",
+			Errors: []int{http.StatusBadRequest, http.StatusUnprocessableEntity},
+		}, s.lookUp},
+		{huma.Operation{
+			OperationID: "unsubscribe", Method: http.MethodPost, Path: "/unsubscribe", Tags: tags,
+			Summary: "Stop the emails that a link is about", Description: "Needs no account. A link that this server did not make gets 400. Mail programs send a POST to the link itself instead (RFC 8058).",
+			Errors: []int{http.StatusBadRequest, http.StatusUnprocessableEntity},
+		}, s.unsubscribe},
+	} {
+		huma.Register(api, op.Operation, func(ctx context.Context, in *unsubscribeInput) (*subscriberOutput, error) {
+			found, err := op.do(ctx, in.Body.Token)
+			if err != nil {
+				return nil, err
+			}
+			return &subscriberOutput{Body: subscriberBody(found)}, nil
+		})
+	}
 }

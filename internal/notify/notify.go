@@ -24,19 +24,34 @@ type Items interface {
 	Open(ctx context.Context, tx pgx.Tx, actor authz.Actor, ref string) (uuid.UUID, error)
 }
 
-// Service lets people work through their own inbox. No command here publishes an event: what
+// Users is what this module needs to know about accounts.
+type Users interface {
+	// Contact returns the email address and the timezone of an account. Both are empty without the
+	// account, and the timezone also until somebody has chosen one.
+	Contact(ctx context.Context, tx pgx.Tx, id uuid.UUID) (email, timezone string, err error)
+}
+
+// Service lets people work through their own inbox, and choose what they hear of. No command here publishes an event: what
 // somebody has read or follows is nobody else's business, and changes nothing in the workspace.
 type Service struct {
-	db       *tenancy.DB
-	projects Projects
-	items    Items
-	involved Involvement
+	Parts
+	db *tenancy.DB
+}
+
+// Parts is what the commands need besides the database.
+type Parts struct {
+	Members  Members
+	Users    Users
+	Projects Projects
+	Items    Items
+	Involved Involvement
+	Links    *Links
+	// SendsEmail says whether the installation does.
+	SendsEmail bool
 }
 
 // New returns the service.
-func New(db *tenancy.DB, projects Projects, items Items, involved Involvement) *Service {
-	return &Service{db: db, projects: projects, items: items, involved: involved}
-}
+func New(db *tenancy.DB, parts Parts) *Service { return &Service{parts, db} }
 
 var (
 	errNothing = &huma.ErrorDetail{Location: "body", Message: "say what to change"}
@@ -44,8 +59,8 @@ var (
 	errPast    = &huma.ErrorDetail{Location: "body.snoozed_until", Message: "choose a time in the future"}
 )
 
-func invalid(problem error) error {
-	return huma.Error422UnprocessableEntity("Check the highlighted fields.", problem)
+func invalid(problems ...error) error {
+	return huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
 }
 
 // change is what somebody does with one notification. What is nil stays as it is.
@@ -72,7 +87,7 @@ func (s *Service) change(ctx context.Context, actor authz.Actor, id uuid.UUID, c
 		if err != nil {
 			return err
 		}
-		archived, err := s.projects.Archived(ctx, tx, actor.WorkspaceID)
+		archived, err := s.Projects.Archived(ctx, tx, actor.WorkspaceID)
 		if err != nil {
 			return err
 		}
@@ -122,7 +137,7 @@ func (c change) apply(n *store.Notification, now time.Time) {
 func (s *Service) readAll(ctx context.Context, actor authz.Actor, until time.Time) error {
 	visible := authz.Scope(actor, authz.ProjectView)
 	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		archived, err := s.projects.Archived(ctx, tx, actor.WorkspaceID)
+		archived, err := s.Projects.Archived(ctx, tx, actor.WorkspaceID)
 		if err != nil {
 			return err
 		}
@@ -141,7 +156,7 @@ func (s *Service) readAll(ctx context.Context, actor authz.Actor, until time.Tim
 // are involved and did not choose anything.
 func (s *Service) follows(ctx context.Context, actor authz.Actor, ref string) (following bool, err error) {
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		id, err := s.items.Open(ctx, tx, actor, ref)
+		id, err := s.Items.Open(ctx, tx, actor, ref)
 		if err != nil {
 			return err
 		}
@@ -153,7 +168,7 @@ func (s *Service) follows(ctx context.Context, actor authz.Actor, ref string) (f
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		people, _, err := s.involved.Involved(ctx, tx, actor.WorkspaceID, id)
+		people, _, err := s.Involved.Involved(ctx, tx, actor.WorkspaceID, id)
 		following = slices.Contains(people, actor.UserID)
 		return err
 	})
@@ -166,7 +181,7 @@ func (s *Service) follow(ctx context.Context, actor authz.Actor, ref string, fol
 		state = followed
 	}
 	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		id, err := s.items.Open(ctx, tx, actor, ref)
+		id, err := s.Items.Open(ctx, tx, actor, ref)
 		if err != nil {
 			return err
 		}

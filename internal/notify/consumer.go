@@ -6,6 +6,7 @@ package notify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -21,6 +22,9 @@ import (
 
 // Members is what this module needs to know about workspaces.
 type Members interface {
+	// About returns the name, the part of the URL and the timezone of a workspace. ok is false when
+	// it is archived.
+	About(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) (name, slug, timezone string, ok bool, err error)
 	// Roles returns the roles of the users, without those who are not in the workspace.
 	Roles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) (map[uuid.UUID]authz.Role, error)
 	// IDs returns all workspaces. It works outside of them.
@@ -42,12 +46,14 @@ type Involvement interface {
 	Involved(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID) (people []uuid.UUID, ok bool, err error)
 }
 
-// Why somebody is notified. Nobody hears of one event twice: the first reason in this list counts.
+// Why somebody is notified, which is also the kind that they can turn off (see kinds). Nobody hears
+// of one event twice: in each channel, the first reason in this list counts that is on there.
 const (
 	mention    = "mention"
 	assignment = "assignment"
 	comment    = "comment"
 	status     = "status"
+	dueDate    = "due_date" // a reminder, which no event causes
 )
 
 const (
@@ -59,9 +65,10 @@ const (
 // a notification of its own.
 const statusPause = 5 * time.Minute
 
-// Consumer fills the inboxes. It can handle an event again, and events in any order.
-func Consumer(members Members, projects Projects, items Involvement) event.Consumer {
-	c := consumer{members, projects, items}
+// Consumer fills the inboxes, and queues emails if the installation sends any. It can handle an
+// event again, and events in any order.
+func Consumer(members Members, projects Projects, items Involvement, sendsEmail bool) event.Consumer {
+	c := consumer{teller{members, projects, sendsEmail}, items}
 	return event.Consumer{Name: "notify.inbox", Wants: wants, Handle: c.handle}
 }
 
@@ -76,20 +83,19 @@ func wants(t event.Type, imported bool) bool {
 }
 
 type consumer struct {
-	members  Members
-	projects Projects
-	items    Involvement
+	teller
+	items Involvement
 }
 
 func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
-	reasons := map[uuid.UUID]string{} // of people who are meant themselves
-	news := ""                        // the reason of those who only follow
+	reasons := map[uuid.UUID][]string{} // of people who are meant themselves
+	news := ""                          // the reason of those who only follow
 	following := []uuid.UUID{e.ActorID}
 	switch e.Type {
 	case event.WorkItemCreated, event.WorkItemUpdated:
 		assignee, assigned := e.Changes["assignee_id"]
 		for _, id := range ids(assignee.New) {
-			reasons[id] = assignment
+			reasons[id] = append(reasons[id], assignment)
 		}
 		if _, ok := e.Changes["status_id"]; ok && e.Type == event.WorkItemUpdated {
 			news = status
@@ -104,7 +110,7 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		before := ids(mentioned.Old)
 		for _, id := range ids(mentioned.New) {
 			if !slices.Contains(before, id) {
-				reasons[id] = mention
+				reasons[id] = append(reasons[id], mention)
 			}
 		}
 		if e.Type == event.CommentCreated {
@@ -129,76 +135,118 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 			return err
 		}
 		for _, id := range followers {
-			if reasons[id] == "" {
-				reasons[id] = news
-			}
+			reasons[id] = append(reasons[id], news)
 		}
 	}
 	delete(reasons, e.ActorID)
-	return c.tell(ctx, tx, e, reasons)
+	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: e.SubjectID, EventID: e.ID}
+	if e.ActorID != uuid.Nil {
+		about.ActorID = &e.ActorID
+	}
+	if comments := ids(e.Changes["comment_id"].New); len(comments) > 0 {
+		about.CommentID = &comments[0]
+	}
+	return c.tell(ctx, tx, about, reasons)
 }
 
-// tell adds one notification for each of these people who may see the project now.
-func (c consumer) tell(ctx context.Context, tx pgx.Tx, e event.Event, reasons map[uuid.UUID]string) error {
+// notice is what one notification is about.
+type notice struct {
+	WorkspaceID, ProjectID, WorkItemID uuid.UUID
+	// EventID is the event, or stands for something that nobody did. Nobody hears of it twice.
+	EventID            uuid.UUID
+	ActorID, CommentID *uuid.UUID
+	DueDate            *time.Time // only of a reminder
+}
+
+// teller adds notifications.
+type teller struct {
+	members    Members
+	projects   Projects
+	sendsEmail bool // whether the installation does
+}
+
+// tell adds one notification for each of these people who may see the project now, and has not
+// turned all of their reasons off. The most important one comes first.
+func (t teller) tell(ctx context.Context, tx pgx.Tx, about notice, reasons map[uuid.UUID][]string) error {
 	if len(reasons) == 0 {
 		return nil
 	}
 	// Always in the same order, so that two events never wait for each other.
 	people := slices.SortedFunc(maps.Keys(reasons), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-	roles, err := c.members.Roles(ctx, tx, e.WorkspaceID, people...)
+	roles, err := t.members.Roles(ctx, tx, about.WorkspaceID, people...)
 	if err != nil {
 		return err
 	}
 	q := store.New(tx)
+	settings, err := loadSettings(ctx, q, about.WorkspaceID, people...)
+	if err != nil {
+		return err
+	}
 	var told []uuid.UUID
 	for _, id := range people {
 		role, ok := roles[id]
 		if !ok {
 			continue
 		}
-		person, err := c.projects.WithAccess(ctx, tx, authz.Actor{UserID: id, WorkspaceID: e.WorkspaceID, Role: role})
-		if err != nil {
-			return err
+		wanted := settings[id].choose(reasons[id])
+		if !t.sendsEmail {
+			wanted.Email = ""
 		}
-		if !authz.Can(person, authz.ProjectView, authz.Resource{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID}) {
+		if wanted == (delivery{}) {
 			continue
 		}
-		if err := q.LockInbox(ctx, store.LockInboxParams{WorkspaceID: e.WorkspaceID, UserID: id}); err != nil {
-			return err
-		}
-		changed, err := add(ctx, q, e, id, reasons[id])
+		person, err := t.projects.WithAccess(ctx, tx, authz.Actor{UserID: id, WorkspaceID: about.WorkspaceID, Role: role})
 		if err != nil {
 			return err
 		}
-		if changed {
+		if !authz.Can(person, authz.ProjectView, authz.Resource{WorkspaceID: about.WorkspaceID, ProjectID: about.ProjectID}) {
+			continue
+		}
+		if err := q.LockInbox(ctx, store.LockInboxParams{WorkspaceID: about.WorkspaceID, UserID: id}); err != nil {
+			return err
+		}
+		changed, err := add(ctx, q, about, id, wanted)
+		if err != nil {
+			return err
+		}
+		if changed && wanted.InApp != "" {
 			told = append(told, id)
 		}
+		if changed && wanted.Email != "" {
+			if err := queueEmail(ctx, tx, about.WorkspaceID, id); err != nil {
+				return err
+			}
+		}
 	}
-	return event.AnnounceInboxChanged(ctx, tx, e.WorkspaceID, told...)
+	return event.AnnounceInboxChanged(ctx, tx, about.WorkspaceID, told...)
 }
 
-// add tells one person of an event, and reports whether their inbox is different now.
-func add(ctx context.Context, q *store.Queries, e event.Event, userID uuid.UUID, reason string) (bool, error) {
-	var actor *uuid.UUID
-	if e.ActorID != uuid.Nil {
-		actor = &e.ActorID
+// add tells one person of something, and reports whether they have not known it yet.
+func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, wanted delivery) (bool, error) {
+	reason := cmp.Or(wanted.InApp, wanted.Email)
+	var emailReason *string
+	if wanted.Email != "" {
+		emailReason = &wanted.Email
 	}
-	if reason == status {
-		rows, err := q.LockStatusNotifications(ctx, store.LockStatusNotificationsParams{WorkspaceID: e.WorkspaceID, WorkItemID: e.SubjectID, UserID: userID, ActorID: actor})
+	// One that also says something else, in the other channel, stands for its own event only.
+	if reason == status && (emailReason == nil || *emailReason == status) {
+		rows, err := q.LockStatusNotifications(ctx, store.LockStatusNotificationsParams{WorkspaceID: about.WorkspaceID, WorkItemID: about.WorkItemID, UserID: userID, ActorID: about.ActorID})
 		if err != nil {
 			return false, err
 		}
-		if slices.ContainsFunc(rows, func(n store.Notification) bool { return covers(n, e.ID) }) {
+		if slices.ContainsFunc(rows, func(n store.Notification) bool { return covers(n, about.EventID) }) {
 			return false, nil
 		}
 		for _, n := range rows {
-			if n.ReadAt == nil && n.DoneAt == nil && n.SnoozedUntil == nil && near(n, e.ID) {
-				if bytes.Compare(e.ID[:], n.EventID[:]) < 0 {
-					n.EventID = e.ID // the jobs of two events ran in the other order
+			if n.ReadAt == nil && n.DoneAt == nil && n.SnoozedUntil == nil && n.InApp == (wanted.InApp != "") && (n.EmailReason == nil || *n.EmailReason == status) && near(n, about.EventID) {
+				if bytes.Compare(about.EventID[:], n.EventID[:]) < 0 {
+					n.EventID = about.EventID // the jobs of two events ran in the other order
 				} else {
-					n.LastEventID = e.ID
+					n.LastEventID = about.EventID
 				}
-				return true, q.StretchNotification(ctx, store.StretchNotificationParams{WorkspaceID: n.WorkspaceID, ID: n.ID, EventID: n.EventID, LastEventID: n.LastEventID})
+				return true, q.StretchNotification(ctx, store.StretchNotificationParams{
+					WorkspaceID: n.WorkspaceID, ID: n.ID, EventID: n.EventID, LastEventID: n.LastEventID, EmailReason: emailReason,
+				})
 			}
 		}
 	}
@@ -206,13 +254,10 @@ func add(ctx context.Context, q *store.Queries, e event.Event, userID uuid.UUID,
 	if err != nil {
 		return false, err
 	}
-	params := store.CreateNotificationParams{
-		ID: id, WorkspaceID: e.WorkspaceID, UserID: userID, ProjectID: e.ProjectID, WorkItemID: e.SubjectID, ActorID: actor, Reason: reason, EventID: e.ID,
-	}
-	if about := ids(e.Changes["comment_id"].New); len(about) > 0 {
-		params.CommentID = &about[0]
-	}
-	added, err := q.CreateNotification(ctx, params)
+	added, err := q.CreateNotification(ctx, store.CreateNotificationParams{
+		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CommentID: about.CommentID, ActorID: about.ActorID,
+		Reason: reason, EventID: about.EventID, DueDate: about.DueDate, InApp: wanted.InApp != "", EmailReason: emailReason,
+	})
 	return added > 0, err
 }
 
