@@ -51,6 +51,8 @@ func TestWords(t *testing.T) {
 		{Unread{Kind: dueDate, DueDate: date("2026-11-25")}, "Due tomorrow", ""},
 		{Unread{Kind: dueDate, DueDate: date("2026-11-24")}, "Due today", ""},
 		{Unread{Kind: dueDate, DueDate: date("2026-11-28")}, "Due 28 Nov", ""},
+		{Unread{Kind: cycleEnds, DueDate: date("2026-11-25"), Open: 2}, "Cycle ends tomorrow", "You have 2 open work items in it"},
+		{Unread{Kind: cycleEnds, DueDate: date("2026-11-24"), Open: 1}, "Cycle ends today", "You have 1 open work item in it"},
 	} {
 		if lead, detail := l.words(tc.about); lead != tc.lead || detail != tc.detail {
 			t.Errorf("%+v: %q, %q, want %q, %q", tc.about, lead, detail, tc.lead, tc.detail)

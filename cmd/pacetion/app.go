@@ -117,7 +117,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
 	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{})
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
-	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep)
+	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep, readmodel.Directory{})
 	a.inbox = notify.New(a.db, notify.Parts{
 		Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Items: a.workItems, Involved: workitem.Directory{},
 		Links: inboxLinks, SendsEmail: cfg.SMTP != nil,
@@ -129,7 +129,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	}
 	a.readmodel = readmodel.New(a.db, a.files)
 	a.imports = integration.New(a.db, a.jobs, integration.Modules{
-		Workspaces: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{},
+		Workspaces: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Cycles: planning.Directory{},
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
 		ProjectItems: a.readmodel, Files: a.files.Disk, Data: exportedData(a.files),
 	})
@@ -177,7 +177,7 @@ func (i importedItems) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor,
 	for n, item := range items {
 		created[n] = workitem.NewItem{
 			Title: item.Title, Description: item.Description, StatusID: item.StatusID, Priority: item.Priority, AssigneeID: item.AssigneeID,
-			AssigneeText: item.AssigneeText, LabelIDs: item.LabelIDs, DueDate: item.DueDate, Estimate: item.Estimate,
+			AssigneeText: item.AssigneeText, LabelIDs: item.LabelIDs, DueDate: item.DueDate, Estimate: item.Estimate, CycleID: item.CycleID,
 		}
 	}
 	return i.service.Import(ctx, tx, actor, projectID, importID, created)

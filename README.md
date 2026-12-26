@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see how far a project is, plan work in cycles with a burndown, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see how far a project is, plan work in cycles with a burndown, complete them and move what is left, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -280,7 +280,7 @@ docker compose exec app pacetion reset-password someone@example.com
 
 A deleted workspace keeps its URL and its data for 90 days. After that, a daily job deletes it for good.
 
-The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along, so the burndown of an old cycle no longer counts them. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
+The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along, so the burndown of a cycle that is not completed no longer counts them. A completed cycle keeps its numbers. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
 
 A notification that somebody has read, or that they only get by email, is deleted after 180 days.
 
@@ -288,7 +288,7 @@ A notification that somebody has read, or that they only get by email, is delete
 
 An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files, the notifications of each person and what they chose about them, and the email addresses of members, but no passwords, sessions or invite links. If the installation has an audit log, its entries are in the file too. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
 
-Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
+Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. A cycle is found by its name among those of the project that are not completed. If there is none, the preview says so, and the work item is imported without a cycle. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 
 ## Develop
 

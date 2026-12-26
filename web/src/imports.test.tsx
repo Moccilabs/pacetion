@@ -66,6 +66,8 @@ const preview = (change: Partial<ImportPreview> = {}): ImportPreview => ({
   new_label_count: 1,
   kept_names: [{ name: "Budi", rows: 6 }],
   kept_name_count: 1,
+  unknown_cycles: [],
+  unknown_cycle_count: 0,
   ...change,
 });
 
@@ -424,6 +426,18 @@ describe("the preview", () => {
     await userEvent.dblClick(screen.getByRole("button", { name: "Import 128 work items" }));
     await heading("Importing into Website");
     expect(server.sent(`POST ${path}/start`)).toEqual([{ version: 1, basis: "abc" }]);
+  });
+
+  // E06-REQ-12
+  test("shows the cycles, and says which names lead to none", async () => {
+    const { server } = start(draft(), `${page}/i1?step=preview`);
+    server.on(`GET ${path}/preview`, () => ({
+      body: preview({ items: [{ row: 2, title: "Homepage copy", status: "Not started", status_id: "not-started", cycle: "Sprint 14", labels: [] }], unknown_cycles: [{ name: "Sprint 9", rows: 3 }, { name: "Q1", rows: 1 }], unknown_cycle_count: 2 }),
+    }));
+    expect(await screen.findByRole("columnheader", { name: "Cycle" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "Sprint 14" })).toBeTruthy();
+    expect(screen.getByText("2 cycles are not there")).toBeTruthy();
+    expect(screen.getByText("Sprint 9 (3 rows), Q1 (1 row). Website has no cycle with these names, or it is completed. The work items are imported without a cycle.")).toBeTruthy();
   });
 
   test("leads back to the mapping when the project has changed", async () => {

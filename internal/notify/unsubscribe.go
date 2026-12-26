@@ -41,6 +41,9 @@ func (l *Links) settings(slug string) string {
 
 // about leads to what a notification is about: to the inbox if it is there.
 func (l *Links) about(slug string, u Unread) string {
+	if !u.InApp && u.Kind == cycleEnds {
+		return l.base.JoinPath(slug, "projects", u.Project, "cycles").String()
+	}
 	if !u.InApp {
 		return l.base.JoinPath(slug, "work-items", u.Code).String()
 	}

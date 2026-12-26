@@ -53,6 +53,19 @@ type Items interface {
 	// ClearCycle takes all work items out of a cycle, also archived ones. It runs inside the
 	// transaction of the caller, which holds the project alone.
 	ClearCycle(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, cycleID uuid.UUID, name string) error
+	// MoveUnfinished puts everything that is not completed into another cycle, or out of any if to is
+	// nil, and says how many work items these were. It runs in the same way.
+	MoveUnfinished(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, from uuid.UUID, fromName string, to *uuid.UUID, toName string, cause event.Event) (moved int, err error)
+}
+
+// Results knows how far cycles are, which is in the tables of several modules.
+type Results interface {
+	// CycleResult returns the numbers, people and chart of a cycle at this moment, as JSON to keep
+	// with it. to is the cycle that takes what is not completed, or nil.
+	CycleResult(ctx context.Context, tx pgx.Tx, workspaceID, projectID, cycleID uuid.UUID, to *uuid.UUID, toName string) ([]byte, error)
+	// ResultLead returns who led a completed cycle, from what CycleResult returned then. The ID is nil
+	// when nobody did.
+	ResultLead(cycleID uuid.UUID, result []byte) (id *uuid.UUID, name string, err error)
 }
 
 // Service manages cycles.
@@ -63,11 +76,12 @@ type Service struct {
 	users      Users
 	projects   Projects
 	items      Items
+	results    Results
 }
 
 // New returns the service.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], workspaces Workspaces, users Users, projects Projects, items Items) *Service {
-	return &Service{db: db, events: event.NewPublisher(jobs), workspaces: workspaces, users: users, projects: projects, items: items}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], workspaces Workspaces, users Users, projects Projects, items Items, results Results) *Service {
+	return &Service{db: db, events: event.NewPublisher(jobs), workspaces: workspaces, users: users, projects: projects, items: items, results: results}
 }
 
 const (
@@ -75,6 +89,8 @@ const (
 	subject = "cycle"
 	// maxDays is how long a cycle can be, with its first and its last day.
 	maxDays = 366
+
+	checkFields = "Check the highlighted fields."
 )
 
 var (
@@ -99,8 +115,9 @@ const dayFormat = "2 Jan 2006"
 // Cycle is a cycle as someone who may see it sees it.
 type Cycle struct {
 	store.Cycle
-	State    string
-	LeadName string
+	State         string
+	LeadName      string
+	CompleterName string
 }
 
 // stateOf returns what a cycle is on a day: it starts by itself, and ends when someone completes it.
@@ -121,12 +138,31 @@ func (s *Service) view(ctx context.Context, tx pgx.Tx, row store.Cycle) (Cycle, 
 		return Cycle{}, err
 	}
 	c := Cycle{Cycle: row, State: stateOf(row, today)}
-	if row.LeadID != nil {
-		names, err := s.users.Names(ctx, tx, []uuid.UUID{*row.LeadID})
-		if err != nil {
+	if row.CompletedAt != nil {
+		// Whoever led it may have left since then, which empties the column.
+		if c.LeadID, c.LeadName, err = s.results.ResultLead(row.ID, row.Result); err != nil {
 			return Cycle{}, err
 		}
+		row.LeadID = nil
+	}
+	var people []uuid.UUID
+	for _, id := range []*uuid.UUID{row.LeadID, row.CompletedBy} {
+		if id != nil {
+			people = append(people, *id)
+		}
+	}
+	if len(people) == 0 {
+		return c, nil
+	}
+	names, err := s.users.Names(ctx, tx, people)
+	if err != nil {
+		return Cycle{}, err
+	}
+	if row.LeadID != nil {
 		c.LeadName = names[*row.LeadID]
+	}
+	if row.CompletedBy != nil {
+		c.CompleterName = names[*row.CompletedBy]
 	}
 	return c, nil
 }
@@ -173,6 +209,8 @@ type change struct {
 	projectID uuid.UUID
 	// roles of the other people the command is about, without those who are not in the workspace.
 	roles map[uuid.UUID]authz.Role
+	// body is where the request has the fields of a cycle, for messages about them.
+	body string
 }
 
 // change runs fn in the transaction of a command about the cycles of a project. Such commands
@@ -206,7 +244,7 @@ func (s *Service) change(ctx context.Context, actor authz.Actor, project string,
 		if !authz.Can(actor, authz.CycleManage, where) {
 			return httpapi.Forbidden()
 		}
-		return fn(change{tx: tx, q: store.New(tx), actor: actor, projectID: projectID, roles: roles})
+		return fn(change{tx: tx, q: store.New(tx), actor: actor, projectID: projectID, roles: roles, body: "body"})
 	})
 }
 
@@ -275,7 +313,7 @@ func equal[T comparable](a, b *T) bool {
 // check returns a 422 if a cycle cannot be stored like this, and a 409 if another one has the
 // same days. Nobody else plans cycles of the project until the transaction ends.
 func (s *Service) check(ctx context.Context, c change, row store.Cycle, changes map[string]event.Change) error {
-	var problems []error
+	var problems []*huma.ErrorDetail
 	if row.Name == "" {
 		problems = append(problems, errName)
 	}
@@ -296,7 +334,11 @@ func (s *Service) check(ctx context.Context, c change, row store.Cycle, changes 
 		}
 	}
 	if len(problems) > 0 {
-		return huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
+		found := make([]error, len(problems))
+		for n, p := range problems {
+			found[n] = &huma.ErrorDetail{Location: c.body + strings.TrimPrefix(p.Location, "body"), Message: p.Message}
+		}
+		return huma.Error422UnprocessableEntity(checkFields, found...)
 	}
 	other, err := c.q.FindOverlap(ctx, store.FindOverlapParams{
 		WorkspaceID: row.WorkspaceID, ProjectID: c.projectID, Except: row.ID, FirstDay: row.StartsOn, LastDay: row.EndsOn,
@@ -310,34 +352,39 @@ func (s *Service) check(ctx context.Context, c change, row store.Cycle, changes 
 	return errOverlap(other)
 }
 
-// create plans a new cycle. All fields but the lead have to be set.
+// create plans a new cycle. The name and the days have to be set.
 func (s *Service) create(ctx context.Context, actor authz.Actor, project string, in fields) (created Cycle, err error) {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return created, err
-	}
 	err = s.change(ctx, actor, project, in.people(), func(c change) error {
-		row := store.Cycle{ID: id, WorkspaceID: actor.WorkspaceID, ProjectID: c.projectID}
-		changes := in.apply(&row)
-		if err := s.check(ctx, c, row, changes); err != nil {
-			return err
-		}
-		row, err := c.q.CreateCycle(ctx, store.CreateCycleParams{
-			ID: row.ID, WorkspaceID: row.WorkspaceID, ProjectID: row.ProjectID, Name: row.Name, Description: row.Description,
-			StartsOn: row.StartsOn, EndsOn: row.EndsOn, LeadID: row.LeadID,
-		})
+		row, err := s.add(ctx, c, in)
 		if err != nil {
-			return err
-		}
-		if err := s.events.Publish(ctx, c.tx, about(c.actor, row, event.CycleCreated, map[string]event.Change{
-			"name": {New: row.Name}, "description": {New: row.Description}, "starts_on": {New: in.StartsOn}, "ends_on": {New: in.EndsOn}, "lead_id": {New: row.LeadID},
-		})); err != nil {
 			return err
 		}
 		created, err = s.view(ctx, c.tx, row)
 		return err
 	})
 	return created, err
+}
+
+// add does so in the transaction of a command.
+func (s *Service) add(ctx context.Context, c change, in fields) (store.Cycle, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return store.Cycle{}, err
+	}
+	row := store.Cycle{ID: id, WorkspaceID: c.actor.WorkspaceID, ProjectID: c.projectID}
+	changes := in.apply(&row)
+	if err := s.check(ctx, c, row, changes); err != nil {
+		return row, err
+	}
+	if row, err = c.q.CreateCycle(ctx, store.CreateCycleParams{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, ProjectID: row.ProjectID, Name: row.Name, Description: row.Description,
+		StartsOn: row.StartsOn, EndsOn: row.EndsOn, LeadID: row.LeadID,
+	}); err != nil {
+		return row, err
+	}
+	return row, s.events.Publish(ctx, c.tx, about(c.actor, row, event.CycleCreated, map[string]event.Change{
+		"name": {New: row.Name}, "description": {New: row.Description}, "starts_on": {New: in.StartsOn}, "ends_on": {New: in.EndsOn}, "lead_id": {New: row.LeadID},
+	}))
 }
 
 // update changes a cycle and returns it. version is the one the actor has seen (INV-5).

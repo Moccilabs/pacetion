@@ -328,7 +328,7 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
   const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
   // Every other page about a project belongs to its work items.
   const matches = useMatchRoute();
-  const inList = !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles" });
+  const inList = !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles", fuzzy: true });
   if (projects.length === 0) return null;
   return (
     <div className="mt-3 flex flex-col gap-0.5">

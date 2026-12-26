@@ -12,6 +12,7 @@ const kinds: Record<Subscriber["kinds"][number], { name: string; when: string }>
   status: { name: "status changes", when: "the status of an item you follow changes" },
   comment: { name: "comments", when: "someone comments on an item you follow" },
   due_date: { name: "due dates", when: "a work item is due the next day" },
+  cycle: { name: "cycle reminders", when: "a cycle ends the next day" },
 };
 
 const list = new Intl.ListFormat("en-GB", { type: "conjunction" });

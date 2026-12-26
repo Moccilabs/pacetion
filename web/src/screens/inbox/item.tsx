@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 import type { Notification, User, WorkItemDetails } from "../../api/client";
 import { notificationQuery, statusesQuery, useAllLabels, workItemDetailsQuery } from "../../api/queries";
-import { Button, Spinner } from "../../components/button";
+import { Button, buttonClass, Spinner } from "../../components/button";
 import { Alert, EmptyState } from "../../components/feedback";
 import { Icon } from "../../components/icon";
 import { Menu, MenuItem } from "../../components/menu";
@@ -18,7 +18,7 @@ import { dayOf, plainDate, priorities, shortDate, today } from "../work-items/vi
 import { useInboxChange } from "./changes";
 import { Snooze } from "./snooze";
 import { subscriptionIcon, useSubscription } from "./subscription";
-import { type InboxSearch, subject, verb } from "./view";
+import { detail, type InboxSearch, lead, subject, verb } from "./view";
 
 type PaneProps = {
   user: User;
@@ -77,7 +77,13 @@ export function ItemPane({ user, slug, id, back, onDone, onSnoozed, onClose }: P
           {item ? (
             <>
               <About slug={slug} item={item} className="-mb-2 xl:hidden" />
-              {item.work_item.state === "open" ? <WorkItem user={user} slug={slug} item={item} /> : <Gone user={user} slug={slug} item={item} />}
+              {item.cycle ? (
+                <EndingCycle slug={slug} cycle={item.cycle} text={`${item.cycle.state === "open" ? `${lead(item, user.timezone)}. ` : ""}${detail(item, user.timezone)}`} />
+              ) : !item.work_item ? null : item.work_item.state === "open" ? (
+                <WorkItem user={user} slug={slug} item={item} about={item.work_item} />
+              ) : (
+                <Gone user={user} slug={slug} item={item.work_item} />
+              )}
             </>
           ) : isDenied(query.error) ? (
             <NotThere />
@@ -94,7 +100,7 @@ export function ItemPane({ user, slug, id, back, onDone, onSnoozed, onClose }: P
 
 /** "Mentioned you in WEB-41" */
 function About({ slug, item, className }: { slug: string; item: Notification; className: string }) {
-  const { code, state } = item.work_item;
+  const { code = "", state = undefined } = item.work_item ?? {};
   const mono = "font-mono text-[13px] font-medium text-foreground max-xl:font-sans max-xl:font-normal max-xl:text-muted-foreground";
   return (
     <p className={`min-w-0 text-[13px] text-muted-foreground ${className}`}>
@@ -103,6 +109,8 @@ function About({ slug, item, className }: { slug: string; item: Notification; cl
         <ItemLink slug={slug} code={code} className={`rounded-[2px] hover:underline ${mono}`}>
           {code}
         </ItemLink>
+      ) : item.cycle ? (
+        <span className="font-medium text-foreground max-xl:font-normal max-xl:text-muted-foreground">{item.cycle.name || "a cycle"}</span>
       ) : (
         <span className={mono}>{code || "a work item"}</span>
       )}
@@ -119,7 +127,8 @@ type ActionsProps = { user: User; slug: string; item: Notification; onDone: () =
 function Actions({ user, slug, item, onDone, onSnoozed, onClose }: ActionsProps) {
   const change = useInboxChange(slug);
   const toast = useToast();
-  const isOpen = item.work_item.state === "open";
+  const its = item.work_item?.state === "open" ? item.work_item : undefined;
+  const isOpen = its !== undefined || item.cycle?.state === "open";
   const failed = (title: string) => (error: Error) => toast({ failed: true, title, description: error.message });
   return (
     <>
@@ -140,13 +149,13 @@ function Actions({ user, slug, item, onDone, onSnoozed, onClose }: ActionsProps)
           Mark done
         </Button>
       )}
-      {isOpen && (
-        <ItemLink slug={slug} code={item.work_item.code} className={barButton}>
-          <span className="sr-only">Open {item.work_item.code}</span>
+      {its && (
+        <ItemLink slug={slug} code={its.code} className={barButton}>
+          <span className="sr-only">Open {its.code}</span>
           <Icon icon={LinkSquare02Icon} />
         </ItemLink>
       )}
-      {(isOpen || !item.done) && (
+      {(its || !item.done) && (
         <Menu label="More actions" triggerClassName={barButton} trigger={<Icon icon={MoreHorizontalIcon} />}>
           {!item.done && (
             <MenuItem
@@ -159,7 +168,7 @@ function Actions({ user, slug, item, onDone, onSnoozed, onClose }: ActionsProps)
               Mark as unread
             </MenuItem>
           )}
-          {isOpen && <SubscriptionItem slug={slug} id={item.work_item.id} />}
+          {its && <SubscriptionItem slug={slug} id={its.id} />}
         </Menu>
       )}
     </>
@@ -179,13 +188,15 @@ function SubscriptionItem({ slug, id }: { slug: string; id: string }) {
 
 const Title = ({ children }: { children: ReactNode }) => <h2 className="text-[22px] font-semibold tracking-[-0.4px] break-words">{children}</h2>;
 
-function WorkItem({ user, slug, item }: { user: User; slug: string; item: Notification }) {
-  const query = useQuery(workItemDetailsQuery(slug, item.work_item.id));
+type NotifiedItem = NonNullable<Notification["work_item"]>;
+
+function WorkItem({ user, slug, item, about: its }: { user: User; slug: string; item: Notification; about: NotifiedItem }) {
+  const query = useQuery(workItemDetailsQuery(slug, its.id));
   const details = query.data;
   if (!details) {
     return (
       <>
-        <Title>{item.work_item.title}</Title>
+        <Title>{its.title}</Title>
         {query.error ? <LoadError title="Couldn't load the work item" error={query.error} retry={() => void query.refetch()} /> : <Loading />}
       </>
     );
@@ -254,7 +265,7 @@ function Fields({ user, slug, details: { work_item: item, project } }: { user: U
 }
 
 /** Says what became of a work item that is not in any list now. */
-function Gone({ user, slug, item: { work_item: item } }: { user: User; slug: string; item: Notification }) {
+function Gone({ user, slug, item }: { user: User; slug: string; item: NotifiedItem }) {
   const isArchived = item.state === "archived";
   const at = useQuery({ ...workItemDetailsQuery(slug, item.id), enabled: isArchived }).data?.archived_at;
   const words = "text-[14px] leading-[22px] text-muted-foreground";
@@ -271,6 +282,21 @@ function Gone({ user, slug, item: { work_item: item } }: { user: User; slug: str
         </p>
       ) : (
         <p className={words}>This work item was deleted for good. Nobody can restore it.</p>
+      )}
+    </div>
+  );
+}
+
+/** A cycle that ends soon, and what the user still has to do in it. */
+function EndingCycle({ slug, cycle: { name, state, project }, text }: { slug: string; cycle: NonNullable<Notification["cycle"]>; text: string }) {
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <Title>{name || "Deleted cycle"}</Title>
+      <p className="text-[14px] leading-[22px] text-muted-foreground">{text}</p>
+      {state !== "deleted" && (
+        <Link to="/$slug/projects/$project/cycles" params={{ slug, project }} className={buttonClass({ variant: "outline", size: "small" })}>
+          View cycles
+        </Link>
       )}
     </div>
   );

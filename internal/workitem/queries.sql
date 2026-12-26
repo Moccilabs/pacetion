@@ -95,6 +95,19 @@ UPDATE work_items SET cycle_id = NULL, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND cycle_id = sqlc.arg(cycle_id)::uuid
 RETURNING id, version;
 
+-- name: MoveUnfinished :many
+-- What is not completed goes from one cycle into another one, or out of any. The rows are locked in
+-- the order of their IDs, as by other changes of many work items.
+WITH unfinished AS (
+    SELECT i.id FROM work_items i
+    WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id AND i.cycle_id = sqlc.arg(from_cycle)::uuid AND i.status_id <> ALL (sqlc.arg(done)::uuid[])
+    ORDER BY i.id FOR UPDATE
+)
+UPDATE work_items w SET cycle_id = sqlc.narg(to_cycle)::uuid, version = w.version + 1, updated_at = now()
+FROM unfinished u
+WHERE w.workspace_id = @workspace_id AND w.id = u.id
+RETURNING w.id, w.version, (w.archived_at IS NOT NULL)::boolean AS archived;
+
 -- name: ListAssignees :many
 SELECT DISTINCT assignee_id::uuid FROM work_items
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND assignee_id IS NOT NULL;

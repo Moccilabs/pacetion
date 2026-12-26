@@ -54,6 +54,7 @@ const (
 	comment    = "comment"
 	status     = "status"
 	dueDate    = "due_date" // a reminder, which no event causes
+	cycleEnds  = "cycle"    // the same about a cycle
 )
 
 const (
@@ -69,8 +70,12 @@ const statusPause = 5 * time.Minute
 // event again, and events in any order.
 func Consumer(members Members, projects Projects, items Involvement, sendsEmail bool) event.Consumer {
 	c := consumer{teller{members, projects, sendsEmail}, items}
-	return event.Consumer{Name: "notify.inbox", Wants: wants, Handle: c.handle}
+	return event.Consumer{Name: "notify.inbox", Wants: wants, Only: only, Handle: c.handle}
 }
+
+// only are the changes of a work item that somebody may hear of. What else changes, such as the
+// cycle of everything that is left when one is completed, costs nothing here.
+var only = map[event.Type][]string{event.WorkItemUpdated: {"assignee_id", "status_id"}}
 
 // wants leaves out imports: nobody wants to hear of every row. Who follows their work items is found
 // out when something happens to them later.
@@ -139,7 +144,7 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		}
 	}
 	delete(reasons, e.ActorID)
-	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: e.SubjectID, EventID: e.ID}
+	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: &e.SubjectID, EventID: e.ID}
 	if e.ActorID != uuid.Nil {
 		about.ActorID = &e.ActorID
 	}
@@ -151,7 +156,9 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 
 // notice is what one notification is about.
 type notice struct {
-	WorkspaceID, ProjectID, WorkItemID uuid.UUID
+	WorkspaceID, ProjectID uuid.UUID
+	// One of them: only the reminder that a cycle ends is about no work item.
+	WorkItemID, CycleID *uuid.UUID
 	// EventID is the event, or stands for something that nobody did. Nobody hears of it twice.
 	EventID            uuid.UUID
 	ActorID, CommentID *uuid.UUID
@@ -230,7 +237,7 @@ func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, 
 	}
 	// One that also says something else, in the other channel, stands for its own event only.
 	if reason == status && (emailReason == nil || *emailReason == status) {
-		rows, err := q.LockStatusNotifications(ctx, store.LockStatusNotificationsParams{WorkspaceID: about.WorkspaceID, WorkItemID: about.WorkItemID, UserID: userID, ActorID: about.ActorID})
+		rows, err := q.LockStatusNotifications(ctx, store.LockStatusNotificationsParams{WorkspaceID: about.WorkspaceID, WorkItemID: *about.WorkItemID, UserID: userID, ActorID: about.ActorID})
 		if err != nil {
 			return false, err
 		}
@@ -255,7 +262,7 @@ func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, 
 		return false, err
 	}
 	added, err := q.CreateNotification(ctx, store.CreateNotificationParams{
-		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CommentID: about.CommentID, ActorID: about.ActorID,
+		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CycleID: about.CycleID, CommentID: about.CommentID, ActorID: about.ActorID,
 		Reason: reason, EventID: about.EventID, DueDate: about.DueDate, InApp: wanted.InApp != "", EmailReason: emailReason,
 	})
 	return added > 0, err

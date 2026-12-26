@@ -3,9 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { outdatedBy } from "./live/signals";
 import { labelledDays } from "./screens/cycles/burndown";
+import { nextName, targetsOf } from "./screens/cycles/complete-modal";
 import { checkCycle } from "./screens/cycles/cycle-modal";
 import { daysOf, timeOf } from "./screens/cycles/days";
 import { filtersOf, parseSearch, viewOf } from "./screens/work-items/view";
+import type { Cycle } from "./api/client";
 import { cycle } from "./test/cycles";
 import { heading, open, press } from "./test/open";
 import { project } from "./test/projects";
@@ -62,7 +64,7 @@ const start = async (initial: Parameters<typeof fakeServer>[0] = {}, path = "/ac
   return { server, app };
 };
 const card = async (name = "Sprint 14") => within(await screen.findByRole("article", { name }));
-const rowOf = (name: string) => screen.getByRole("button", { name }).closest("li")!;
+const rowOf = (name: string) => [...document.querySelectorAll("li")].find((row) => within(row).queryByRole("button", { name: `Actions for ${name}` }))!;
 
 /** The first day that a new cycle would get. */
 const startsOn = async () => {
@@ -185,7 +187,7 @@ describe("the page", () => {
     expect(rowOf("Sprint 13")).toBeTruthy();
     await userEvent.click(screen.getByRole("tab", { name: /^All/ }));
     await userEvent.type(screen.getByRole("searchbox", { name: "Search cycles" }), "15");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Sprint 13" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Sprint 13" })).toBeNull());
     expect(rowOf("Sprint 15")).toBeTruthy();
     expect(server.asked(`GET ${web}/cycles`)).toContain("?limit=50&search=15");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search cycles" }), "0");
@@ -269,7 +271,7 @@ describe("planning", () => {
 
   test("the days follow the last cycle of all, whatever the tab and the search show", async () => {
     await start({}, "/acme/projects/WEB/cycles?state=completed");
-    await screen.findByRole("button", { name: "Sprint 13" });
+    await screen.findByRole("link", { name: "Sprint 13" });
     expect(await startsOn()).toBe("2026-12-02");
     await userEvent.type(screen.getByRole("searchbox", { name: "Search cycles" }), "nothing");
     await screen.findByText("No cycle matches this search.");
@@ -317,6 +319,177 @@ describe("planning", () => {
     expect(menu.getByText("View work items")).toBeTruthy();
     expect(menu.queryByText("Edit")).toBeNull();
     expect(menu.queryByText("Delete")).toBeNull();
+  });
+});
+
+const asked = async () => {
+  await userEvent.click((await card()).getByRole("button", { name: "Complete cycle" }));
+  return within(await screen.findByRole("dialog", { name: "Complete Sprint 14?" }));
+};
+const submit = () => userEvent.click(dialog().getByRole("button", { name: "Complete cycle" }));
+const named = (...names: string[]) => names.map((name) => ({ name }));
+
+describe("completing", () => {
+  const complete = `POST ${web}/cycles/cycle-Sprint-14/complete`;
+
+  test("the new name counts on, and the next cycle comes first", () => {
+    expect(nextName("Sprint 14", named("Sprint 14", "Sprint 15", "Other 99", "Sprint 15b"))).toBe("Sprint 16");
+    expect(nextName("2026-09", named("2026-09"))).toBe("2026-10");
+    expect(nextName("W09", [])).toBe("W10");
+    expect(nextName("Launch", named("Launch"))).toBe("");
+    const all = [cycle("a", "2026-11-01", "2026-11-02"), cycle("d", "2026-12-05", "2026-12-06"), cycle("b", "2026-11-05", "2026-11-06"), cycle("c", "2026-12-01", "2026-12-02"), cycle("e", "2026-12-09", "2026-12-10", { state: "completed" })] as unknown as Cycle[];
+    expect(targetsOf(all[2]!, all).map(({ name }) => name)).toEqual(["c", "d", "a"]);
+  });
+
+  // E06-REQ-08
+  test("says how many are left and where they go, before it happens", async () => {
+    const { server } = await start();
+    const modal = await asked();
+    expect(modal.getByText("1 of 3 work items is done. Choose where the other 2 go.")).toBeTruthy();
+    expect(modal.getAllByRole("radio").map((radio) => radio.closest("label")!.textContent)).toEqual([
+      "Move to Sprint 15Starts 18 Nov 2026",
+      "Move to a new cycleSprint 16, same length, starts right after",
+      "Take them out of cyclesThey stay in Website with their status",
+    ]);
+    expect((modal.getByRole("radio", { name: /Move to Sprint 15/ }) as HTMLInputElement).checked).toBe(true);
+    await submit();
+    expect(await screen.findByText("2 work items moved to Sprint 15.")).toBeTruthy();
+    expect(server.sent(complete)).toEqual([{ version: 1, leftovers: { to: "cycle", cycle_id: "cycle-Sprint-15" } }]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(rowOf("Sprint 14").textContent).toContain("1 / 3 items");
+    expect(rowOf("Sprint 15").textContent).toContain("3 items planned");
+  });
+
+  // E06-REQ-08
+  test("a new cycle has the same length and can be changed first, and days that overlap change nothing", async () => {
+    const { server } = await start();
+    const modal = await asked();
+    await userEvent.click(modal.getByRole("radio", { name: /new cycle/ }));
+    const field = (name: string) => modal.getByLabelText(name) as HTMLInputElement;
+    expect(["Name", "Starts", "Ends"].map((name) => field(name).value)).toEqual(["Sprint 16", "2026-12-02", "2026-12-06"]);
+    await userEvent.clear(field("Name"));
+    await submit();
+    expect(modal.getByText("Enter a name.")).toBeTruthy();
+    expect(modal.getByText("You choose its name and days")).toBeTruthy();
+    await userEvent.type(field("Name"), "Launch");
+    await userEvent.clear(field("Starts"));
+    await userEvent.type(field("Starts"), "2026-12-01");
+    await submit();
+    expect(await modal.findByText("These days overlap with Sprint 15.")).toBeTruthy();
+    expect(server.state.cycles).toHaveLength(3);
+    await userEvent.clear(field("Starts"));
+    await userEvent.type(field("Starts"), "2026-12-03");
+    expect(modal.getByText("Launch, starts 3 Dec 2026")).toBeTruthy();
+    await submit();
+    expect(await screen.findByText("2 work items moved to Launch.")).toBeTruthy();
+    expect(server.sent(complete).at(-1)).toEqual({ version: 1, leftovers: { to: "new_cycle", new_cycle: { name: "Launch", starts_on: "2026-12-03", ends_on: "2026-12-06" } } });
+  });
+
+  // E06-REQ-08
+  test("they can also leave the cycles, and without any there is nothing to choose", async () => {
+    const { server } = await start({ cycles: [sprint14()] });
+    let modal = await asked();
+    expect(modal.getAllByRole("radio")).toHaveLength(2);
+    await userEvent.click(modal.getByRole("radio", { name: /Take them out/ }));
+    server.state.workItems[1]!.status_id = "completed";
+    server.state.workItems[2]!.status_id = "completed";
+    act(() => streams[0]!.signal("work_item.updated"));
+    expect(await modal.findByText("All 3 work items are done. Its numbers stay as they are now.")).toBeTruthy();
+    expect(modal.queryByRole("radio")).toBeNull();
+    server.state.workItems[2]!.status_id = "not-started";
+    act(() => streams[0]!.signal("work_item.updated"));
+    modal = dialog();
+    expect(await modal.findByText("2 of 3 work items are done. Choose where the other one goes.")).toBeTruthy();
+    expect(modal.getByText("It stays in Website with its status")).toBeTruthy();
+    await submit();
+    expect(await screen.findByText("1 work item is in no cycle now.")).toBeTruthy();
+    expect(server.sent(complete)).toEqual([{ version: 1, leftovers: { to: "none" } }]);
+  });
+
+  // E06-REQ-08
+  test("nothing is left: when somebody reopens a work item before the click, the choice comes back", async () => {
+    const { server } = await start({ workItems: items().filter(({ status_id: id }) => id === "completed") });
+    const modal = await asked();
+    expect(modal.getByText("Its work item is done. Its numbers stay as they are now.")).toBeTruthy();
+    server.state.workItems[0]!.status_id = "not-started";
+    await submit();
+    expect(await modal.findByText(/Someone reopened or added work items in the meantime/)).toBeTruthy();
+    expect(await modal.findByText("Its work item is not done. Choose where it goes.")).toBeTruthy();
+    expect((modal.getByRole("radio", { name: /Move to Sprint 15/ }) as HTMLInputElement).checked).toBe(true);
+    expect(server.state.cycles[1]!.state).toBe("active");
+    expect(server.state.workItems[0]!.cycle_id).toBe("cycle-Sprint-14");
+    await submit();
+    expect(await screen.findByText("1 work item moved to Sprint 15.")).toBeTruthy();
+    expect(server.sent(complete)).toEqual([{ version: 1, leftovers: { to: "nothing" } }, { version: 1, leftovers: { to: "cycle", cycle_id: "cycle-Sprint-15" } }]);
+  });
+
+  // E06-REQ-08
+  test("when the chosen cycle is gone, nobody else decides", async () => {
+    const { server } = await start({ cycles: [...cycles(), cycle("Sprint 16", "2026-12-02", "2026-12-15")] });
+    const modal = await asked();
+    expect([...modal.getByLabelText("Cycle").children].map((choice) => choice.textContent)).toEqual(["Sprint 15", "Sprint 16"]);
+    server.state.cycles.splice(2, 1);
+    await submit();
+    expect(await modal.findByText(/Nothing has changed. Choose where it goes again./)).toBeTruthy();
+    expect(await modal.findByRole("option", { name: "Choose a cycle" })).toBeTruthy();
+    expect((modal.getByRole("button", { name: "Complete cycle" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((modal.getByRole("radio", { name: /Move to another cycle/ }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.selectOptions(modal.getByLabelText("Cycle"), "Sprint 16");
+    await submit();
+    expect(await screen.findByText("2 work items moved to Sprint 16.")).toBeTruthy();
+  });
+
+  // E06-REQ-09
+  test("the second of two sees who was faster", async () => {
+    const { server } = await start();
+    await asked();
+    server.on(complete, () => {
+      Object.assign(server.state.cycles[1]!, { state: "completed", completed_by: mayas, completed_at: "2026-11-11T09:00:00Z", version: 2 });
+      return problem(409, "already_completed", "Maya Sari has already completed this cycle.");
+    });
+    await submit();
+    expect(await screen.findByRole("dialog", { name: "Sprint 14 is completed" })).toBeTruthy();
+    expect(screen.getByText(/Maya Sari has already completed this cycle/)).toBeTruthy();
+    await userEvent.click(dialog().getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(rowOf("Sprint 14").textContent).toContain("Completed");
+  });
+
+  test("is not for guests, nor for a cycle that has not started", async () => {
+    await start({ workspaces: [acmeAs("guest")], projects: [project("WEB", "Website", { permissions: ["project.view"] })] });
+    await card();
+    expect(screen.queryByRole("button", { name: "Complete cycle" })).toBeNull();
+  });
+});
+
+const stored = () => cycle("Sprint 13", "2026-10-21", "2026-11-03", { state: "completed", lead: rafis, completed_at: "2026-11-03T16:00:00Z", completed_by: mayas, scope_changes: { added: 1, carried_over: [], leftovers: { count: 2, moved_to: { id: "cycle-Sprint-14", name: "Sprint 14" } } } });
+
+// E06-REQ-10
+describe("a completed cycle", () => {
+
+  test("has a page with its numbers, who completed it and where the rest went", async () => {
+    const { app } = await start({ cycles: [stored(), sprint14()] });
+    await userEvent.click(await screen.findByRole("link", { name: "Sprint 13" }));
+    await screen.findByRole("heading", { name: "Sprint 13", level: 1 });
+    expect(app.path()).toBe("/acme/projects/WEB/cycles/cycle-Sprint-13");
+    const shown = await card("Sprint 13");
+    expect(shown.getByText(/21 Oct – 3 Nov 2026/).textContent).toBe("21 Oct – 3 Nov 2026· Completed 3 Nov by Maya Sari· Lead: Rafi Pratama");
+    const changes = within(await shown.findByRole("region", { name: "Scope changes" }));
+    expect(changes.getAllByRole("listitem").map((line) => line.textContent)).toEqual(["1 item added after start", "2 items went to Sprint 14"]);
+    expect(changes.queryByRole("link")).toBeNull();
+    expect(shown.queryByText("Today")).toBeNull();
+    expect(shown.queryByRole("button")).toBeNull();
+    expect(shown.getByRole("link", { name: "View work items" }).getAttribute("href")).toBe("/acme/projects/WEB/work-items?cycle=cycle-Sprint-13");
+  });
+
+  test("only a completed one has a page of its own", async () => {
+    const { app } = await start({}, "/acme/projects/WEB/cycles/cycle-Sprint-14");
+    expect(app.path()).toBe("/acme/projects/WEB/cycles");
+  });
+
+  test("one that is not there is not found", async () => {
+    await start({}, "/acme/projects/WEB/cycles/nothing", "This page wandered off");
   });
 });
 
@@ -437,7 +610,7 @@ describe("cycles of work items", () => {
 });
 
 test("an event about a cycle also outdates the work items of its project, and the other way round", () => {
-  expect(keys("cycle.deleted")).toEqual(["cycles acme p1", "work-items acme p1", "work-item acme"]);
+  expect(keys("cycle.deleted")).toEqual(["cycles acme p1", "work-items acme p1", "work-item acme", "inbox acme"]);
   for (const type of ["work_item.updated", "project_status.updated", "project.updated", "project_member.removed"]) expect(keys(type)).toContain("cycles acme p1");
   expect(keys("member.updated")).toContain("cycles acme");
 });

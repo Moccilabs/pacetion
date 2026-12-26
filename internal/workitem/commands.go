@@ -157,6 +157,7 @@ type NewItem struct {
 	LabelIDs           []uuid.UUID
 	DueDate            *time.Time
 	Estimate           *int32
+	CycleID            *uuid.UUID
 }
 
 // Import adds work items to the end of a project, in their order, in the transaction of an
@@ -173,6 +174,7 @@ func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, proj
 			Assignee: httpapi.Optional[uuid.UUID]{Sent: true, Value: item.AssigneeID},
 			DueDate:  httpapi.Optional[httpapi.Date]{Sent: true, Value: httpapi.NewDate(item.DueDate)},
 			Estimate: httpapi.Optional[int32]{Sent: true, Value: item.Estimate},
+			CycleID:  httpapi.Optional[uuid.UUID]{Sent: true, Value: item.CycleID},
 		}}
 		if item.AssigneeID != nil {
 			people = append(people, *item.AssigneeID)

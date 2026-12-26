@@ -51,7 +51,8 @@ type listedCycleBody struct {
 	EndsOn        httpapi.Date `json:"ends_on" doc:"The last day, which belongs to the cycle."`
 	State         string       `json:"state" enum:"upcoming,active,completed" doc:"Upcoming until the first day. From then on active, also after the last day, until someone completes the cycle."`
 	Lead          *personBody  `json:"lead,omitempty" doc:"Missing when nobody leads the cycle."`
-	CompletedAt   *time.Time   `json:"completed_at,omitempty"`
+	CompletedAt   *time.Time   `json:"completed_at,omitempty" doc:"From then on, all numbers and people here stay as they were."`
+	CompletedBy   *personBody  `json:"completed_by,omitempty" doc:"Missing until someone completes the cycle, and when their account is gone."`
 	Version       int32        `json:"version" doc:"Send it along when you change the cycle."`
 	CreatedAt     time.Time    `json:"created_at"`
 	Total         int          `json:"total" doc:"How many work items the cycle has, without archived ones. Each of them counts in exactly one of the three parts, and unless there are none, the percentages add up to 100."`
@@ -105,9 +106,15 @@ type carriedOverBody struct {
 	Count int          `json:"count"`
 }
 
+type unfinishedBody struct {
+	Count   int           `json:"count" doc:"How many work items were not completed."`
+	MovedTo *cycleRefBody `json:"moved_to,omitempty" doc:"The cycle that took them, with its name from then. Missing when they left the cycle without going to another one."`
+}
+
 type scopeChangesBody struct {
 	Added       int               `json:"added" doc:"How many of the work items came into the cycle after its first day. Those that were carried over are not among them."`
 	CarriedOver []carriedOverBody `json:"carried_over" nullable:"false" doc:"How many came directly from earlier cycles of the project that had started already."`
+	Leftovers   *unfinishedBody   `json:"leftovers,omitempty" doc:"What became of the rest. Only for a completed cycle."`
 }
 
 type cycleProgressBody struct {
@@ -136,7 +143,7 @@ func (s *Service) registerCycles(members huma.API) {
 	huma.Register(members, huma.Operation{
 		OperationID: "get-cycle-progress", Method: http.MethodGet, Path: "/projects/{project}/cycles/{cycle}/progress", Tags: tags,
 		Summary:     "Get the progress of a cycle",
-		Description: "How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment.",
+		Description: "How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment, which for a completed cycle is the one when it was completed.",
 		Errors:      []int{http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *cyclePath) (*cycleProgressOutput, error) {
 		body, err := s.cycleProgress(ctx, httpapi.CurrentActor(ctx), in)
@@ -144,30 +151,33 @@ func (s *Service) registerCycles(members huma.API) {
 	})
 }
 
-func toCycle(row store.ListCyclesRow, counts []store.CountCycleItemsRow) listedCycleBody {
+func toCycle(row store.ListCyclesRow, result cycleResult) listedCycleBody {
 	body := listedCycleBody{
 		ID: row.ID, Name: row.Name, Description: row.Description, StartsOn: httpapi.Date{Time: row.StartsOn.Time}, EndsOn: httpapi.Date{Time: row.EndsOn.Time},
 		State: row.State, Version: row.Version, CreatedAt: row.CreatedAt.UTC(), Assignees: []personBody{},
 	}
-	if row.LeadID != nil {
-		body.Lead = &personBody{UserID: *row.LeadID, Name: row.LeadName}
+	if result.Lead != nil {
+		body.Lead = &personBody{UserID: result.Lead.ID, Name: result.Lead.Name}
 	}
 	if row.CompletedAt != nil {
 		at := row.CompletedAt.UTC()
 		body.CompletedAt = &at
 	}
+	if row.CompletedBy != nil {
+		body.CompletedBy = &personBody{UserID: *row.CompletedBy, Name: row.CompleterName}
+	}
 	parts := make([]int, 3)
-	for _, c := range counts {
-		body.Total += int(c.Total)
-		parts[0] += int(c.Completed)
-		parts[1] += int(c.InProgress)
-		parts[2] += int(c.Total - c.Completed - c.InProgress)
-		if c.AssigneeID == nil {
+	for _, share := range result.People {
+		body.Total += share.Total
+		parts[0] += share.Completed
+		parts[1] += share.InProgress
+		parts[2] += share.Total - share.Completed - share.InProgress
+		if share.ID == nil {
 			continue
 		}
 		body.AssigneeCount++
 		if len(body.Assignees) < maxFaces {
-			body.Assignees = append(body.Assignees, personBody{UserID: *c.AssigneeID, Name: c.AssigneeName})
+			body.Assignees = append(body.Assignees, personBody{UserID: *share.ID, Name: share.Name})
 		}
 	}
 	percent := percentages(parts)
@@ -207,21 +217,32 @@ func (s *Service) listCycles(ctx context.Context, actor authz.Actor, in *listCyc
 				return err
 			}
 		}
-		ids := make([]uuid.UUID, len(rows))
-		for n, row := range rows {
-			ids[n] = row.ID
+		live := []uuid.UUID{}
+		for _, row := range rows {
+			if row.CompletedAt == nil {
+				live = append(live, row.ID)
+			}
 		}
-		found, err := q.CountCycleItems(ctx, store.CountCycleItemsParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID, Cycles: ids})
+		found, err := q.CountCycleItems(ctx, store.CountCycleItemsParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID, Cycles: live})
 		if err != nil {
 			return err
 		}
-		counts := map[uuid.UUID][]store.CountCycleItemsRow{}
+		people := map[uuid.UUID][]cycleShare{}
 		for _, row := range found {
-			counts[row.CycleID] = append(counts[row.CycleID], row)
+			people[row.CycleID] = append(people[row.CycleID], toShare(row))
 		}
 		body.Items = make([]listedCycleBody, len(rows))
 		for n, row := range rows {
-			body.Items[n] = toCycle(row, counts[row.ID])
+			result := cycleResult{People: people[row.ID]}
+			if row.LeadID != nil {
+				result.Lead = &namedID{ID: *row.LeadID, Name: row.LeadName}
+			}
+			if row.CompletedAt != nil {
+				if result, err = storedResult(row.ID, row.Result); err != nil {
+					return err
+				}
+			}
+			body.Items[n] = toCycle(row, result)
 		}
 		all, err := q.CountCycles(ctx, store.CountCyclesParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID, Today: calendar.Today})
 		body.Counts.Active, body.Counts.Upcoming, body.Counts.Completed = all.Active, all.Upcoming, all.Completed
@@ -237,54 +258,57 @@ func (s *Service) cycleProgress(ctx context.Context, actor authz.Actor, in *cycl
 		if err != nil {
 			return err
 		}
-		calendar, err := q.GetCalendar(ctx, actor.WorkspaceID)
+		calendar, row, err := oneCycle(ctx, q, actor.WorkspaceID, p.ID, in.Cycle)
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListCycles(ctx, store.ListCyclesParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID, Today: calendar.Today, OnlyID: &in.Cycle, MaxRows: 1})
+		var result cycleResult
+		if row.CompletedAt != nil {
+			result, err = storedResult(row.ID, row.Result)
+		} else {
+			result, err = liveResult(ctx, q, actor.WorkspaceID, p.ID, calendar, row)
+		}
 		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return httpapi.NotFound()
-		}
-		counts, err := q.CountCycleItems(ctx, store.CountCycleItemsParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID, Cycles: []uuid.UUID{in.Cycle}})
-		if err != nil {
-			return err
-		}
-		body.Cycle, body.Today = toCycle(rows[0], counts), httpapi.Date{Time: calendar.Today.Time}
-		body.Assignees = make([]cycleShareBody, 0, len(counts))
-		for _, row := range counts {
-			share := cycleShareBody{Total: int(row.Total), Completed: int(row.Completed)}
-			if row.AssigneeID != nil {
-				if len(body.Assignees) == maxCyclePeople {
-					continue
-				}
-				share.Person = &personBody{UserID: *row.AssigneeID, Name: row.AssigneeName}
-			}
-			body.Assignees = append(body.Assignees, share)
-		}
-		if body.Burndown, err = readBurndown(ctx, q, actor.WorkspaceID, p.ID, calendar, rows[0], counts); err != nil {
-			return err
-		}
-		changes, err := readScopeChanges(ctx, q, actor.WorkspaceID, in.Cycle, calendar.Timezone)
-		if err != nil {
-			return err
-		}
-		body.ScopeChanges = scopeChangesBody{Added: len(changes.added), CarriedOver: make([]carriedOverBody, len(changes.sources))}
-		for n, from := range changes.sources {
-			body.ScopeChanges.CarriedOver[n] = carriedOverBody{From: from, Count: len(changes.carried[from.ID])}
-		}
+		body = toProgress(row, result)
+		body.Today = httpapi.Date{Time: calendar.Today.Time}
 		return nil
 	})
 	return body, err
+}
+
+func toProgress(row store.ListCyclesRow, result cycleResult) cycleProgressBody {
+	body := cycleProgressBody{Cycle: toCycle(row, result), Assignees: make([]cycleShareBody, 0, len(result.People))}
+	for _, person := range result.People {
+		share := cycleShareBody{Total: person.Total, Completed: person.Completed}
+		if person.ID != nil {
+			if len(body.Assignees) == maxCyclePeople {
+				continue
+			}
+			share.Person = &personBody{UserID: *person.ID, Name: person.Name}
+		}
+		body.Assignees = append(body.Assignees, share)
+	}
+	body.Burndown = burndownBody{Unit: result.Burndown.Unit, Scope: result.Burndown.Scope, Days: make([]burndownDayBody, len(result.Burndown.Days))}
+	for n, day := range result.Burndown.Days {
+		body.Burndown.Days[n] = burndownDayBody(day)
+	}
+	body.ScopeChanges = scopeChangesBody{Added: result.Scope.Added, CarriedOver: make([]carriedOverBody, len(result.Scope.Carried))}
+	for n, from := range result.Scope.Carried {
+		body.ScopeChanges.CarriedOver[n] = carriedOverBody{From: cycleRefBody(from.namedID), Count: from.Count}
+	}
+	if row.CompletedAt != nil {
+		body.ScopeChanges.Leftovers = &unfinishedBody{Count: result.Left, MovedTo: (*cycleRefBody)(result.LeftTo)}
+	}
+	return body
 }
 
 // scopeChanges are the work items of a cycle that were not planned in it from the beginning.
 type scopeChanges struct {
 	added   []uuid.UUID               // after the first day
 	carried map[uuid.UUID][]uuid.UUID // from earlier cycles
-	sources []cycleRefBody            // these cycles, the first one first
+	sources []namedID                 // these cycles, the first one first
 }
 
 func readScopeChanges(ctx context.Context, q *store.Queries, workspaceID, cycleID uuid.UUID, timezone string) (scopeChanges, error) {
@@ -297,32 +321,32 @@ func readScopeChanges(ctx context.Context, q *store.Queries, workspaceID, cycleI
 		}
 		from := *row.FromID
 		if changes.carried[from] == nil {
-			changes.sources = append(changes.sources, cycleRefBody{ID: from, Name: row.FromName})
+			changes.sources = append(changes.sources, namedID{ID: from, Name: row.FromName})
 		}
 		changes.carried[from] = append(changes.carried[from], row.WorkItemID)
 	}
 	return changes, err
 }
 
-func readBurndown(ctx context.Context, q *store.Queries, workspaceID, projectID uuid.UUID, calendar store.GetCalendarRow, cycle store.ListCyclesRow, counts []store.CountCycleItemsRow) (burndownBody, error) {
+func readBurndown(ctx context.Context, q *store.Queries, workspaceID, projectID uuid.UUID, calendar store.GetCalendarRow, cycle store.ListCyclesRow, people []cycleShare) (resultBurndown, error) {
 	var items, left, points, pointsLeft, withoutEstimate int
-	for _, row := range counts {
-		items += int(row.Total)
-		left += int(row.Total - row.Completed)
-		points += int(row.Points)
-		pointsLeft += int(row.PointsLeft)
-		withoutEstimate += int(row.WithoutEstimate)
+	for _, share := range people {
+		items += share.Total
+		left += share.Total - share.Completed
+		points += share.Points
+		pointsLeft += share.PointsLeft
+		withoutEstimate += share.WithoutEstimate
 	}
-	body := burndownBody{Unit: "items", Scope: items}
+	body := resultBurndown{Unit: "items", Scope: items}
 	inPoints := items > 0 && withoutEstimate == 0
 	if inPoints {
 		body.Unit, body.Scope, left = "points", points, pointsLeft
 	}
 	first, last, today := cycle.StartsOn.Time, cycle.EndsOn.Time, calendar.Today.Time
 	ideal := idealLine(body.Scope, int(last.Sub(first).Hours()/24)+1)
-	body.Days = make([]burndownDayBody, len(ideal))
+	body.Days = make([]resultDay, len(ideal))
 	for n := range body.Days {
-		body.Days[n] = burndownDayBody{Day: httpapi.Date{Time: first.AddDate(0, 0, n)}, Ideal: ideal[n]}
+		body.Days[n] = resultDay{Day: httpapi.Date{Time: first.AddDate(0, 0, n)}, Ideal: ideal[n]}
 	}
 	if first.After(today) {
 		return body, nil
@@ -333,12 +357,6 @@ func readBurndown(ctx context.Context, q *store.Queries, workspaceID, projectID 
 	ends, err := q.ListDayEnds(ctx, store.ListDayEndsParams{Timezone: calendar.Timezone, FirstDay: cycle.StartsOn, LastDay: pgtype.Date{Time: last, Valid: true}})
 	if err != nil {
 		return body, err
-	}
-	if cycle.CompletedAt != nil {
-		// Nothing burns down after the day on which somebody completed it.
-		if n := slices.IndexFunc(ends, func(end time.Time) bool { return end.After(*cycle.CompletedAt) }); n >= 0 {
-			ends = ends[:n+1]
-		}
 	}
 	history, err := q.ListCycleHistory(ctx, store.ListCycleHistoryParams{WorkspaceID: workspaceID, CycleID: cycle.ID})
 	if err != nil {
@@ -353,7 +371,7 @@ func readBurndown(ctx context.Context, q *store.Queries, workspaceID, projectID 
 		categories[status.ID] = status.Category
 	}
 	for n, remaining := range replay(history, categories, ends, inPoints) {
-		if cycle.CompletedAt == nil && body.Days[n].Day.Equal(today) {
+		if body.Days[n].Day.Equal(today) {
 			remaining = left // the same as in the other numbers
 		}
 		body.Days[n].Remaining = &remaining

@@ -37,6 +37,11 @@ components:
         at:
           format: date-time
           type: string
+        cause:
+          description: "The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in."
+          examples:
+            - cycle.completed
+          type: string
         changes:
           description: Only for work_item.updated.
           items:
@@ -352,6 +357,36 @@ components:
         - version
         - created_at
       type: object
+    CompleteCycleInputBody:
+      additionalProperties: false
+      properties:
+        leftovers:
+          $ref: "#/components/schemas/LeftoversBody"
+          description: Where the work items go that do not have a status of the category done.
+        version:
+          description: The version of the cycle that you have seen. If it has changed since then, the answer is 409.
+          format: int32
+          type: integer
+      required:
+        - version
+        - leftovers
+      type: object
+    CompletedCycleOutputBody:
+      additionalProperties: false
+      properties:
+        cycle:
+          $ref: "#/components/schemas/CycleBody"
+        moved:
+          description: How many work items were not completed at that moment, without archived ones.
+          format: int64
+          type: integer
+        moved_to:
+          $ref: "#/components/schemas/CycleTargetBody"
+          description: The cycle that they are in now. Missing when they are in none.
+      required:
+        - cycle
+        - moved
+      type: object
     CreateCommentInputBody:
       additionalProperties: false
       properties:
@@ -389,6 +424,9 @@ components:
         completed_at:
           format: date-time
           type: string
+        completed_by:
+          $ref: "#/components/schemas/CycleLeadBody"
+          description: Missing until someone completes the cycle, and when their account is gone.
         created_at:
           format: date-time
           type: string
@@ -577,6 +615,17 @@ components:
       required:
         - total
         - completed
+      type: object
+    CycleTargetBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
       type: object
     DocumentBody:
       additionalProperties: false
@@ -891,6 +940,7 @@ components:
             - labels
             - due_date
             - estimate
+            - cycle
           type: string
         name:
           type: string
@@ -993,6 +1043,7 @@ components:
               - labels
               - due_date
               - estimate
+              - cycle
             type: string
           maxItems: 200
           type: array
@@ -1080,6 +1131,14 @@ components:
         row_count:
           format: int32
           type: integer
+        unknown_cycle_count:
+          format: int64
+          type: integer
+        unknown_cycles:
+          description: Names in the column with the cycle that no cycle of the project has, or only a completed one. Their rows are imported without a cycle. Up to 100.
+          items:
+            $ref: "#/components/schemas/KeptNameBody"
+          type: array
         version:
           format: int32
           type: integer
@@ -1094,6 +1153,8 @@ components:
         - new_label_count
         - kept_names
         - kept_name_count
+        - unknown_cycles
+        - unknown_cycle_count
       type: object
     ImportProjectBody:
       additionalProperties: false
@@ -1389,6 +1450,7 @@ components:
             - status
             - comment
             - due_date
+            - cycle
           type: string
       required:
         - kind
@@ -1410,6 +1472,7 @@ components:
             - status
             - comment
             - due_date
+            - cycle
           type: string
       required:
         - kind
@@ -1555,6 +1618,25 @@ components:
         - user_id
         - name
       type: object
+    LeftoversBody:
+      additionalProperties: false
+      properties:
+        cycle_id:
+          description: Another cycle of the project that is not completed.
+          type: string
+        new_cycle:
+          $ref: "#/components/schemas/NextCycleBody"
+        to:
+          description: "cycle moves them to cycle_id, new_cycle creates that cycle first, and none leaves them in the project without a cycle. nothing says that you expect no such work items: if there are any, apart from archived ones, the answer is 409."
+          enum:
+            - cycle
+            - new_cycle
+            - none
+            - nothing
+          type: string
+      required:
+        - to
+      type: object
     LinkInputBody:
       additionalProperties: false
       properties:
@@ -1617,8 +1699,12 @@ components:
           $ref: "#/components/schemas/ShareBody"
           description: Those with a status of the category done.
         completed_at:
+          description: From then on, all numbers and people here stay as they were.
           format: date-time
           type: string
+        completed_by:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing until someone completes the cycle, and when their account is gone.
         created_at:
           format: date-time
           type: string
@@ -2242,6 +2328,32 @@ components:
         - name
         - slug
       type: object
+    NextCycleBody:
+      additionalProperties: false
+      properties:
+        ends_on:
+          description: The last day. A cycle has up to 366 days.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        name:
+          maxLength: 80
+          minLength: 1
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
+          type: string
+        starts_on:
+          description: The first day.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+      required:
+        - name
+        - starts_on
+        - ends_on
+      type: object
     NotificationBody:
       additionalProperties: false
       properties:
@@ -2255,10 +2367,13 @@ components:
         comment:
           $ref: "#/components/schemas/NotifiedCommentBody"
           description: For the reasons mention and comment. Missing when the comment is deleted.
+        cycle:
+          $ref: "#/components/schemas/NotifiedCycleBody"
+          description: Only for the reason cycle.
         done:
           type: boolean
         due_date:
-          description: "For the reason due_date: the date that it reminds of. The work item may have another one now."
+          description: "For the reason due_date: the date that it reminds of. The work item may have another one now. For the reason cycle: the last day of the cycle."
           examples:
             - "2026-11-12"
           format: date
@@ -2268,13 +2383,14 @@ components:
         read:
           type: boolean
         reason:
-          description: The most important reason for it. due_date is a reminder on the day before.
+          description: The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle.
           enum:
             - mention
             - assignment
             - comment
             - status
             - due_date
+            - cycle
           type: string
         snoozed_until:
           description: Set while it is not in the inbox because of a snooze.
@@ -2285,11 +2401,11 @@ components:
           description: For the reason status. Missing when the work item is deleted.
         work_item:
           $ref: "#/components/schemas/NotifiedItemBody"
+          description: Missing only for the reason cycle.
       required:
         - id
         - reason
         - at
-        - work_item
         - read
         - done
       type: object
@@ -2318,6 +2434,36 @@ components:
       required:
         - id
         - excerpt
+      type: object
+    NotifiedCycleBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          description: Empty when it is not known any more.
+          type: string
+        open_count:
+          description: How many work items you still have to complete in it.
+          format: int64
+          type: integer
+        project:
+          description: The identifier of its project.
+          examples:
+            - WEB
+          type: string
+        state:
+          enum:
+            - open
+            - completed
+            - deleted
+          type: string
+      required:
+        - id
+        - name
+        - state
+        - project
+        - open_count
       type: object
     NotifiedItemBody:
       additionalProperties: false
@@ -2444,6 +2590,9 @@ components:
           $ref: "#/components/schemas/ImportPersonBody"
         assignee_text:
           description: The name of someone without an account.
+          type: string
+        cycle:
+          description: The name of its cycle. Missing when it gets none.
           type: string
         due_date:
           examples:
@@ -2914,6 +3063,9 @@ components:
           items:
             $ref: "#/components/schemas/CarriedOverBody"
           type: array
+        leftovers:
+          $ref: "#/components/schemas/UnfinishedBody"
+          description: What became of the rest. Only for a completed cycle.
       required:
         - added
         - carried_over
@@ -3214,6 +3366,7 @@ components:
               - status
               - comment
               - due_date
+              - cycle
             type: string
           type: array
         stopped:
@@ -3266,6 +3419,19 @@ components:
           type: string
       required:
         - user_id
+      type: object
+    UnfinishedBody:
+      additionalProperties: false
+      properties:
+        count:
+          description: How many work items were not completed.
+          format: int64
+          type: integer
+        moved_to:
+          $ref: "#/components/schemas/CycleRefBody"
+          description: The cycle that took them, with its name from then. Missing when they left the cycle without going to another one.
+      required:
+        - count
       type: object
     UnsubscribeInputBody:
       additionalProperties: false
@@ -5798,7 +5964,7 @@ paths:
         - Imports
   /api/v1/workspaces/{slug}/imports/{import}/start:
     post:
-      description: For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status or assignee, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
+      description: For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status, assignee or cycle, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
       operationId: start-import
       parameters:
         - description: The workspace's part of the URL.
@@ -7837,9 +8003,77 @@ paths:
       summary: Change a cycle
       tags:
         - Cycles
+  /api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/complete:
+    post:
+      description: For everyone who sees the project but guests. The cycle keeps the work items that are completed, and its numbers stay as they are now. The others go where you choose, all of them or, with any error, none. If someone else was faster, the answer is 409 with the code `already_completed` and says who. A cycle that has not started gets 409 with the code `cycle_not_started`, an outdated version 409 with the code `version_conflict`, and a cycle in leftovers that was deleted or completed 409 with the code `target_gone`. If you expect that nothing is left and something is, the answer is 409 with the code `something_left`. Days that another cycle of the project has already get 409 with the code `cycle_overlap`.
+      operationId: complete-cycle
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: cycle
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteCycleInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompletedCycleOutputBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Complete a cycle
+      tags:
+        - Cycles
   /api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress:
     get:
-      description: How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment.
+      description: How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment, which for a completed cycle is the one when it was completed.
       operationId: get-cycle-progress
       parameters:
         - description: The workspace's part of the URL.

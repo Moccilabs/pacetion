@@ -24,7 +24,7 @@ export const notification = (id: string, change: Partial<Notification> = {}): No
 /** What applies to somebody who has not chosen anything. Without an address the installation sends no email. */
 export const settings = (address: string | undefined): NotificationSettings => {
   const kind = (name: NotificationSettings["kinds"][number]["kind"], email: boolean) => ({ kind: name, in_app: true, ...(address && { email }) });
-  return { ...(address && { email: { address, enabled: true } }), kinds: [kind("mention", true), kind("assignment", true), kind("status", false), kind("comment", false), kind("due_date", true)] };
+  return { ...(address && { email: { address, enabled: true } }), kinds: [kind("mention", true), kind("assignment", true), kind("status", false), kind("comment", false), kind("due_date", true), kind("cycle", true)] };
 };
 
 /** The settings after a request that changes some of them, or none. */

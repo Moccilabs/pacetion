@@ -16,7 +16,11 @@ export function labelledDays(days: number, today: number): Set<number> {
   return labelled;
 }
 
-type BurndownProps = { burndown: BurndownData; today: string };
+type BurndownProps = {
+  burndown: BurndownData;
+  /** Missing for a cycle that is completed. */
+  today: string | undefined;
+};
 
 /** How much work remained at the end of each day, next to a line that gets to nothing on the last one. */
 export function Burndown({ burndown: { unit, scope, days }, today }: BurndownProps) {
@@ -107,7 +111,7 @@ export function Burndown({ burndown: { unit, scope, days }, today }: BurndownPro
                   {fullDate(day)}
                   {day === today && ", today"}
                 </th>
-                <td>{remaining ?? "Not yet known"}</td>
+                <td>{remaining ?? (today ? "Not yet known" : "Completed before")}</td>
                 <td>{round(ideal)}</td>
               </tr>
             ))}

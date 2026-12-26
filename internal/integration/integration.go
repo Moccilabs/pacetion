@@ -55,6 +55,12 @@ type Projects interface {
 	Everything(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) ([]export.Project, error)
 }
 
+// Cycles is what this module needs to know about cycles.
+type Cycles interface {
+	// OpenCycles returns the cycles that work items can come into, the first one first.
+	OpenCycles(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, names []string, err error)
+}
+
 // Labels creates the labels that a file brings along.
 type Labels interface {
 	AddLabels(ctx context.Context, tx pgx.Tx, actor authz.Actor, importID uuid.UUID, names []string) (created int, err error)
@@ -75,6 +81,7 @@ type Modules struct {
 	Workspaces   Workspaces
 	Users        Users
 	Projects     Projects
+	Cycles       Cycles
 	Labels       Labels
 	People       People
 	Items        Items
@@ -322,8 +329,17 @@ func decode(number int32, cells []byte) (row, error) {
 
 // look returns what the import needs to know about the project.
 func (s *Service) look(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, labels []string) (*surroundings, error) {
-	p := &surroundings{types: map[uuid.UUID]bool{}}
-	var err error
+	p := &surroundings{types: map[uuid.UUID]bool{}, cycles: map[uuid.UUID]string{}, cycleNamed: map[string]uuid.UUID{}}
+	cycles, called, err := s.Cycles.OpenCycles(ctx, tx, workspaceID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for n, id := range cycles {
+		p.cycles[id] = called[n]
+		if _, taken := p.cycleNamed[key(called[n])]; !taken {
+			p.cycleNamed[key(called[n])] = id
+		}
+	}
 	if p.statuses, err = s.Projects.StatusNames(ctx, tx, workspaceID, projectID); err != nil {
 		return nil, err
 	}
@@ -435,6 +451,7 @@ type outcome struct {
 	created   int
 	newLabels []string
 	kept      []*counted // names that stay texts
+	noCycles  []*counted // names of cycles that the project does not have
 	leftOut   []leftOut
 }
 
@@ -450,7 +467,7 @@ func (i *Import) foresee() (o outcome, err error) {
 		return o, err
 	}
 	labels := map[string]bool{}
-	var kept []string
+	var kept, noCycles []string
 	for _, r := range i.rows {
 		item, problems := i.review.settled.read(i.around, r.Cells)
 		if len(problems) > 0 {
@@ -469,8 +486,11 @@ func (i *Import) foresee() (o outcome, err error) {
 		if item.AssigneeText != "" {
 			kept = append(kept, item.AssigneeText)
 		}
+		if item.unknownCycle != "" {
+			noCycles = append(noCycles, item.unknownCycle)
+		}
 	}
-	o.kept = count(kept)
+	o.kept, o.noCycles = count(kept), count(noCycles)
 	return o, nil
 }
 

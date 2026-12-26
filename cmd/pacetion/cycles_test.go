@@ -79,9 +79,17 @@ func (i *instance) passDays(t *testing.T, days int) {
 	i.exec(t, "UPDATE cycles SET starts_on = starts_on - $1::int, ends_on = ends_on - $1::int, completed_at = completed_at - make_interval(days => $1)", days)
 }
 
-func (i *instance) complete(t *testing.T, cycle map[string]any) {
+// finish completes a cycle on top of its latest version.
+func (c *client) finish(cycle map[string]any, leftovers object) response {
+	c.t.Helper()
+	version := c.get(cyclePath(cycle)).want(c.t, http.StatusOK, "").body["version"]
+	return c.post(cyclePath(cycle)+"/complete", object{"version": version, "leftovers": leftovers})
+}
+
+// complete does so and leaves the rest without a cycle.
+func (tm team) complete(t *testing.T, cycle map[string]any) {
 	t.Helper()
-	i.exec(t, "UPDATE cycles SET completed_at = now() WHERE id::text = $1", cycle["id"])
+	tm.rafi.finish(cycle, object{"to": "none"}).want(t, http.StatusOK, "")
 }
 
 // E06-REQ-01
@@ -270,6 +278,7 @@ func TestWorkItemsInCycles(t *testing.T) {
 	tm.jon.plan(second["id"], a, b).want(t, http.StatusOK, "") // a moves
 	tm.ben.plan(first["id"], c).want(t, http.StatusOK, "")     // guests fill cycles, too
 	tm.jon.set(d, "cycle_id", old["id"])
+	tm.jon.set(d, "status_id", tm.jon.status(webProject, "Completed")["id"])
 	tm.complete(t, old)
 	wantText(t, "history", tm.jon.activity(a, "show=history"), "Maya work_item.created\nJon work_item.updated cycle: [Sprint 1] > [Sprint 2]")
 

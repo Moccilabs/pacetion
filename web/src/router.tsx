@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
 import { ApiError, type Project, type WorkItemDetails } from "./api/client";
-import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
+import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
@@ -10,6 +10,7 @@ import { installationParts, ssoOf, ssoPage, workspacePage } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
+import { CompletedCycleScreen } from "./screens/cycles/completed-cycle";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
 import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
@@ -234,10 +235,10 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
-async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch | CyclesSearch = {}) {
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string; cycle?: string }, to: ProjectPage, search: ListSearch | CyclesSearch = {}) {
   let project: Project;
   try {
     project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
@@ -245,7 +246,7 @@ async function requireProject({ queryClient }: Context, params: { slug: string; 
     if (error instanceof ApiError && error.status === 404) throw notFound();
     throw error;
   }
-  if (project.identifier !== params.project) throw redirect({ to, params: { slug: params.slug, project: project.identifier }, search, replace: true });
+  if (project.identifier !== params.project) throw redirect({ to, params: { ...params, project: project.identifier }, search, replace: true });
   return project;
 }
 
@@ -285,6 +286,28 @@ const cyclesRoute = createRoute({
   component: function Cycles() {
     const { user, workspace, project } = cyclesRoute.useRouteContext();
     return <CyclesScreen key={project.id} user={user} workspace={workspace} project={project} state={cyclesRoute.useSearch().state} />;
+  },
+});
+
+const completedCycleRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/cycles/$cycle",
+  beforeLoad: async ({ context, params }) => {
+    const project = await requireProject(context, params, "/$slug/projects/$project/cycles/$cycle");
+    try {
+      const { cycle } = await context.queryClient.fetchQuery(cycleProgressQuery(params.slug, project.id, params.cycle));
+      // The others are on the page with all of them.
+      if (cycle.state !== "completed") throw redirect({ to: "/$slug/projects/$project/cycles", params: { slug: params.slug, project: project.identifier }, replace: true });
+      return { project, cycle };
+    } catch (error) {
+      // 422: no ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+  },
+  component: function CompletedCycle() {
+    const { user, workspace, project, cycle } = completedCycleRoute.useRouteContext();
+    return <CompletedCycleScreen key={cycle.id} user={user} workspace={workspace} project={project} cycle={cycle} />;
   },
 });
 
@@ -537,6 +560,7 @@ const routeTree = rootRoute.addChildren([
     projectRoute,
     workItemsRoute,
     cyclesRoute,
+    completedCycleRoute,
     workItemRoute,
     archiveRoute,
     inboxRoute,

@@ -27,8 +27,10 @@ type UnreadNotification struct {
 	ID          uuid.UUID
 	Kind        string
 	InApp       bool
-	Actor       string // empty when the account is gone, or when nobody did it
-	Code, Title string
+	Actor       string     // empty when the account is gone, or when nobody did it
+	Code, Title string     // of the work item, or only the name of a cycle
+	Project     string     // its identifier
+	Open        int        // how many work items the recipient still has in a cycle
 	Comment     string     // how it begins
 	DueDate     *time.Time // of the work item, or for a reminder the date that it is about
 	From, To    string     // names of statuses
@@ -67,7 +69,13 @@ func (Directory) Unread(ctx context.Context, tx pgx.Tx, actor authz.Actor, kinds
 	unread := make([]UnreadNotification, len(rows))
 	for n, row := range rows {
 		body := bodies[n]
-		u := UnreadNotification{ID: row.ID, Kind: row.Reason, InApp: row.InApp, Actor: row.ActorName, Code: body.WorkItem.Code, Title: body.WorkItem.Title, DueDate: row.DueDate}
+		u := UnreadNotification{ID: row.ID, Kind: row.Reason, InApp: row.InApp, Actor: row.ActorName, Project: row.Identifier, DueDate: row.DueDate}
+		if body.WorkItem != nil {
+			u.Code, u.Title = body.WorkItem.Code, body.WorkItem.Title
+		}
+		if body.Cycle != nil {
+			u.Title, u.Open = body.Cycle.Name, body.Cycle.OpenCount
+		}
 		if row.RemindsOf != nil {
 			u.DueDate = row.RemindsOf
 		}
@@ -100,4 +108,25 @@ func (Directory) DueItems(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID,
 		items[n] = DueItem{ID: row.ID, ProjectID: row.ProjectID, AssigneeID: row.AssigneeID, DueDate: row.DueDate.Time, Timezone: row.Timezone}
 	}
 	return items, err
+}
+
+// EndingCycle is a cycle that somebody still has work items in.
+type EndingCycle struct {
+	ID, ProjectID, AssigneeID uuid.UUID
+	EndsOn                    time.Time // the start of the last day in UTC
+	Timezone                  string    // of the assignee, or of the workspace until they have chosen one
+}
+
+// EndingCycles returns the cycles that end in these days and are not completed, once for each person
+// who has work items in them that are not completed or archived. It does not say whether they may
+// still see them.
+func (Directory) EndingCycles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, first, last time.Time) ([]EndingCycle, error) {
+	rows, err := store.New(tx).ListEndingCycles(ctx, store.ListEndingCyclesParams{
+		WorkspaceID: workspaceID, FirstDay: pgtype.Date{Time: first, Valid: true}, LastDay: pgtype.Date{Time: last, Valid: true},
+	})
+	cycles := make([]EndingCycle, len(rows))
+	for n, row := range rows {
+		cycles[n] = EndingCycle{ID: row.ID, ProjectID: row.ProjectID, AssigneeID: row.AssigneeID, EndsOn: row.EndsOn.Time, Timezone: row.Timezone}
+	}
+	return cycles, err
 }

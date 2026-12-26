@@ -42,6 +42,8 @@ type mapping struct {
 	Statuses  map[string]uuid.UUID  `json:"statuses"`
 	People    map[string]*uuid.UUID `json:"people"`
 	DateOrder csvfile.Order         `json:"date_order"`
+	// Cycles is only in a settled mapping: nobody decides about them. Names of no cycle are missing.
+	Cycles map[string]uuid.UUID `json:"cycles,omitempty"`
 }
 
 // check returns a 422 unless every column has a field or none, and no two have the same one.
@@ -93,6 +95,10 @@ type surroundings struct {
 	// have the same name. types has the ones of which a work item can only have one.
 	labels map[string][]uuid.UUID
 	types  map[uuid.UUID]bool
+	// cycles are those that are not completed. Of several with the same name, cycleNamed has the
+	// first one.
+	cycles     map[uuid.UUID]string
+	cycleNamed map[string]uuid.UUID
 }
 
 // index fills the maps by key.
@@ -154,6 +160,16 @@ func (m *mapping) person(p *surroundings, value string) (id *uuid.UUID, ok bool)
 	return nil, false
 }
 
+// cycle returns the cycle for a value, or nil when there is none, or it was completed or deleted
+// after the preview.
+func (m *mapping) cycle(p *surroundings, value string) *uuid.UUID {
+	id, ok := m.Cycles[key(value)]
+	if _, open := p.cycles[id]; !ok || !open {
+		return nil
+	}
+	return &id
+}
+
 // labelName returns the name of the label that a value stands for: as it is written if there
 // is one, and without extra spaces otherwise.
 func (p *surroundings) labelName(value string) string {
@@ -194,8 +210,11 @@ type Item struct {
 	LabelIDs           []uuid.UUID
 	DueDate            *time.Time
 	Estimate           *int32
+	CycleID            *uuid.UUID
 
 	labels []string
+	// unknownCycle is what the row calls its cycle when the project has none with this name.
+	unknownCycle string
 }
 
 // read turns a row into a work item, or says why that is impossible. The preview and the
@@ -268,6 +287,10 @@ func (m *mapping) read(p *surroundings, cells []string) (Item, []problem) {
 				refuse(value, "The estimate is not a whole number from 0 to %d", maxEstimate)
 			}
 			item.Estimate = &points
+		case fieldCycle:
+			if item.CycleID = m.cycle(p, value); item.CycleID == nil {
+				item.unknownCycle = oneLine(value) // no reason to leave the row out
+			}
 		}
 	}
 	problems = append(problems, checkLabels(p, &item)...)
@@ -425,7 +448,7 @@ type personValue struct {
 
 // review checks the mapping against the file and the project.
 func (m *mapping) review(p *surroundings, rows []row) review {
-	r := review{settled: mapping{Fields: m.Fields, Statuses: map[string]uuid.UUID{}, People: map[string]*uuid.UUID{}}}
+	r := review{settled: mapping{Fields: m.Fields, Statuses: map[string]uuid.UUID{}, People: map[string]*uuid.UUID{}, Cycles: map[string]uuid.UUID{}}}
 	miss := func(what string) {
 		if !slices.Contains(r.missing, what) {
 			r.missing = append(r.missing, what)
@@ -457,6 +480,11 @@ func (m *mapping) review(p *surroundings, rows []row) review {
 		}
 		r.people = append(r.people, found)
 	}
+	for _, value := range m.values(rows, fieldCycle) {
+		if id, ok := p.cycleNamed[key(value)]; ok {
+			r.settled.Cycles[key(value)] = id
+		}
+	}
 	// What the dates say themselves counts more than a decision about another column.
 	if r.settled.DateOrder, r.askOrder = csvfile.FindOrder(m.values(rows, fieldDueDate)); r.askOrder {
 		if r.settled.DateOrder = m.DateOrder; m.DateOrder == csvfile.Unknown {
@@ -467,7 +495,7 @@ func (m *mapping) review(p *surroundings, rows []row) review {
 }
 
 // basis identifies what someone saw in the preview. It changes when the project has changed
-// in a way that gives the rows another status or assignee.
+// in a way that gives the rows another status, assignee or cycle.
 func (r *review) basis(p *surroundings) (string, error) {
 	b, err := json.Marshal([]any{r.settled, p.initial, r.missing})
 	sum := sha256.Sum256(b)

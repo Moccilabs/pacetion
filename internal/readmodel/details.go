@@ -372,6 +372,7 @@ type activityBody struct {
 	Actor    *personBody          `json:"actor,omitempty" doc:"Missing when the account is gone, or when the system did it."`
 	Imported bool                 `json:"imported,omitempty" doc:"Whether an import did it."`
 	Comment  *activityCommentBody `json:"comment,omitempty" doc:"Only for the type comment."`
+	Cause    string               `json:"cause,omitempty" example:"cycle.completed" doc:"The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in."`
 	Changes  []fieldChangeBody    `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
 	WorkItem *namedWorkItemBody   `json:"work_item,omitempty" doc:"The sub-task or the linked work item that it is about."`
 	FileName string               `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
@@ -485,7 +486,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 
 	entries := make([]activityBody, len(rows))
 	for n, row := range rows {
-		entry := activityBody{ID: row.ID, Type: row.Type, At: row.CreatedAt.UTC(), Imported: row.Imported}
+		entry := activityBody{ID: row.ID, Type: row.Type, At: row.CreatedAt.UTC(), Imported: row.Imported, Cause: row.Cause}
 		if row.ActorID != nil {
 			entry.Actor = &personBody{UserID: *row.ActorID, Name: row.ActorName}
 		}

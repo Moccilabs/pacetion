@@ -32,7 +32,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [inboxKey(slug)] };
     case "cycle":
       // Work items say which one they belong to, also in their history, and lose one that is deleted.
-      return { queries: [cyclesKey(slug, project), workItemsKey(slug, project), workItemKey(slug)] };
+      // The inbox says what became of one that it reminds of.
+      return { queries: [cyclesKey(slug, project), workItemsKey(slug, project), workItemKey(slug), inboxKey(slug)] };
     case "attachment":
       return { queries: [workItemKey(slug)] };
     case "document":

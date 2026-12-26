@@ -656,6 +656,9 @@ test("the history says who changed what, and when", async () => {
           { field: "title", from: ["Old"], to: ["New"] },
         ],
       }),
+      // E06-REQ-08
+      event("2a", "work_item.updated", { cause: "cycle.completed", changes: [{ field: "cycle", from: ["Sprint 2"], to: ["Sprint 3"] }] }),
+      event("2b", "work_item.updated", { cause: "cycle.completed", changes: [{ field: "cycle", from: ["Sprint 3"], to: [] }] }),
       event("3", "work_item.linked", { work_item: other }),
       event("4", "document.updated", { at: new Date(Date.now() - 2 * 3_600_000).toISOString() }),
       event("5", "comment.deleted", { actor: undefined }),
@@ -681,6 +684,8 @@ test("the history says who changed what, and when", async () => {
       "Maya Sari took this out of Sprint 2 · 4 Nov",
       "Maya Sari changed title from “Old” to “New” · 4 Nov",
     ].join(""),
+    "Rafi Pratama completed Sprint 2 and moved this to Sprint 3 · 4 Nov",
+    "Rafi Pratama completed Sprint 3 and took this out of it · 4 Nov",
     "Rafi Pratama linked WEB-4 Tell everyone · 4 Nov",
     "Rafi Pratama changed the description · 2h ago",
     "Someone deleted a comment · 4 Nov",

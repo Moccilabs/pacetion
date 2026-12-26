@@ -26,7 +26,7 @@ import { ItemLink } from "./item-link";
 type Entry = { icon: IconSvgElement; text: ReactNode };
 
 /** What an entry of the history says, after the name of whoever did it. An event can have changed several fields. */
-export function entriesOf({ type, imported, changes, work_item: other, file_name: file }: Activity, slug: string): Entry[] {
+export function entriesOf({ type, cause, imported, changes, work_item: other, file_name: file }: Activity, slug: string): Entry[] {
   const named = other && (
     <ItemLink slug={slug} code={other.code} className="rounded-[2px] font-medium text-foreground hover:underline">
       {other.code} {other.title}
@@ -36,7 +36,7 @@ export function entriesOf({ type, imported, changes, work_item: other, file_name
     case "work_item.created":
       return [imported ? { icon: Download01Icon, text: "imported this work item" } : { icon: Add01Icon, text: "created this work item" }];
     case "work_item.updated":
-      return (changes ?? []).map(entryOf);
+      return (changes ?? []).map((change) => (cause === "cycle.completed" && change.field === "cycle" ? { ...entryOf(change), text: leftOver(change) } : entryOf(change)));
     case "work_item.archived":
       return [{ icon: Archive02Icon, text: "archived this work item" }];
     case "work_item.restored":
@@ -105,6 +105,9 @@ function sentence({ field, from, to }: FieldChange): string {
   if (before && after) return `changed ${name} from ${before} to ${after}`;
   return after ? `set the ${name} to ${after}` : `removed the ${name}${before ? ` ${before}` : ""}`;
 }
+
+/** Why a work item left a cycle that somebody completed. */
+const leftOver = ({ from: [from = "its cycle"], to: [to] }: FieldChange) => `completed ${from} and ${to === undefined ? "took this out of it" : `moved this to ${to}`}`;
 
 const labels = (names: string[]) => `${names.length === 1 ? "label" : "labels"} ${names.join(", ")}`;
 

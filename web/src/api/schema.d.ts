@@ -723,7 +723,7 @@ export interface paths {
         put?: never;
         /**
          * Create the work items of a preview
-         * @description For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status or assignee, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
+         * @description For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status, assignee or cycle, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
          */
         post: operations["start-import"];
         delete?: never;
@@ -1231,6 +1231,26 @@ export interface paths {
         patch: operations["update-cycle"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a cycle
+         * @description For everyone who sees the project but guests. The cycle keeps the work items that are completed, and its numbers stay as they are now. The others go where you choose, all of them or, with any error, none. If someone else was faster, the answer is 409 with the code `already_completed` and says who. A cycle that has not started gets 409 with the code `cycle_not_started`, an outdated version 409 with the code `version_conflict`, and a cycle in leftovers that was deleted or completed 409 with the code `target_gone`. If you expect that nothing is left and something is, the answer is 409 with the code `something_left`. Days that another cycle of the project has already get 409 with the code `cycle_overlap`.
+         */
+        post: operations["complete-cycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress": {
         parameters: {
             query?: never;
@@ -1240,7 +1260,7 @@ export interface paths {
         };
         /**
          * Get the progress of a cycle
-         * @description How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment.
+         * @description How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment, which for a completed cycle is the one when it was completed.
          */
         get: operations["get-cycle-progress"];
         put?: never;
@@ -1855,6 +1875,11 @@ export interface components {
             actor?: components["schemas"]["PersonBody"];
             /** Format: date-time */
             at: string;
+            /**
+             * @description The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in.
+             * @example cycle.completed
+             */
+            cause?: string;
             /** @description Only for work_item.updated. */
             changes?: components["schemas"]["FieldChangeBody"][];
             /** @description Only for the type comment. */
@@ -2032,6 +2057,25 @@ export interface components {
              */
             version: number;
         };
+        CompleteCycleInputBody: {
+            /** @description Where the work items go that do not have a status of the category done. */
+            leftovers: components["schemas"]["LeftoversBody"];
+            /**
+             * Format: int32
+             * @description The version of the cycle that you have seen. If it has changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        CompletedCycleOutputBody: {
+            cycle: components["schemas"]["CycleBody"];
+            /**
+             * Format: int64
+             * @description How many work items were not completed at that moment, without archived ones.
+             */
+            moved: number;
+            /** @description The cycle that they are in now. Missing when they are in none. */
+            moved_to?: components["schemas"]["CycleTargetBody"];
+        };
         CreateCommentInputBody: {
             /** @description Files that the signed-in user has uploaded for this work item with draft=true. Upload them again when the answer is 422. */
             attachment_ids?: string[];
@@ -2045,6 +2089,8 @@ export interface components {
         CycleBody: {
             /** Format: date-time */
             completed_at?: string;
+            /** @description Missing until someone completes the cycle, and when their account is gone. */
+            completed_by?: components["schemas"]["CycleLeadBody"];
             /** Format: date-time */
             created_at: string;
             /** @description Can be empty. */
@@ -2147,6 +2193,10 @@ export interface components {
             person?: components["schemas"]["PersonBody"];
             /** Format: int64 */
             total: number;
+        };
+        CycleTargetBody: {
+            id: string;
+            name: string;
         };
         DocumentBody: {
             /** @description BlockNote blocks, as packages/editor-schema/schema.json describes them. */
@@ -2320,7 +2370,7 @@ export interface components {
              * @description What the column fills. Empty when it is ignored.
              * @enum {string}
              */
-            field: "" | "title" | "description" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate";
+            field: "" | "title" | "description" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate" | "cycle";
             name: string;
             /** @description The start of its first value, or empty. */
             sample: string;
@@ -2360,7 +2410,7 @@ export interface components {
             /** @enum {string} */
             date_order?: "" | "day_first" | "month_first";
             /** @description The field for each column, in their order. An empty text ignores a column. Only labels can come from several columns. */
-            fields: ("" | "title" | "description" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate")[];
+            fields: ("" | "title" | "description" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate" | "cycle")[];
             /** @description Earlier choices for other values stay. Values without a choice get the person with this email address or name, or stay a text. */
             people?: components["schemas"]["ImportPersonChoice"][];
             /** @description Values without a choice get the status with the same name. */
@@ -2405,6 +2455,10 @@ export interface components {
             problem_count: number;
             /** Format: int32 */
             row_count: number;
+            /** Format: int64 */
+            unknown_cycle_count: number;
+            /** @description Names in the column with the cycle that no cycle of the project has, or only a completed one. Their rows are imported without a cycle. Up to 100. */
+            unknown_cycles: components["schemas"]["KeptNameBody"][];
             /** Format: int32 */
             version: number;
         };
@@ -2537,7 +2591,7 @@ export interface components {
             email?: boolean;
             in_app?: boolean;
             /** @enum {string} */
-            kind: "mention" | "assignment" | "status" | "comment" | "due_date";
+            kind: "mention" | "assignment" | "status" | "comment" | "due_date" | "cycle";
         };
         KindSettingsBody: {
             /** @description Whether these are sent by email when they stay unread. Missing when the installation sends no email. */
@@ -2548,7 +2602,7 @@ export interface components {
              * @description The same as the reason of a notification.
              * @enum {string}
              */
-            kind: "mention" | "assignment" | "status" | "comment" | "due_date";
+            kind: "mention" | "assignment" | "status" | "comment" | "due_date" | "cycle";
         };
         LabelBody: {
             /**
@@ -2620,6 +2674,16 @@ export interface components {
             name: string;
             user_id: string;
         };
+        LeftoversBody: {
+            /** @description Another cycle of the project that is not completed. */
+            cycle_id?: string;
+            new_cycle?: components["schemas"]["NextCycleBody"];
+            /**
+             * @description cycle moves them to cycle_id, new_cycle creates that cycle first, and none leaves them in the project without a cycle. nothing says that you expect no such work items: if there are any, apart from archived ones, the answer is 409.
+             * @enum {string}
+             */
+            to: "cycle" | "new_cycle" | "none" | "nothing";
+        };
         LinkInputBody: {
             /**
              * @description The ID or the code of the other work item, also of another project.
@@ -2655,8 +2719,13 @@ export interface components {
             assignees: components["schemas"]["PersonBody"][];
             /** @description Those with a status of the category done. */
             completed: components["schemas"]["ShareBody"];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description From then on, all numbers and people here stay as they were.
+             */
             completed_at?: string;
+            /** @description Missing until someone completes the cycle, and when their account is gone. */
+            completed_by?: components["schemas"]["PersonBody"];
             /** Format: date-time */
             created_at: string;
             /** @description Can be empty. */
@@ -2967,6 +3036,21 @@ export interface components {
             timezone?: string;
             use_cases?: ("product" | "engineering" | "design" | "marketing")[];
         };
+        NextCycleBody: {
+            /**
+             * Format: date
+             * @description The last day. A cycle has up to 366 days.
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            name: string;
+            /**
+             * Format: date
+             * @description The first day.
+             * @example 2026-11-12
+             */
+            starts_on: string;
+        };
         NotificationBody: {
             /** @description Who did it. Missing when the account is gone, or when the system did it. */
             actor?: components["schemas"]["PersonBody"];
@@ -2977,20 +3061,22 @@ export interface components {
             at: string;
             /** @description For the reasons mention and comment. Missing when the comment is deleted. */
             comment?: components["schemas"]["NotifiedCommentBody"];
+            /** @description Only for the reason cycle. */
+            cycle?: components["schemas"]["NotifiedCycleBody"];
             done: boolean;
             /**
              * Format: date
-             * @description For the reason due_date: the date that it reminds of. The work item may have another one now.
+             * @description For the reason due_date: the date that it reminds of. The work item may have another one now. For the reason cycle: the last day of the cycle.
              * @example 2026-11-12
              */
             due_date?: string;
             id: string;
             read: boolean;
             /**
-             * @description The most important reason for it. due_date is a reminder on the day before.
+             * @description The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle.
              * @enum {string}
              */
-            reason: "mention" | "assignment" | "comment" | "status" | "due_date";
+            reason: "mention" | "assignment" | "comment" | "status" | "due_date" | "cycle";
             /**
              * Format: date-time
              * @description Set while it is not in the inbox because of a snooze.
@@ -2998,7 +3084,8 @@ export interface components {
             snoozed_until?: string;
             /** @description For the reason status. Missing when the work item is deleted. */
             status?: components["schemas"]["NotifiedStatusBody"];
-            work_item: components["schemas"]["NotifiedItemBody"];
+            /** @description Missing only for the reason cycle. */
+            work_item?: components["schemas"]["NotifiedItemBody"];
         };
         NotificationSettingsBody: {
             /** @description Missing when the installation sends no email. */
@@ -3010,6 +3097,23 @@ export interface components {
             /** @description How the comment begins, on one line and with the names of the people in it. */
             excerpt: string;
             id: string;
+        };
+        NotifiedCycleBody: {
+            id: string;
+            /** @description Empty when it is not known any more. */
+            name: string;
+            /**
+             * Format: int64
+             * @description How many work items you still have to complete in it.
+             */
+            open_count: number;
+            /**
+             * @description The identifier of its project.
+             * @example WEB
+             */
+            project: string;
+            /** @enum {string} */
+            state: "open" | "completed" | "deleted";
         };
         NotifiedItemBody: {
             /**
@@ -3067,6 +3171,8 @@ export interface components {
             assignee?: components["schemas"]["ImportPersonBody"];
             /** @description The name of someone without an account. */
             assignee_text?: string;
+            /** @description The name of its cycle. Missing when it gets none. */
+            cycle?: string;
             /**
              * Format: date
              * @example 2026-11-12
@@ -3309,6 +3415,8 @@ export interface components {
             added: number;
             /** @description How many came directly from earlier cycles of the project that had started already. */
             carried_over: components["schemas"]["CarriedOverBody"][];
+            /** @description What became of the rest. Only for a completed cycle. */
+            leftovers?: components["schemas"]["UnfinishedBody"];
         };
         SessionBody: {
             /** Format: date-time */
@@ -3452,7 +3560,7 @@ export interface components {
             /** @description Whether all of this still arrives in the inbox. */
             in_inbox: boolean;
             /** @description What the emails are about. Clients ignore kinds that they do not know. */
-            kinds: ("mention" | "assignment" | "status" | "comment" | "due_date")[];
+            kinds: ("mention" | "assignment" | "status" | "comment" | "due_date" | "cycle")[];
             /** @description Whether all of these kinds are turned off for email already. Email as a whole does not count, because it can come back on. */
             stopped: boolean;
             workspace_name: string;
@@ -3472,6 +3580,15 @@ export interface components {
         TransferBody: {
             /** @description The member who becomes the owner. */
             user_id: string;
+        };
+        UnfinishedBody: {
+            /**
+             * Format: int64
+             * @description How many work items were not completed.
+             */
+            count: number;
+            /** @description The cycle that took them, with its name from then. Missing when they left the cycle without going to another one. */
+            moved_to?: components["schemas"]["CycleRefBody"];
         };
         UnsubscribeInputBody: {
             /** @description The last part of the link in the email. */
@@ -7975,6 +8092,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CycleBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "complete-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteCycleInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompletedCycleOutputBody"];
                 };
             };
             /** @description Forbidden */

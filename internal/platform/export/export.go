@@ -26,6 +26,8 @@ type Table struct {
 	// Columns are the ones to export, separated by spaces. workspace_id never is one of them,
 	// because it is the same in every row.
 	Columns string
+	// Values has SQL for columns whose own value is not the whole truth.
+	Values map[string]string
 	// LeftOut says for every other column why it is not in the export.
 	LeftOut map[string]string
 	// Order has the columns that identify a row, separated by commas. Without it, that is id.
@@ -197,6 +199,9 @@ func (t Table) query() string {
 	columns := strings.Fields(t.Columns)
 	for n, name := range columns {
 		columns[n] = pgx.Identifier{name}.Sanitize()
+		if value := t.Values[name]; value != "" {
+			columns[n] = "(" + value + ") AS " + columns[n]
+		}
 	}
 	where, order := t.Where, t.Order
 	if where == "" {

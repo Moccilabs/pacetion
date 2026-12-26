@@ -84,9 +84,10 @@ var workspaceKinds = map[Type]Kind{
 	AttachmentRemoved:      {Fields: fileFields},
 	DocumentUpdated:        {Fields: "document_id document_version"},
 
-	CycleCreated: {Fields: cycleFields},
-	CycleUpdated: {Fields: cycleFields},
-	CycleDeleted: {Fields: cycleFields},
+	CycleCreated:   {Fields: cycleFields},
+	CycleUpdated:   {Fields: cycleFields},
+	CycleDeleted:   {Fields: cycleFields},
+	CycleCompleted: {Fields: "completed_at moved_to_id"},
 
 	ImportStarted:   {Fields: importFields},
 	ImportCompleted: {Fields: importFields},

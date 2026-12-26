@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,6 +93,9 @@ const (
 	CycleCreated Type = "cycle.created"
 	CycleUpdated Type = "cycle.updated"
 	CycleDeleted Type = "cycle.deleted"
+	// CycleCompleted names the cycle that took what was left, if one did. It is the cause of a
+	// WorkItemUpdated for every work item that went there, or out of the cycle.
+	CycleCompleted Type = "cycle.completed"
 
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.
@@ -176,6 +181,8 @@ type Change struct {
 
 // Event is one change in a workspace.
 type Event struct {
+	// ID is chosen by Publish, unless there is one already because other events name this one as
+	// their cause in the same transaction. That is a new UUID of version 7: events are in the order of their IDs.
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID
 	Type        Type
@@ -235,9 +242,12 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 		if e.Depth > MaxDepth {
 			return ErrTooDeep
 		}
-		id, err := uuid.NewV7()
-		if err != nil {
-			return err
+		id := e.ID
+		if id == uuid.Nil {
+			var err error
+			if id, err = uuid.NewV7(); err != nil {
+				return err
+			}
 		}
 		changes, err := json.Marshal(workspaceKinds[e.Type].stored(e.Changes))
 		if err != nil {
@@ -260,7 +270,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			}
 			rows.Queue(notify, string(signal))
 		}
-		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id, Type: e.Type, Imported: e.ImportID != uuid.Nil}
+		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id, Type: e.Type, Imported: e.ImportID != uuid.Nil, Fields: slices.Sorted(maps.Keys(e.Changes))}
 		if e.ImportID != uuid.Nil {
 			// Thousands at once: what people do meanwhile goes first.
 			jobs[n].InsertOpts = &river.InsertOpts{Priority: 4}
