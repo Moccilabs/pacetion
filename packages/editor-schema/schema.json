@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "A formatted text of Pacetion: BlockNote blocks",
-  "x-schema-version": 1,
+  "x-schema-version": 2,
   "$ref": "#/$defs/blocks",
   "$defs": {
     "blocks": { "type": "array", "items": { "$ref": "#/$defs/block" } },
@@ -10,12 +10,15 @@
       "required": ["id", "type", "props", "content", "children"],
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
-        "type": { "enum": ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock"] },
+        "type": { "enum": ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock", "table"] },
         "props": { "type": "object" },
-        "content": { "type": "array", "items": { "$ref": "#/$defs/inline" } },
+        "content": true,
         "children": { "$ref": "#/$defs/blocks" }
       },
       "additionalProperties": false,
+      "if": { "properties": { "type": { "const": "table" } } },
+      "then": { "properties": { "props": { "$ref": "#/$defs/tableProps" }, "content": { "$ref": "#/$defs/table" } } },
+      "else": { "properties": { "content": { "type": "array", "items": { "$ref": "#/$defs/inline" } } } },
       "allOf": [
         {
           "if": { "properties": { "type": { "enum": ["paragraph", "bulletListItem"] } } },
@@ -64,6 +67,51 @@
           }
         }
       ]
+    },
+    "tableProps": {
+      "type": "object",
+      "required": ["textColor"],
+      "properties": { "textColor": { "const": "default" } },
+      "additionalProperties": false
+    },
+    "table": {
+      "type": "object",
+      "required": ["type", "columnWidths", "rows"],
+      "properties": {
+        "type": { "const": "tableContent" },
+        "columnWidths": { "type": "array", "items": { "type": ["integer", "null"], "minimum": 1, "maximum": 10000 } },
+        "headerRows": { "const": 1 },
+        "headerCols": { "const": 1 },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["cells"],
+            "properties": { "cells": { "type": "array", "items": { "$ref": "#/$defs/tableCell" } } },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "tableCell": {
+      "type": "object",
+      "required": ["type", "content", "props"],
+      "properties": {
+        "type": { "const": "tableCell" },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/inline" } },
+        "props": {
+          "$ref": "#/$defs/aligned",
+          "required": ["colspan", "rowspan"],
+          "properties": {
+            "colspan": { "type": "integer", "minimum": 1, "maximum": 1000 },
+            "rowspan": { "type": "integer", "minimum": 1, "maximum": 1000 }
+          },
+          "unevaluatedProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "look": {
       "type": "object",

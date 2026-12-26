@@ -6,17 +6,25 @@ export PACETION_TEST_DATABASE_URL ?= postgres://postgres:postgres@127.0.0.1:$(TE
 
 SQLC := cd tools && go tool sqlc -f ../sqlc.yaml
 
-.PHONY: setup web build generate check check-go check-ee check-web check-web-core check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade e2e-storage load
+.PHONY: setup web collab build generate check check-go check-ee check-web check-web-core check-collab check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade e2e-storage load
 
 setup:
 	cd web && npm ci
+	cd collab && npm ci
 	cd tools && npm ci
 	cd e2e && npm ci
 
 web:
 	cd web && npm run build
 
-build: web
+# The service that joins what people type into a page. The tests of the server run it, too, so
+# this is only built again after a change.
+COLLAB := collab/dist/collab.mjs
+collab: $(COLLAB)
+$(COLLAB): collab/package-lock.json collab/vite.config.ts $(wildcard collab/src/*.ts packages/editor-schema/*.ts packages/editor-schema/*.json)
+	cd collab && npm run build
+
+build: web collab
 	go build -tags ee -o bin/pacetion ./cmd/pacetion
 
 generate:
@@ -26,8 +34,9 @@ generate:
 	cd tools && npm run types
 
 # The parts do not depend on each other, so they run side by side.
-check:
-	@$(MAKE) -j4 --output-sync=target check-go check-ee check-web check-web-core check-generated check-licenses
+# The service comes first, because two of them need it.
+check: $(COLLAB)
+	@$(MAKE) -j4 --output-sync=target check-go check-ee check-web check-web-core check-collab check-generated check-licenses
 
 # Without the ee tag: the core has to work on its own (AD-7). This also checks
 # table policies, module boundaries, openapi.yaml and Go dependency licenses.
@@ -37,7 +46,7 @@ check-go: test
 
 # With the paid code, as in the official image and as in a build with devkeys, whose license
 # keys most tests need.
-check-ee: test-db
+check-ee: test-db $(COLLAB)
 	go vet -tags ee ./...
 	go vet -tags "ee devkeys" ./...
 	go test -tags ee ./ee/...
@@ -50,6 +59,9 @@ check-web:
 check-web-core:
 	web/scripts/check-core.sh
 
+check-collab:
+	cd collab && npm run typecheck && npm run lint && npm run test
+
 check-generated:
 	$(SQLC) diff
 	cd tools && npm run types:check
@@ -57,7 +69,7 @@ check-generated:
 check-licenses:
 	cd web && npm run licenses
 
-test: test-db
+test: test-db $(COLLAB)
 	go test ./...
 
 # A throwaway server for tests: it keeps its data in memory. CI brings its own.

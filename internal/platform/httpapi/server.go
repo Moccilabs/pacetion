@@ -37,6 +37,8 @@ type Options struct {
 	// CrossOrigin is the path of the one operation that other sites may send people to with a form,
 	// or empty. It must not trust the session cookie.
 	CrossOrigin string
+	// Raw has what answers GET but is no operation of the API, such as a WebSocket, by its path.
+	Raw map[string]http.Handler
 	// Register adds the operations of all modules. Paths are relative to Prefix.
 	Register func(api huma.API)
 }
@@ -73,6 +75,10 @@ func NewHandler(opts Options) http.Handler {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
+
+	for path, handler := range opts.Raw {
+		r.Method(http.MethodGet, path, handler)
+	}
 
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.SetHeader("Cache-Control", "no-store"))

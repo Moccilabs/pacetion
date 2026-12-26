@@ -34,7 +34,7 @@ describe("the overview of a project", () => {
     const people = within(screen.getByRole("region", { name: "Members · 2" }));
     expect(people.getAllByRole("listitem").map((person) => person.textContent)).toEqual([expect.stringMatching(/Rafi PratamaLead$/), expect.stringMatching(/Dina Kusuma$/)]);
     const pages = within(screen.getByRole("navigation", { name: "Project" }));
-    expect(pages.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/acme/projects/WEB", "/acme/projects/WEB/work-items", "/acme/projects/WEB/cycles", "/acme/settings/projects/WEB"]);
+    expect(pages.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/acme/projects/WEB", "/acme/projects/WEB/work-items", "/acme/projects/WEB/cycles", "/acme/projects/WEB/pages", "/acme/settings/projects/WEB"]);
     expect(document.title).toBe("Website · Pacetion");
   });
 

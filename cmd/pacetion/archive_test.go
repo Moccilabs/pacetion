@@ -421,6 +421,8 @@ func TestDeleteArchivedProjects(t *testing.T) {
 	gone := tm.rafi.createItem("WEB", "Deleted earlier")
 	tm.rafi.link(first, other["id"])
 	tm.rafi.draft("Title\nNever imported\n")
+	tm.rafi.createPage("Page nobody reads")
+	tm.exec(t, "UPDATE documents SET content = '[\"Paragraph nobody reads\"]' WHERE owner_type = 'page'")
 	tm.rafi.patch(webProject, object{"version": 1, "identifier": "SITE"}).want(t, http.StatusOK, "")
 	tm.rafi.archive(gone["id"].(string))
 	tm.exec(t, "UPDATE work_items SET archived_at = now() - interval '95 days' WHERE archived_at IS NOT NULL")
@@ -436,7 +438,7 @@ func TestDeleteArchivedProjects(t *testing.T) {
 	tm.exec(t, "UPDATE projects SET archived_at = now() - interval '91 days' WHERE archived_at IS NOT NULL")
 	tm.exec(t, "DELETE FROM river_job")
 	tm.work(t, nil, "project.cleanup")
-	for _, text := range []string{"Old project", "First secret", "Second secret", "Words nobody needs", "Never imported"} {
+	for _, text := range []string{"Old project", "First secret", "Second secret", "Words nobody needs", "Never imported", "Page nobody reads", "Paragraph nobody reads"} {
 		if found := tm.traces(t, text); len(found) != 0 {
 			t.Errorf("%q is still in %v", text, found)
 		}

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "table-1",
+    "type": "table",
+    "props": {
+      "textColor": "default"
+    },
+    "content": {
+      "type": "tableContent",
+      "columnWidths": [
+        null,
+        null
+      ],
+      "rows": []
+    },
+    "children": []
+  }
+]

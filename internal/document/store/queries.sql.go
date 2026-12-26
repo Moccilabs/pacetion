@@ -7,14 +7,16 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 const createDocument = `-- name: CreateDocument :one
+
 INSERT INTO documents (id, workspace_id, owner_type, owner_id, seed, content, plain_text, schema_version, updated_by)
 VALUES ($1, $2, $3, $4, $5::jsonb, $5::jsonb, $6, $7, $8)
-RETURNING id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by
+RETURNING id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
 `
 
 type CreateDocumentParams struct {
@@ -28,7 +30,22 @@ type CreateDocumentParams struct {
 	UpdatedBy     *uuid.UUID
 }
 
-func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) (Document, error) {
+type CreateDocumentRow struct {
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	OwnerType     string
+	OwnerID       uuid.UUID
+	Content       []byte
+	PlainText     string
+	Version       int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
+}
+
+// The state can be large, so only the queries that need it name it.
+func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) (CreateDocumentRow, error) {
 	row := q.db.QueryRow(ctx, createDocument,
 		arg.ID,
 		arg.WorkspaceID,
@@ -39,13 +56,12 @@ func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) 
 		arg.SchemaVersion,
 		arg.UpdatedBy,
 	)
-	var i Document
+	var i CreateDocumentRow
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
 		&i.OwnerType,
 		&i.OwnerID,
-		&i.Seed,
 		&i.Content,
 		&i.PlainText,
 		&i.Version,
@@ -73,7 +89,8 @@ func (q *Queries) DeleteDocuments(ctx context.Context, arg DeleteDocumentsParams
 }
 
 const getDocument = `-- name: GetDocument :one
-SELECT id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3
+SELECT id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
+FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3
 `
 
 type GetDocumentParams struct {
@@ -82,15 +99,28 @@ type GetDocumentParams struct {
 	OwnerID     uuid.UUID
 }
 
-func (q *Queries) GetDocument(ctx context.Context, arg GetDocumentParams) (Document, error) {
+type GetDocumentRow struct {
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	OwnerType     string
+	OwnerID       uuid.UUID
+	Content       []byte
+	PlainText     string
+	Version       int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
+}
+
+func (q *Queries) GetDocument(ctx context.Context, arg GetDocumentParams) (GetDocumentRow, error) {
 	row := q.db.QueryRow(ctx, getDocument, arg.WorkspaceID, arg.OwnerType, arg.OwnerID)
-	var i Document
+	var i GetDocumentRow
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
 		&i.OwnerType,
 		&i.OwnerID,
-		&i.Seed,
 		&i.Content,
 		&i.PlainText,
 		&i.Version,
@@ -102,8 +132,94 @@ func (q *Queries) GetDocument(ctx context.Context, arg GetDocumentParams) (Docum
 	return i, err
 }
 
+const getEdit = `-- name: GetEdit :one
+SELECT updated_at, updated_by FROM documents WHERE workspace_id = $1 AND id = $2
+`
+
+type GetEditParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type GetEditRow struct {
+	UpdatedAt time.Time
+	UpdatedBy *uuid.UUID
+}
+
+func (q *Queries) GetEdit(ctx context.Context, arg GetEditParams) (GetEditRow, error) {
+	row := q.db.QueryRow(ctx, getEdit, arg.WorkspaceID, arg.ID)
+	var i GetEditRow
+	err := row.Scan(&i.UpdatedAt, &i.UpdatedBy)
+	return i, err
+}
+
+const getState = `-- name: GetState :one
+SELECT state, seed, version, schema_version FROM documents WHERE workspace_id = $1 AND id = $2
+`
+
+type GetStateParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type GetStateRow struct {
+	State         []byte
+	Seed          []byte
+	Version       int32
+	SchemaVersion int32
+}
+
+func (q *Queries) GetState(ctx context.Context, arg GetStateParams) (GetStateRow, error) {
+	row := q.db.QueryRow(ctx, getState, arg.WorkspaceID, arg.ID)
+	var i GetStateRow
+	err := row.Scan(
+		&i.State,
+		&i.Seed,
+		&i.Version,
+		&i.SchemaVersion,
+	)
+	return i, err
+}
+
+const listOwners = `-- name: ListOwners :many
+SELECT id, owner_type, owner_id FROM documents WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+`
+
+type ListOwnersParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+type ListOwnersRow struct {
+	ID        uuid.UUID
+	OwnerType string
+	OwnerID   uuid.UUID
+}
+
+// What the documents belong to.
+func (q *Queries) ListOwners(ctx context.Context, arg ListOwnersParams) ([]ListOwnersRow, error) {
+	rows, err := q.db.Query(ctx, listOwners, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOwnersRow
+	for rows.Next() {
+		var i ListOwnersRow
+		if err := rows.Scan(&i.ID, &i.OwnerType, &i.OwnerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockDocument = `-- name: LockDocument :one
-SELECT id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3 FOR NO KEY UPDATE
+SELECT id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
+FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3 FOR NO KEY UPDATE
 `
 
 type LockDocumentParams struct {
@@ -112,15 +228,28 @@ type LockDocumentParams struct {
 	OwnerID     uuid.UUID
 }
 
-func (q *Queries) LockDocument(ctx context.Context, arg LockDocumentParams) (Document, error) {
+type LockDocumentRow struct {
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	OwnerType     string
+	OwnerID       uuid.UUID
+	Content       []byte
+	PlainText     string
+	Version       int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
+}
+
+func (q *Queries) LockDocument(ctx context.Context, arg LockDocumentParams) (LockDocumentRow, error) {
 	row := q.db.QueryRow(ctx, lockDocument, arg.WorkspaceID, arg.OwnerType, arg.OwnerID)
-	var i Document
+	var i LockDocumentRow
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
 		&i.OwnerType,
 		&i.OwnerID,
-		&i.Seed,
 		&i.Content,
 		&i.PlainText,
 		&i.Version,
@@ -132,11 +261,74 @@ func (q *Queries) LockDocument(ctx context.Context, arg LockDocumentParams) (Doc
 	return i, err
 }
 
+const setFirstState = `-- name: SetFirstState :execrows
+UPDATE documents SET state = $1::bytea WHERE workspace_id = $2 AND id = $3 AND state IS NULL
+`
+
+type SetFirstStateParams struct {
+	State       []byte
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// The first one wins (AD-6). Nobody has written anything with it, so the version stays.
+func (q *Queries) SetFirstState(ctx context.Context, arg SetFirstStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setFirstState, arg.State, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setState = `-- name: SetState :one
+UPDATE documents SET state = $1::bytea, content = coalesce($2::jsonb, content), plain_text = coalesce($3::text, plain_text),
+    schema_version = $4, version = version + 1,
+    updated_by = coalesce($5::uuid, updated_by),
+    updated_at = CASE WHEN $5::uuid IS NULL THEN updated_at ELSE now() END
+WHERE workspace_id = $6 AND id = $7 AND version = $8 AND state IS NOT NULL
+RETURNING owner_type, owner_id, version
+`
+
+type SetStateParams struct {
+	State         []byte
+	Blocks        []byte
+	PlainText     *string
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
+	WorkspaceID   uuid.UUID
+	ID            uuid.UUID
+	Version       int32
+}
+
+type SetStateRow struct {
+	OwnerType string
+	OwnerID   uuid.UUID
+	Version   int32
+}
+
+// Returns nothing when somebody has stored another state since that version (INV-5). Without blocks
+// the copies for reading stay as they are, and without a person nobody has changed anything.
+func (q *Queries) SetState(ctx context.Context, arg SetStateParams) (SetStateRow, error) {
+	row := q.db.QueryRow(ctx, setState,
+		arg.State,
+		arg.Blocks,
+		arg.PlainText,
+		arg.SchemaVersion,
+		arg.UpdatedBy,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.Version,
+	)
+	var i SetStateRow
+	err := row.Scan(&i.OwnerType, &i.OwnerID, &i.Version)
+	return i, err
+}
+
 const updateDocument = `-- name: UpdateDocument :one
 UPDATE documents SET seed = $1::jsonb, content = $1::jsonb, plain_text = $2, schema_version = $3,
     updated_by = $4, version = version + 1, updated_at = now()
 WHERE workspace_id = $5 AND id = $6
-RETURNING id, workspace_id, owner_type, owner_id, seed, content, plain_text, version, created_at, updated_at, schema_version, updated_by
+RETURNING id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
 `
 
 type UpdateDocumentParams struct {
@@ -148,7 +340,21 @@ type UpdateDocumentParams struct {
 	ID            uuid.UUID
 }
 
-func (q *Queries) UpdateDocument(ctx context.Context, arg UpdateDocumentParams) (Document, error) {
+type UpdateDocumentRow struct {
+	ID            uuid.UUID
+	WorkspaceID   uuid.UUID
+	OwnerType     string
+	OwnerID       uuid.UUID
+	Content       []byte
+	PlainText     string
+	Version       int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	SchemaVersion int32
+	UpdatedBy     *uuid.UUID
+}
+
+func (q *Queries) UpdateDocument(ctx context.Context, arg UpdateDocumentParams) (UpdateDocumentRow, error) {
 	row := q.db.QueryRow(ctx, updateDocument,
 		arg.Blocks,
 		arg.PlainText,
@@ -157,13 +363,12 @@ func (q *Queries) UpdateDocument(ctx context.Context, arg UpdateDocumentParams) 
 		arg.WorkspaceID,
 		arg.ID,
 	)
-	var i Document
+	var i UpdateDocumentRow
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
 		&i.OwnerType,
 		&i.OwnerID,
-		&i.Seed,
 		&i.Content,
 		&i.PlainText,
 		&i.Version,

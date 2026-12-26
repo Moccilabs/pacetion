@@ -92,6 +92,10 @@ const (
 	CycleUpdated Type = "cycle.updated"
 	CycleDeleted Type = "cycle.deleted"
 
+	// PageUpdated is about the title. DocumentUpdated is about the text.
+	PageCreated Type = "page.created"
+	PageUpdated Type = "page.updated"
+
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.
 	WorkItemSubTaskAdded   Type = "work_item.sub_task_added"
@@ -114,8 +118,9 @@ const (
 	AttachmentAdded   Type = "attachment.added"
 	AttachmentRemoved Type = "attachment.removed"
 
-	// DocumentUpdated is published for every time that someone saves a formatted text. The
-	// subject is what the text belongs to, such as a work item.
+	// DocumentUpdated is published for every time that someone saves a formatted text, and at most
+	// every 10 minutes for everyone who writes a page together with others. The subject is what the
+	// text belongs to, such as a work item.
 	DocumentUpdated Type = "document.updated"
 
 	// ImportStarted, ImportCompleted and ImportFailed are about one file. What it creates has

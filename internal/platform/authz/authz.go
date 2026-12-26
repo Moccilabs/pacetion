@@ -41,6 +41,10 @@ const (
 	WorkItemArchive Permission = "work_item.archive"
 	// CycleManage allows planning the cycles of a project. Putting work items into them only needs WorkItemEdit.
 	CycleManage Permission = "cycle.manage"
+	// PageCreate allows adding pages to a project.
+	PageCreate Permission = "page.create"
+	// PageEdit allows changing the titles and the texts of pages.
+	PageEdit Permission = "page.edit"
 	// CommentCreate allows adding comments to work items.
 	CommentCreate Permission = "comment.create"
 	// CommentEdit allows changing and deleting comments. No role has it: it is for whoever wrote them.
@@ -76,16 +80,16 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, PageCreate, PageEdit, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, PageCreate, PageEdit, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
 
 var (
 	// projectGrants hold for everyone in the projects that they may see.
-	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, AttachmentCreate}
+	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, PageCreate, PageEdit, CommentCreate, AttachmentCreate}
 	// memberGrants also hold for everyone but guests there.
 	memberGrants = []Permission{CycleManage}
 	// leadGrants also hold for the lead of a project.

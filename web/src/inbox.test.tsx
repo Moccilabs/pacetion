@@ -47,7 +47,7 @@ function start(path = "/acme/inbox", inbox = [notification("n1"), assigned(), mo
     ],
     pages: {
       "item-WEB-1": {
-        description: { version: 1, schema_version: 1, content: [paragraph("It is too tall.")] },
+        description: { version: 1, schema_version: 2, content: [paragraph("It is too tall.")] },
         activity: [
           { id: "e1", type: "work_item.created", at: "2026-12-20T00:00:00Z", actor: jon },
           comment("c0", maya, "I have a picture.", { can_edit: false }),

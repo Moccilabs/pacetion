@@ -99,9 +99,14 @@ function useRouteCheck(user: User, workspace: Workspace) {
       if (!isRefused(error)) return true;
       const found = await findWorkspace(workspace.id).catch(() => undefined);
       // Someone changed the URL of the workspace: the same page at its new address.
-      if (found && found.slug !== workspace.slug) await router.navigate({ to: ".", params: { slug: found.slug } as never, search: true, replace: true });
-      else await router.invalidate();
-      return false;
+      if (found && found.slug !== workspace.slug) {
+        await router.navigate({ to: ".", params: { slug: found.slug } as never, search: true, replace: true });
+        return false;
+      }
+      const { href } = router.state.location;
+      await router.invalidate();
+      // A text can still be read when its project was archived. Everything else is gone.
+      return router.state.location.href === href && router.state.matches.every(({ status }) => status === "success");
     }
     await router.invalidate();
     return true;

@@ -285,6 +285,35 @@ func (q *Queries) DeleteStatus(ctx context.Context, arg DeleteStatusParams) erro
 	return err
 }
 
+const getAnyProject = `-- name: GetAnyProject :one
+SELECT id, name, identifier, archived_at FROM projects WHERE workspace_id = $1 AND id = $2
+`
+
+type GetAnyProjectParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type GetAnyProjectRow struct {
+	ID         uuid.UUID
+	Name       string
+	Identifier string
+	ArchivedAt *time.Time
+}
+
+// Also an archived one.
+func (q *Queries) GetAnyProject(ctx context.Context, arg GetAnyProjectParams) (GetAnyProjectRow, error) {
+	row := q.db.QueryRow(ctx, getAnyProject, arg.WorkspaceID, arg.ID)
+	var i GetAnyProjectRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Identifier,
+		&i.ArchivedAt,
+	)
+	return i, err
+}
+
 const getProject = `-- name: GetProject :one
 SELECT id, workspace_id, name, identifier, description, lead_id, visibility, version, status_order_version, created_at, updated_at, archived_at, next_number FROM projects
 WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL

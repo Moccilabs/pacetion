@@ -10,7 +10,7 @@ import (
 type Kind struct {
 	// Audited says whether a Recorder gets the event: it changes who may do what, a setting that
 	// others rely on, or the security of an account or of the installation. Work itself, such as
-	// work items, their files, labels and statuses, and cycles, is not audited.
+	// work items, their files, labels and statuses, cycles and pages, is not audited.
 	Audited bool
 	// Fields names everything that Changes can hold, separated by spaces.
 	Fields string
@@ -87,6 +87,9 @@ var workspaceKinds = map[Type]Kind{
 	CycleCreated: {Fields: cycleFields},
 	CycleUpdated: {Fields: cycleFields},
 	CycleDeleted: {Fields: cycleFields},
+
+	PageCreated: {Fields: "title"},
+	PageUpdated: {Fields: "title"},
 
 	ImportStarted:   {Fields: importFields},
 	ImportCompleted: {Fields: importFields},

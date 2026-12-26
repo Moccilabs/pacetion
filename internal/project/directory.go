@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,16 @@ func (Directory) Identifier(ctx context.Context, tx pgx.Tx, workspaceID, project
 func (Directory) Names(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (name, identifier string, err error) {
 	p, err := store.New(tx).GetProject(ctx, store.GetProjectParams{WorkspaceID: workspaceID, ID: projectID, AllProjects: true})
 	return p.Name, p.Identifier, orNotFound(err)
+}
+
+// EvenArchived returns the name and the identifier of a project, and when it was archived if it was.
+// After the 90 days in which it can come back it is a 404.
+func (Directory) EvenArchived(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (name, identifier string, archivedAt *time.Time, err error) {
+	p, err := store.New(tx).GetAnyProject(ctx, store.GetAnyProjectParams{WorkspaceID: workspaceID, ID: projectID})
+	if err == nil && p.ArchivedAt != nil && time.Since(*p.ArchivedAt) > retention {
+		err = pgx.ErrNoRows
+	}
+	return p.Name, p.Identifier, p.ArchivedAt, orNotFound(err)
 }
 
 // NamesOf returns the names of several projects, also of archived ones.

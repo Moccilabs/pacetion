@@ -60,6 +60,19 @@ func Since(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ago time.Durat
 	return signals, nil
 }
 
+// Recently reports whether somebody already did the same with a subject in the last moments, for
+// things that they go on doing.
+func Recently(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, t Type, actorID, subjectID uuid.UUID, ago time.Duration) (known bool, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM events
+			WHERE workspace_id = $1 AND subject_id = $2 AND type = $3 AND actor_id = $4 AND created_at > now() - $5::interval)`,
+		workspaceID, subjectID, t, actorID, ago).Scan(&known)
+	if err != nil {
+		return false, fmt.Errorf("look for a recent %s: %w", t, err)
+	}
+	return known, nil
+}
+
 const notify = "SELECT pg_notify('" + Channel + "', $1)"
 
 // AnnounceSessionEnded tells every process that sessions of the user end with this transaction.

@@ -6,10 +6,10 @@
  * Blocks may be added, with a higher schemaVersion here and in schema.json. They are never
  * renamed or removed, because stored texts have them.
  */
-export const schemaVersion = 1;
+export const schemaVersion = 2;
 
 export const headingLevels = [1, 2, 3] as const;
-export const blockTypes = ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock"] as const;
+export const blockTypes = ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock", "table"] as const;
 export const styleNames = ["bold", "italic", "underline", "strike", "code"] as const;
 
 export type StyleName = (typeof styleNames)[number];
@@ -27,7 +27,12 @@ export type Block =
   | Of<"numberedListItem", Aligned & { start?: number }>
   | Of<"checkListItem", Aligned & { checked: boolean }>
   | Of<"quote", Look>
-  | Of<"codeBlock", { language: string }, StyledText>;
+  | Of<"codeBlock", { language: string }, StyledText>
+  | { id: string; type: "table"; props: { textColor: "default" }; content: TableContent; children: Block[] };
+
+/** Columns without a width share the room. The first row and the first column can be headers. */
+export type TableContent = { type: "tableContent"; columnWidths: (number | null)[]; headerRows?: 1; headerCols?: 1; rows: { cells: TableCell[] }[] };
+export type TableCell = { type: "tableCell"; content: Inline[]; props: Aligned & { colspan: number; rowspan: number } };
 
 /** Whether a link may be in a text. Others, such as javascript:, could run something. */
 export const isLink = (href: string) => href.length <= 2000 && /^(https?:\/\/|mailto:)[^\x00-\x20]+$/i.test(href); // oxlint-disable-line no-control-regex

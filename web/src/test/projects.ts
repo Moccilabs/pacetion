@@ -1,5 +1,6 @@
 import type { ArchivedItem, Label, Project, ProjectItem, ProjectMember, ProjectOverview, Status, User } from "../api/client";
 import { answerCycles, type FakeCycle } from "./cycles";
+import { answerPages, type FakePage } from "./pages";
 import { type Answer, problem } from "./server";
 import { answerWorkItemPage, type Page } from "./work-item-page";
 import { answerWorkItems, type FakeWorkItem } from "./work-items";
@@ -22,7 +23,7 @@ export const project = (identifier: string, name: string, change: Partial<FakePr
   identifier,
   description: "",
   visibility: "workspace",
-  permissions: ["project.view", "project.manage", "cycle.manage"],
+  permissions: ["project.view", "project.manage", "cycle.manage", "page.create", "page.edit"],
   version: 1,
   created_at: "2026-12-25T00:00:00Z",
   statuses: [
@@ -49,7 +50,7 @@ export const label = (group: Label["group"], name: string, change: Partial<Label
   ...change,
 });
 
-export type State = { pages: Record<string, Page>; workItems: FakeWorkItem[]; cycles: FakeCycle[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
+export type State = { pages: Record<string, Page>; written: FakePage[]; workItems: FakeWorkItem[]; cycles: FakeCycle[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
 type Change = Record<string, unknown> & { version: number };
 
 export const conflict = () => problem(409, "version_conflict", "Someone else changed it in the meantime.");
@@ -59,6 +60,8 @@ export const notFound = () => problem(404, "not_found", "Not found.");
 export function answerProjects(state: State, operation: string, url: URL, body: unknown): Answer | undefined {
   const [method, path = ""] = operation.split(" ");
   const [, area, ref, part, id, more] = path.split("/");
+  const written = answerPages(state, method!, path.split("/").slice(1), body);
+  if (written) return written;
   if (area === "labels") return answerLabels(state, method!, ref, url, body);
   if (area === "work-items" || area === "documents" || area === "comments") {
     const answer = answerWorkItemPage(state, method!, path.split("/").slice(1), url, body);

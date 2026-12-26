@@ -1,8 +1,8 @@
 # Pacetion
 
-Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. The only other thing it needs is PostgreSQL.
+Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. It needs PostgreSQL, and a small service in the same image with which people [write pages together](#pages).
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see how far a project is, plan work in cycles with a burndown, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, write pages together at the same time, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see how far a project is, plan work in cycles with a burndown, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -179,6 +179,18 @@ Put a reverse proxy with a certificate in front of the port, such as Caddy, ngin
 
 Open pages keep one connection to `/api/v1/workspaces/…/events` to learn of changes. It sends something every 25 seconds. The proxy must pass that on at once and must not end the connection earlier. Caddy, nginx and Traefik do so with their defaults.
 
+### Pages
+
+Several people can write a page at the same time. The service `collab` joins what they type. It is in the same image, `docker compose up` starts it, and it needs no internet and no configuration.
+
+- Without it, pages can be read but not written, and everything else works. `docker compose logs collab` says why it does not run.
+- What the page calls "Saved" is in the database, and so in every backup. What somebody types without a connection stays in their browser until it is back.
+- The app and `collab` know each other by `PACETION_INTERNAL_SECRET`. If it is empty, `migrate` makes one and keeps it in a volume of its own. The app answers `collab` on port 8090: never publish that port.
+- Run one `collab` only. Two of them would not know of each other's changes.
+- After a restore with `-replace`, a page that is still open in a browser can bring its newer text back. Ask people to close their pages first.
+
+Browsers reach it through the app, with a WebSocket at `/api/v1/collaboration`. Caddy and Traefik pass that on with their defaults. nginx needs `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection "upgrade"` for this address.
+
 ### Email
 
 Set `PACETION_SMTP_URL` and `PACETION_MAIL_FROM` to send invites, links for new passwords and unread notifications by email. Without them, whoever invites someone gets a link to pass on, and you make reset links with a [command](#commands).
@@ -240,7 +252,12 @@ After a change to another identity provider or another attribute for the ID of a
 |---|---|---|
 | `PACETION_BASE_URL` | app | Public address, for example `https://pacetion.example.com` |
 | `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs links, at least 32 characters. Back it up separately. Changing it ends all open invites, join links and reset links |
-| `PACETION_INTERNAL_SECRET` | app | Authenticates internal services, at least 32 characters |
+| `PACETION_INTERNAL_SECRET` | migrate, app, collab | Optional: with it the app and `collab` know each other, at least 32 characters. Without it, `migrate` makes one |
+| `PACETION_INTERNAL_SECRET_FILE` | migrate, app, collab | Optional, default `/run/pacetion/internal-secret`: where the secret is that `migrate` makes |
+| `PACETION_COLLAB_URL` | app | Address of the service for [pages](#pages), in Compose `http://collab:8081`. Without it, pages can only be read |
+| `PACETION_INTERNAL_LISTEN_ADDR` | app | Optional, default `:8090`: where the app answers `collab`, and nobody else |
+| `PACETION_APP_INTERNAL_URL` | collab | Optional, default `http://app:8090` |
+| `PACETION_COLLAB_LISTEN_ADDR` | collab | Optional, default `:8081` |
 | `PACETION_DATABASE_URL` | app, migrate, restore | PostgreSQL URL of the limited role. `migrate` and `restore` create this role |
 | `PACETION_OWNER_DATABASE_URL` | migrate, backup, restore | PostgreSQL URL of the role that owns the tables |
 | `PACETION_DATA_DIR` | app, worker, backup, restore | Optional, default `/var/lib/pacetion`: local files. With several servers, all of them need the same folder |
@@ -309,7 +326,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 
 ### Load test
 
-`make load` builds the image and starts it with empty volumes on port 18492. The app and PostgreSQL share the first two cores and have 1 GB and 3 GB of memory. It fills the database with 100,000 work items in 20 projects, with comments and history, which takes about two minutes. Then 50 people read for one minute: each opens a page with the requests that the web app sends for it, waits about a second, and opens the next one.
+`make load` builds the image and starts it with empty volumes on port 18492. The app and PostgreSQL share the first two cores and have 1 GB and 2.5 GB of memory, next to 512 MB for `collab`. It fills the database with 100,000 work items in 20 projects, with comments and history, which takes about two minutes. Then 50 people read for one minute: each opens a page with the requests that the web app sends for it, waits about a second, and opens the next one.
 
 It prints the p95 of each kind of read and of all together, and deletes the volumes. The exit code is 1 if a p95 is above 500 ms or a request failed. The result only means something on a machine with at least 4 cores that does nothing else, so note the load average that it prints. It does not run in CI. `LOAD_PROJECT`, `LOAD_IMAGE` and `LOAD_PORT` change the names and the port, and `e2e/load.sh -people 20 -duration 5m` changes the load.
 
@@ -324,7 +341,8 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |
-| `packages/editor-schema` | The blocks that a formatted text can have, for the server and the web app |
+| `packages/editor-schema` | The blocks that a formatted text can have, for the server, `collab` and the web app |
+| `collab` | The service that joins what people type into a [page](#pages). It has no access to the database |
 | `web` | React app |
 | `ee`, `web/src/ee` | [Paid features](ee/README.md). The core never imports them, except in `cmd/pacetion/ee.go` and `web/src/paid.ts` |
 

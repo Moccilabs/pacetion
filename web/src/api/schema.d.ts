@@ -518,10 +518,30 @@ export interface paths {
         get: operations["get-document"];
         /**
          * Save a formatted text
-         * @description For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` gets 409 with the code `editor_outdated`: load the page again.
+         * @description For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` gets 409 with the code `editor_outdated`: load the page again. Whoever has a page open sees the new text at once. While the service for editing together does not work, the text of a page cannot change, and the answer is 503.
          */
         put: operations["save-document"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a text for editing it together
+         * @description For the text of a page. Work items have none of these. An editor with another `schema_version` than the server gets 409 with the code `editor_outdated`, and one that opens a text of a newer server `document_newer`. The answer is 503 with the code `collaboration_unavailable` while the service for editing together does not work, and with `collaboration_missing` in an installation without it. The text can be read all the same.
+         */
+        post: operations["open-document"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1074,6 +1094,30 @@ export interface paths {
         patch: operations["update-notification-settings"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a page
+         * @description Its text is the document with the owner type `page` and the ID of the page.
+         */
+        get: operations["get-page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the title of a page
+         * @description For everyone who sees the project. An outdated version gets 409 with the code `version_conflict`, unless the title is the same already; `current` is the page as it is now. In an archived project the answer is 409 with the code `project_archived`.
+         */
+        patch: operations["update-page"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/pictures": {
         parameters: {
             query?: never;
@@ -1349,6 +1393,30 @@ export interface paths {
         get: operations["get-project-overview"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the pages of a project
+         * @description For everyone who sees the project, also while it is archived.
+         */
+        get: operations["list-pages"];
+        put?: never;
+        /**
+         * Add a page
+         * @description For everyone who sees the project. The page has no text yet: open its document to write one. In an archived project the answer is 409 with the code `project_archived`.
+         */
+        post: operations["create-page"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1966,6 +2034,10 @@ export interface components {
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
+        AuthorBody: {
+            name: string;
+            user_id: string;
+        };
         BurndownBody: {
             /** @description Every day of the cycle. */
             days: components["schemas"]["BurndownDayBody"][];
@@ -2003,6 +2075,15 @@ export interface components {
             /** @description The earlier cycle. */
             from: components["schemas"]["CycleRefBody"];
         };
+        ChangePageInputBody: {
+            /** @description Can be empty. */
+            title: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the title has changed since then, the answer is 409.
+             */
+            version: number;
+        };
         ChangeSettingsInputBody: {
             /** @description Turns all emails off or on, and leaves the choices for each kind as they are. */
             email_enabled?: boolean;
@@ -2037,6 +2118,9 @@ export interface components {
             attachment_ids?: string[];
             /** @description Plain text. Write <@ID of a person> to mention someone who can see the project. */
             body: string;
+        };
+        CreatePageInputBody: {
+            title?: string;
         };
         CreatedInvitesBody: {
             /** @description In the order of the request. */
@@ -2729,6 +2813,13 @@ export interface components {
             identifier: string;
             name: string;
         };
+        ListedPageBody: {
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            /** @description Empty until somebody writes one. */
+            title: string;
+        };
         ListedWorkItemBody: {
             /** @description Missing when it is nobody's. */
             assignee?: components["schemas"]["PersonBody"];
@@ -3040,6 +3131,68 @@ export interface components {
             from: string;
             /** @description The name of the status after. The same as before when somebody changed it back. */
             to: string;
+        };
+        OpenDocumentBody: {
+            /**
+             * @description With read, nothing that the client changes is taken.
+             * @enum {string}
+             */
+            mode: "read" | "write";
+            /** @description What the document is called on the WebSocket at /api/v1/collaboration, which speaks the protocol of Hocuspocus. */
+            name: string;
+            /** @description Opens one connection. It is valid for 5 minutes, and a new connection needs a new one. */
+            token: string;
+        };
+        OpenDocumentInputBody: {
+            /**
+             * Format: int64
+             * @description The version of packages/editor-schema that the editor has.
+             */
+            schema_version: number;
+        };
+        PageBody: {
+            /** @description Whether you may change the title and the text. */
+            can_edit: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Missing when the account is gone. */
+            created_by?: components["schemas"]["AuthorBody"];
+            /**
+             * Format: date-time
+             * @description The last change of the title or the text.
+             */
+            edited_at: string;
+            /** @description Missing when the account is gone. */
+            edited_by?: components["schemas"]["AuthorBody"];
+            id: string;
+            project: components["schemas"]["PageProjectBody"];
+            /** @description Empty until somebody writes one. Clients then show Untitled. */
+            title: string;
+            /**
+             * Format: int32
+             * @description Counts the changes of the title. Send it along when you change that.
+             */
+            version: number;
+        };
+        PageListBody: {
+            /** @description Whether you may add pages. */
+            can_create: boolean;
+            /** @description In the order in which they were made. */
+            items: components["schemas"]["ListedPageBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            project: components["schemas"]["PageProjectBody"];
+        };
+        PageProjectBody: {
+            /**
+             * Format: date-time
+             * @description Set while the project is archived. Then its pages can only be read.
+             */
+            archived_at?: string;
+            id: string;
+            /** @example WEB */
+            identifier: string;
+            name: string;
         };
         PasswordChangeBody: {
             current_password: string;
@@ -5293,8 +5446,8 @@ export interface operations {
                 /** @description The workspace's part of the URL. */
                 slug: string;
                 /** @description What the text belongs to. For a work item it is the description. */
-                owner_type: "work_item";
-                /** @description The ID of the work item. */
+                owner_type: "work_item" | "page";
+                /** @description The ID of the work item or the page. */
                 owner_id: string;
             };
             cookie?: never;
@@ -5338,8 +5491,8 @@ export interface operations {
                 /** @description The workspace's part of the URL. */
                 slug: string;
                 /** @description What the text belongs to. For a work item it is the description. */
-                owner_type: "work_item";
-                /** @description The ID of the work item. */
+                owner_type: "work_item" | "page";
+                /** @description The ID of the work item or the page. */
                 owner_id: string;
             };
             cookie?: never;
@@ -5397,6 +5550,82 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "open-document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description What the text belongs to. For a work item it is the description. */
+                owner_type: "work_item" | "page";
+                /** @description The ID of the work item or the page. */
+                owner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenDocumentInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenDocumentBody"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7326,6 +7555,112 @@ export interface operations {
             };
         };
     };
+    "get-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePageInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "list-pictures": {
         parameters: {
             query?: {
@@ -8380,6 +8715,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOverviewBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-pages": {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePageInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Unprocessable Entity */

@@ -217,6 +217,35 @@ export const overviewQuery = (slug: string, project: string) =>
     },
   });
 
+/** Everything about the pages of a workspace, except their texts. */
+export const pagesKey = (slug: string) => ["workspaces", "pages", slug];
+
+/** The pages of a project, also of an archived one, in the order in which they were made. */
+export const pagesQuery = (slug: string, project: string) =>
+  infiniteQueryOptions({
+    queryKey: [...pagesKey(slug), "list", project],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/pages", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+export const pageQuery = (slug: string, page: string) =>
+  queryOptions({
+    queryKey: [...pagesKey(slug), "detail", page],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/pages/{page}", { params: { path: { slug, page } }, signal })).data!,
+  });
+
+/** The copy of a page's text for reading, which is there even when nobody can write. */
+export const pageTextQuery = (slug: string, page: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "documents", slug, "page", page],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}", { params: { path: { slug, owner_type: "page", owner_id: page } }, signal })).data!,
+  });
+
 /** Everything about the cycles of a workspace, or of one project. */
 export const cyclesKey = (slug: string, ...project: [] | [string]) => ["workspaces", "cycles", slug, ...project];
 

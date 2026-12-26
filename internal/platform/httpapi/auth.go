@@ -111,6 +111,23 @@ func RequireUser(api huma.API, cookie SessionCookie, authenticate Authenticate) 
 	return group
 }
 
+// RequireSession is RequireUser for a handler that is no operation of the API.
+func RequireSession(cookie SessionCookie, authenticate Authenticate, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(cookie.Name()); err == nil && c.Value != "" {
+			_, ok, err := authenticate(r.Context(), c.Value)
+			if err != nil {
+				panic(err) // the middleware logs it and answers 500
+			}
+			if ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+		NewProblem(http.StatusUnauthorized, CodeUnauthenticated, "Sign in to continue.").Write(w, r)
+	})
+}
+
 // RequireInstanceAdmin returns a group for managing the installation. authed is a group from
 // RequireUser. Everyone else gets 404, because they may not know that there is something (INV-1).
 func RequireInstanceAdmin(authed huma.API) huma.API {

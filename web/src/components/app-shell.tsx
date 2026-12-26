@@ -6,6 +6,7 @@ import {
   CubeIcon,
   DashboardSquare01Icon,
   Download01Icon,
+  File02Icon,
   Folder01Icon,
   Home01Icon,
   InboxIcon,
@@ -28,11 +29,11 @@ import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
 import { installationParts, type PaidParts, type WorkspacePages, workspacePages } from "../paid";
 import { can } from "../roles";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
-import { useSignOut } from "../session";
 import { initials, Picture } from "./avatar";
 import { WorkspaceLogo } from "./brand";
 import { Icon, type IconSvgElement } from "./icon";
 import { usePicture } from "./pictures";
+import { useSignOut } from "./sign-out";
 
 const accountMenuId = "account-menu";
 
@@ -49,11 +50,13 @@ type ShellProps = {
   parent?: ReactNode;
   /** Buttons at the right end of the header. */
   actions?: ReactNode;
+  /** Says something about the whole page, below the header. */
+  banner?: ReactNode;
   children: ReactNode;
 };
 
 /** The frame around every page of a workspace. Entries appear once their page exists. */
-export function AppShell({ user, workspace, title, section = "home", project, parent, actions, children }: ShellProps) {
+export function AppShell({ user, workspace, title, section = "home", project, parent, actions, banner, children }: ShellProps) {
   const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
   const parts = installationParts(instance, user);
   const pages = workspacePages(instance, user, workspace);
@@ -65,6 +68,7 @@ export function AppShell({ user, workspace, title, section = "home", project, pa
           {parts && <parts.InstallationNotice workspace={workspace} />}
           <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
           <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
+          {banner}
           <div className="flex min-h-0 flex-1">
             <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
             <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
@@ -328,7 +332,8 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
   const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
   // Every other page about a project belongs to its work items.
   const matches = useMatchRoute();
-  const inList = !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles" });
+  const inPages = matches({ to: "/$slug/projects/$project/pages" }) || matches({ to: "/$slug/pages/$page" });
+  const inList = !inPages && !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles" });
   if (projects.length === 0) return null;
   return (
     <div className="mt-3 flex flex-col gap-0.5">
@@ -358,6 +363,10 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
               <Link to="/$slug/projects/$project/cycles" params={{ slug: workspace.slug, project: project.identifier }} className={projectPage}>
                 <Icon icon={RefreshIcon} className="text-destructive" />
                 Cycles
+              </Link>
+              <Link to="/$slug/projects/$project/pages" params={{ slug: workspace.slug, project: project.identifier }} className={`${projectPage} ${inPages ? "bg-muted font-medium" : ""}`}>
+                <Icon icon={File02Icon} className="text-destructive" />
+                Pages
               </Link>
             </div>
           )}
@@ -464,32 +473,35 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
 }
 
 function AccountMenu({ user }: { user: User }) {
-  const signOut = useSignOut();
+  const signOut = useSignOut(user);
   return (
-    <div
-      id={accountMenuId}
-      popover="auto"
-      className="open:animate-menu inset-auto right-2 bottom-[92px] m-0 w-58 rounded-md border border-border bg-card p-1 text-foreground shadow-menu md:top-[120px] md:right-auto md:bottom-auto md:left-[60px]"
-    >
-      <div className="px-2 py-1.5">
-        <p className="truncate text-[13px] font-medium">{user.name}</p>
-        <p className="truncate text-[12px] text-muted-foreground">{user.email}</p>
-      </div>
-      <hr className="-mx-1 my-1 border-border" />
-      <button
-        type="button"
-        disabled={signOut.isPending}
-        onClick={() => signOut.mutate()}
-        className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[13px] text-destructive hover:bg-destructive-muted focus-visible:outline-offset-[-2px]"
+    <>
+      <div
+        id={accountMenuId}
+        popover="auto"
+        className="open:animate-menu inset-auto right-2 bottom-[92px] m-0 w-58 rounded-md border border-border bg-card p-1 text-foreground shadow-menu md:top-[120px] md:right-auto md:bottom-auto md:left-[60px]"
       >
-        <Icon icon={Logout01Icon} />
-        Log out
-      </button>
-      {signOut.isError && (
-        <p role="alert" className="px-2 py-1.5 text-[12px] text-destructive">
-          {signOut.error.message}
-        </p>
-      )}
-    </div>
+        <div className="px-2 py-1.5">
+          <p className="truncate text-[13px] font-medium">{user.name}</p>
+          <p className="truncate text-[12px] text-muted-foreground">{user.email}</p>
+        </div>
+        <hr className="-mx-1 my-1 border-border" />
+        <button
+          type="button"
+          disabled={signOut.isPending}
+          onClick={signOut.start}
+          className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[13px] text-destructive hover:bg-destructive-muted focus-visible:outline-offset-[-2px]"
+        >
+          <Icon icon={Logout01Icon} />
+          Log out
+        </button>
+        {signOut.error && (
+          <p role="alert" className="px-2 py-1.5 text-[12px] text-destructive">
+            {signOut.error.message}
+          </p>
+        )}
+      </div>
+      {signOut.question}
+    </>
   );
 }

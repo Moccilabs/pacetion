@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
-import { archiveKey, cyclesKey, inboxKey, overviewKey, workItemKey, workItemsKey } from "../api/queries";
+import { archiveKey, cyclesKey, inboxKey, overviewKey, pagesKey, workItemKey, workItemsKey } from "../api/queries";
 import type { components } from "../api/schema";
 
 /** Says that something changed, with names and IDs but without content (AD-5). */
@@ -36,12 +36,15 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "attachment":
       return { queries: [workItemKey(slug)] };
     case "document":
-      return { queries: [about("documents"), workItemKey(slug)] };
+      // A page says who has changed its text, and when.
+      return { queries: [about("documents"), workItemKey(slug), pagesKey(slug)] };
+    case "page":
+      return { queries: [pagesKey(slug)] };
     case "project_status":
       return { queries: [about("project", project), overviewKey(slug, project), workItemsKey(slug, project), workItemKey(slug), about("projects"), cyclesKey(slug, project)] };
     case "project":
       // Codes of work items start with the identifier of the project.
-      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug), cyclesKey(slug, project), inboxKey(slug)], route: true };
+      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug), cyclesKey(slug, project), inboxKey(slug), pagesKey(slug)], route: true };
     case "project_member":
       return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), cyclesKey(slug, project), inboxKey(slug)] };
     case "label":

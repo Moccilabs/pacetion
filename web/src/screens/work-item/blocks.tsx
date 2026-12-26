@@ -23,6 +23,8 @@ function runs(blocks: Block[]): Block[][] {
 
 const isListItem = ({ type }: Block) => type === "bulletListItem" || type === "numberedListItem" || type === "checkListItem";
 
+const inlineOf = ({ content }: Block): Inline[] => (Array.isArray(content) ? content : []);
+
 const list = "flex flex-col gap-2.5 leading-[21px] text-muted-foreground";
 const inside = "mt-2.5 flex flex-col gap-2.5";
 
@@ -48,7 +50,7 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
           {blocks.map((item) => (
             <li key={item.id}>
               <Checkbox
-                label={<Text content={item.content} />}
+                label={<Text content={inlineOf(item)} />}
                 checked={item.type === "checkListItem" && item.props.checked}
                 disabled
                 className="items-start! text-[14px]! *:first:mt-[2.5px] [&_input]:opacity-100!"
@@ -92,6 +94,33 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
           {children}
         </>
       );
+    case "table": {
+      const { headerRows, headerCols, rows } = block.content;
+      return (
+        <>
+          <div className="overflow-x-auto">
+            <table className="border-collapse text-left">
+              <tbody>
+                {rows.map(({ cells }, row) => (
+                  <tr key={row}>
+                    {cells.map(({ content, props: { colspan, rowspan } }, column) => {
+                      const isHeader = (headerRows && row === 0) || (headerCols && column === 0);
+                      const Cell = isHeader ? "th" : "td";
+                      return (
+                        <Cell key={column} colSpan={colspan} rowSpan={rowspan} className={`h-9 min-w-24 border border-border px-2.5 py-1.5 align-top ${isHeader ? "bg-muted font-semibold" : ""}`}>
+                          <Text content={content} />
+                        </Cell>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {children}
+        </>
+      );
+    }
     case "paragraph":
       return (
         <>
@@ -108,7 +137,7 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
 
 const listItem = (item: Block) => (
   <li key={item.id}>
-    <Text content={item.content} />
+    <Text content={inlineOf(item)} />
     {item.children.length > 0 && (
       <div className={inside}>
         <Blocks blocks={item.children} />

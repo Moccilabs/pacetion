@@ -718,7 +718,7 @@ func TestCommands(t *testing.T) {
 // E01-REQ-02: `serve` runs jobs by default and stops cleanly; `worker` runs them too.
 // E01-REQ-03: every command names all missing variables at once.
 func TestCommandsNameEveryMissingVariable(t *testing.T) {
-	app := []string{"PACETION_BASE_URL", "PACETION_SECRET_KEY", "PACETION_INTERNAL_SECRET", "PACETION_DATABASE_URL"}
+	app := []string{"PACETION_BASE_URL", "PACETION_SECRET_KEY", "PACETION_DATABASE_URL"}
 	for command, names := range map[string][]string{
 		"serve":                              app,
 		"worker":                             app,

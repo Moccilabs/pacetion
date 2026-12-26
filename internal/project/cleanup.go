@@ -116,6 +116,9 @@ func (s *Service) deleteExpired(ctx context.Context, tx pgx.Tx, workspaceID uuid
 	if left, err := s.items.DeleteSome(ctx, tx, workspaceID, p.ID); left || err != nil {
 		return true, err
 	}
+	if left, err := s.pages.DeletePages(ctx, tx, workspaceID, p.ID); left || err != nil {
+		return true, err
+	}
 	if left, err := event.ForgetProject(ctx, tx, p.ID); left || err != nil {
 		return true, err
 	}

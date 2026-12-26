@@ -147,6 +147,10 @@ SELECT id, name FROM projects WHERE workspace_id = @workspace_id AND id = ANY (s
 -- name: ListArchivedProjects :many
 SELECT id FROM projects WHERE workspace_id = @workspace_id AND archived_at IS NOT NULL;
 
+-- name: GetAnyProject :one
+-- Also an archived one.
+SELECT id, name, identifier, archived_at FROM projects WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: LockExpiredProject :one
 -- One that was archived long enough ago.
 SELECT * FROM projects WHERE workspace_id = @workspace_id AND archived_at <= now() - sqlc.arg(retention)::interval

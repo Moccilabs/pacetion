@@ -1,6 +1,7 @@
 # Only what the build needs. Everything else, including .env, stays out.
 *
 !cmd
+!collab
 !ee
 !internal
 !migrations
@@ -11,5 +12,6 @@
 !LICENSE
 **/node_modules
 **/*_test.go
+collab/dist
 web/dist/*
 !web/dist/.gitkeep

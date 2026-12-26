@@ -182,6 +182,9 @@ readme 'docker tag pacetion:local pacetion:previous'
 readme 'git pull' || fail "git pull"
 readme 'docker compose build' || fail "build"
 workspaces=$(echo "SELECT count(*) FROM workspaces" | sql)
+# The old version needs this secret. This one makes a secret by itself when .env has none.
+secret=$(sed -n 's/^PACETION_INTERNAL_SECRET=//p' .env)
+sed -i 's/^PACETION_INTERNAL_SECRET=.*/PACETION_INTERNAL_SECRET=/' .env
 readme 'docker compose run --rm migrate' || fail "the upgrade failed"
 [ "$(newest_backup)" != "$backup" ] || fail "no new backup"
 backup=$(newest_backup)
@@ -192,11 +195,20 @@ serves "the new version does not know the old session"
 [ "$(status workspaces/first)" = 200 ] || fail "the workspace is missing"
 [ "$(echo "SELECT count(*) FROM workspaces" | sql)" = "$workspaces" ] || fail "workspaces are missing"
 
+step "E10-REQ-15: the collab service has started without another step"
+[ "$(docker compose ps --format '{{.Health}}' collab)" = healthy ] || fail "the collab service does not work"
+made=$(docker compose exec -T app cat /run/pacetion/internal-secret)
+[ "${#made}" -ge 32 ] && [ "$made" != "$secret" ] || fail "no new secret"
+[ "$(docker compose exec -T app stat -c '%a %u' /run/pacetion/internal-secret)" = "600 10001" ] || fail "owner or mode of the secret"
+write_page "Written after the upgrade" || fail "nobody can write a page"
+[ "$(read_page)" = "Written after the upgrade" ] || fail "the page has another text"
+
 step "a start without pending migrations makes no backup and disconnects nobody"
 ls "$backups" >"$work/files"
 connections() { echo "SELECT pid FROM pg_stat_activity WHERE usename = 'pacetion_app' ORDER BY backend_start LIMIT 1" | sql; }
 connected=$(connections)
 readme 'docker compose run --rm migrate' || fail "migrate"
+[ "$(docker compose exec -T app cat /run/pacetion/internal-secret)" = "$made" ] || fail "made another secret"
 [ "$(connections)" = "$connected" ] || fail "the app was disconnected"
 ls "$backups" | diff "$work/files" - || fail "made a backup"
 
@@ -239,12 +251,14 @@ state >"$work/after"
 same "$work/before" "$work/after" "the installation is different from before the upgrade"
 readme 'docker compose up -d --wait' || fail "the old version does not start"
 serves "the old version does not work"
+[ "$(read_page)" = "Written after the upgrade" ] || fail "the page is missing"
 [ "$(create_workspace after-going-back)" = 201 ] || fail "the old version does not accept data"
 
 step "README.md and secrets"
 sort -u "$work/ran" | diff "$work/readme" - || fail "README.md has commands that this script does not run"
 docker compose logs --no-color >>"$work/output"
 for name in PACETION_SECRET_KEY PACETION_INTERNAL_SECRET PACETION_DB_OWNER_PASSWORD PACETION_DB_APP_PASSWORD; do
-  ! grep -qF "$(sed -n "s/^$name=//p" .env)" "$work/output" || fail "the output contains $name"
+  value=$(sed -n "s/^$name=//p" .env)
+  ! grep -qF "${value:-$made}" "$work/output" || fail "the output contains $name"
 done
 printf '\nAll upgrade checks passed.\n'
