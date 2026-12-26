@@ -17,6 +17,13 @@ const landed = (query: Query) => query.fetch().then(
 export const firstLoadsLanded = (queryClient: QueryClient, queryKey: QueryKey) => Promise.all(firstLoads(queryClient, queryKey).map(landed));
 
 /**
+ * Waits for the next pages of lists, as with "Load older entries". Loading a list again would stop
+ * them, as if nobody had asked.
+ */
+export const nextPagesLanded = (queryClient: QueryClient) =>
+  Promise.all(queryClient.getQueryCache().findAll({ fetchStatus: "fetching", predicate: ({ state }) => Boolean(state.fetchMeta?.fetchMore) }).map(landed));
+
+/**
  * Loads what the page shows again after a change. What is being loaded for the first time follows
  * once it is there. It is not stopped, because a route may be waiting for it.
  */
