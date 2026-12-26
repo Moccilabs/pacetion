@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -397,12 +396,7 @@ func TestStreamsOutliveTheTimeoutsOfTheServer(t *testing.T) {
 // E02-REQ-25: open pages do not keep the server from stopping.
 func TestServeStopsWithOpenStreams(t *testing.T) {
 	t.Parallel()
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := free.Addr().String()
-	free.Close()
+	address := freeAddress(t)
 	d := dbtest.New(t)
 	base := &url.URL{Scheme: "http", Host: address}
 	a, err := newApp(t.Context(), config.App{BaseURL: base, DatabaseURL: d.AppURL(), ListenAddr: address, SecretKey: secretKey}, slog.New(slog.DiscardHandler), false)

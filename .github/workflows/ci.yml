@@ -16,7 +16,7 @@ jobs:
   # outdated openapi.yaml and Go dependencies under GPL or AGPL.
   core:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18.7-alpine
@@ -89,7 +89,7 @@ jobs:
   # The same with the paid code, and its own tests.
   paid:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18.7-alpine

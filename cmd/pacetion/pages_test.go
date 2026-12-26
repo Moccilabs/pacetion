@@ -104,6 +104,21 @@ func startPages(t *testing.T, options ...func(*config.App)) (team, *collabServic
 	return tm, c
 }
 
+// freeAddress returns an address where nobody listens. It is below the ports that the system gives to
+// others who ask for any, because one of them would sooner or later get the same.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	for range 100 {
+		address := fmt.Sprintf("127.0.0.1:%d", 20_000+rand.IntN(12_000))
+		if listener, err := net.Listen("tcp", address); err == nil {
+			_ = listener.Close()
+			return address
+		}
+	}
+	t.Fatal("no port is free")
+	return ""
+}
+
 // startCollab returns a team with the collab service, for whatever changes a text.
 func startCollab(t *testing.T, options ...func(*config.App)) (team, *collabService) {
 	t.Helper()
@@ -111,12 +126,7 @@ func startCollab(t *testing.T, options ...func(*config.App)) (team, *collabServi
 		t.Fatal("the collab service is not built. Run `make collab` first")
 	}
 	// The app has to know the address before there is anything.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &collabService{t: t, address: listener.Addr().String(), log: &syncBuffer{}}
-	_ = listener.Close()
+	c := &collabService{t: t, address: freeAddress(t), log: &syncBuffer{}}
 	tm := startTeam(t, append(options, func(cfg *config.App) {
 		cfg.CollabURL, cfg.InternalSecret = &url.URL{Scheme: "http", Host: c.address}, secretKey
 	})...)

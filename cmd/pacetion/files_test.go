@@ -472,12 +472,7 @@ func TestLargeFilesNeedLittleMemory(t *testing.T) {
 // E08-REQ-06: without S3, only files do not work.
 func TestS3Away(t *testing.T) {
 	t.Parallel()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := l.Addr().String()
-	_ = l.Close() // nobody listens there now
+	address := freeAddress(t)
 	tm := startTeam(t, func(cfg *config.App) {
 		cfg.S3 = &config.S3{Endpoint: &url.URL{Scheme: "http", Host: address}, Region: "us-east-1", Bucket: "files", AccessKey: "a", SecretKey: "secret"}
 	})

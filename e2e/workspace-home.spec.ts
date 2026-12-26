@@ -95,7 +95,7 @@ test("every number agrees with its list, for two people who see different projec
     const { id } = (await (await other.request.get("/api/v1/me")).json()) as { id: string };
     return { page: other, id };
   };
-  const me = (await (await page.request.get("/api/v1/me")).json()) as { id: string };
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { id: string; timezone: string };
   const people = {
     rafi: { page, id: me.id },
     jon: await join("Jon Dimas", jon),
@@ -110,10 +110,13 @@ test("every number agrees with its list, for two people who see different projec
   const colors = { Design: "chart-5", Frontend: "chart-1", Analytics: "chart-2", Bug: "destructive", Integrations: "chart-3", Docs: "chart-2" };
   for (const [name, color] of Object.entries(colors)) await page.request.post(`${api}/labels`, { data: { name, color, group: "area", description: "" } });
   const labels = await idsOf(page, "/labels?limit=100");
+  const later = (from: string, days: number) => new Date(Date.parse(from) + days * 86_400_000).toISOString().slice(0, 10);
   const { today } = await read<{ today: string }>(page, "/projects/WEB/cycles");
-  const day = (n: number) => new Date(Date.parse(today) + n * 86_400_000).toISOString().slice(0, 10);
+  // What is overdue depends on the day where Rafi is. In the evening that is another one than in the workspace.
+  const todayOfRafi = new Intl.DateTimeFormat("en-CA", { timeZone: me.timezone || "UTC" }).format(new Date());
+  const day = (n: number) => later(todayOfRafi, n);
   const statuses = { WEB: await idsOf(page, "/projects/WEB/statuses"), HIR: await idsOf(page, "/projects/HIR/statuses") };
-  const cycle = await send<{ id: string }>(page, "post", `${api}/projects/WEB/cycles`, { name: "Sprint 14", starts_on: day(-7), ends_on: day(6) });
+  const cycle = await send<{ id: string }>(page, "post", `${api}/projects/WEB/cycles`, { name: "Sprint 14", starts_on: later(today, -7), ends_on: later(today, 6) });
 
   type Who = keyof typeof people;
   const create = (project: keyof typeof statuses, title: string, by: Who, assignee: Who | undefined, status: string, more: object = {}) =>
