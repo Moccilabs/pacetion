@@ -133,7 +133,6 @@ describe("home", () => {
         latest("3", { type: "work_item.updated", changes: [{ field: "status", from: ["Backlog"], to: ["Completed"] }], completed: true }),
         latest("4", { type: "work_item.updated", changes: [{ field: "due_date", from: [], to: ["2026-12-28"] }] }),
         latest("5", { type: "work_item.linked", other: item }),
-        latest("8", { type: "work_item.updated", actor: undefined, integration: "github", changes: [{ field: "status", from: ["In review"], to: ["Completed"] }], completed: true }),
         latest("6", { type: "work_item.renumbered" }),
         latest("7", {}),
       ],
@@ -148,7 +147,6 @@ describe("home", () => {
         "Jon Dimas completed WEB-1 Fix the header",
         "Jon Dimas set the due date of WEB-1 Fix the header to 28 Dec 2026",
         "Jon Dimas linked WEB-1 Fix the header to WEB-2 Soon",
-        "GitHub completed WEB-1 Fix the header",
       ]),
     );
     await press("Mentions");
@@ -157,6 +155,13 @@ describe("home", () => {
     expect((await screen.findByRole("tab", { name: "Activity" })).getAttribute("aria-selected")).toBe("true");
     expect(await screen.findByText("@Rafi Pratama have a look")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Mentions", pressed: true })).toBeTruthy();
+  });
+
+  test("the latest activity names the service that did something", async () => {
+    const { actor: _, ...byGitHub } = latest("1", { type: "work_item.updated", integration: "github", changes: [{ field: "status", from: ["In review"], to: ["Completed"] }], completed: true });
+    fakeServer({ ...busy(), latest: [byGitHub] });
+    open("/acme/your-work?tab=activity");
+    expect(await screen.findByText(/^GitHub completed/)).toBeTruthy();
   });
 
   test("an assignment to somebody with the same name is not one to oneself", async () => {
