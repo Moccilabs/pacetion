@@ -126,6 +126,7 @@ readme 'docker tag pacetion:local pacetion:previous'
 readme 'git pull' || fail "git pull"
 readme 'docker compose build' || fail "build"
 [ "$(status me)" = 200 ] || fail "the app stopped during the build"
+: >"$work/writes" # it may be read before the writer has started
 (
   n=0
   while [ ! -e "$work/stop" ]; do
