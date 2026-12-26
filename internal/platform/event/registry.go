@@ -121,6 +121,9 @@ var accountKinds = map[AccountType]Kind{
 	PasswordRefused:   {Audited: true, Fields: signInFields},
 	SessionsEnded:     {Audited: true, Fields: "reason count"},
 	IdentityConnected: {Audited: true, Fields: "method"},
+	AccountClosed:     {Audited: true, Fields: "reason"},
+	AccountReopened:   {Audited: true},
+	EmailChanged:      {Audited: true, Fields: "email"},
 }
 
 // Kinds returns the whole registry, by the name of the type.

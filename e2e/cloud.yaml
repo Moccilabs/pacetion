@@ -1,0 +1,31 @@
+# An installation in cloud mode, and a server that acts as Clerk. e2e/run.sh builds that from
+# cmd/fake-clerk. docs/cloud.md says where the values come from for a real one.
+services:
+  app:
+    environment:
+      PACETION_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuY2xvdWQuZXhhbXBsZSQ= # clerk.cloud.example$
+      PACETION_CLERK_SECRET_KEY: sk_test_fake
+      PACETION_CLERK_WEBHOOK_SECRET: whsec_ZmFrZSBjbGVyayB3ZWJob29rIHNlY3JldA==
+      PACETION_CLERK_API_URL: https://clerk.cloud.example
+      SSL_CERT_FILE: /certificates/cloud.pem
+    volumes:
+      - ${E2E_CERTIFICATES}/cloud.pem:/certificates/cloud.pem:ro
+  clerk:
+    image: ${PACETION_IMAGE}
+    dns: 127.0.0.1
+    user: root
+    entrypoint: /opt/tools/fake-clerk
+    command: []
+    environment:
+      FAKE_CLERK_ISSUER: https://clerk.cloud.example
+      FAKE_CLERK_CERTIFICATE: /certificates/cloud.pem
+      FAKE_CLERK_KEY: /certificates/cloud.key
+      FAKE_CLERK_WEBHOOK_URL: http://app:8080/api/v1/auth/clerk/reports
+    volumes:
+      - ${E2E_TOOLS}:/opt/tools:ro
+      - ${E2E_CERTIFICATES}:/certificates:ro
+    ports:
+      - "127.0.0.1:0:443"
+    networks:
+      default:
+        aliases: [clerk.cloud.example]

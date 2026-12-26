@@ -3,6 +3,7 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,9 +33,21 @@ var (
 	ErrTooLarge = errors.New("the answer is too large")
 )
 
-// Client loads documents over https.
+// Client sends requests over https.
 type Client struct {
 	http *http.Client
+	// plain also allows http. Only NewTrusted sets it.
+	plain bool
+}
+
+// NewTrusted returns a client for an address that whoever runs the server has configured, and nobody
+// can type in. It may be in a private network, and use http.
+func NewTrusted() *Client {
+	return &Client{plain: true, http: &http.Client{
+		Timeout:       timeout,
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // New returns a client that also reaches the private addresses in allowed. roots is nil except in
@@ -76,35 +89,63 @@ func New(allowed []netip.Prefix, roots *x509.CertPool) *Client {
 // Get returns the document at the address, up to maxBytes. The error does not repeat the address,
 // which can contain a secret.
 func (c *Client) Get(ctx context.Context, address string, maxBytes int64) ([]byte, error) {
-	u, err := url.Parse(address)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, ErrNotHTTPS
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	response, err := c.Do(ctx, Request{Method: http.MethodGet, Address: address, MaxBytes: maxBytes})
 	if err != nil {
-		return nil, ErrNotHTTPS
+		return nil, err
+	}
+	if response.Status != http.StatusOK {
+		return nil, fmt.Errorf("the server answered with status %d", response.Status)
+	}
+	return response.Body, nil
+}
+
+// Request is one to another service.
+type Request struct {
+	Method, Address string
+	Header          http.Header
+	Body            []byte
+	// MaxBytes is how long the answer may be.
+	MaxBytes int64
+}
+
+// Response is the answer, whatever its status is.
+type Response struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// Do sends a request. The error repeats neither the address nor a header: both can contain a secret.
+func (c *Client) Do(ctx context.Context, r Request) (Response, error) {
+	u, err := url.Parse(r.Address)
+	if err != nil || u.Host == "" || u.Scheme != "https" && (!c.plain || u.Scheme != "http") {
+		return Response{}, ErrNotHTTPS
+	}
+	request, err := http.NewRequestWithContext(ctx, r.Method, u.String(), bytes.NewReader(r.Body))
+	if err != nil {
+		return Response{}, ErrNotHTTPS
+	}
+	if r.Header != nil {
+		request.Header = r.Header.Clone()
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
 		if errors.Is(err, ssrf.ErrProhibitedIP) {
-			return nil, ErrPrivate
+			return Response{}, ErrPrivate
 		}
 		var wrapped *url.Error
 		if errors.As(err, &wrapped) {
 			err = wrapped.Err
 		}
-		return nil, err
+		return Response{}, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the server answered with status %d", response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, r.MaxBytes+1))
 	if err != nil {
-		return nil, err
+		return Response{}, err
 	}
-	if int64(len(body)) > maxBytes {
-		return nil, ErrTooLarge
+	if int64(len(body)) > r.MaxBytes {
+		return Response{}, ErrTooLarge
 	}
-	return body, nil
+	return Response{Status: response.StatusCode, Header: response.Header, Body: body}, nil
 }

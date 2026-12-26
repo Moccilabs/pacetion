@@ -54,6 +54,8 @@ type paidParts interface {
 	entitlement.Source
 	// Features lists what of this is on in this installation, for GET /instance.
 	Features(ctx context.Context) ([]string, error)
+	// HasLicense tells whether somebody has installed a license key, whatever it is worth now.
+	HasLicense(ctx context.Context) (bool, error)
 	// Forget is called when the license may have changed.
 	Forget()
 	// SignIn proves who people are instead of a password.

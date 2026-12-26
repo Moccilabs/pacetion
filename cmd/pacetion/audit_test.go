@@ -258,7 +258,7 @@ func TestAuditLogHasEveryKind(t *testing.T) {
 		"Maya | account.session_ended | Maya | reason: <nil> > signed_out; count: <nil> > 1")
 
 	for name, kind := range event.Kinds() {
-		if kind.Audited && !seen[name] {
+		if kind.Audited && !seen[name] && !slices.Contains(onlyInCloud, name) {
 			t.Errorf("this test does not cause %s", name)
 		}
 		if !kind.Audited && seen[name] {
@@ -916,5 +916,40 @@ func TestParallelAudit(t *testing.T) {
 	}
 	if n := tm.count(t, "SELECT count FROM audit_failures"); n != 3 {
 		t.Errorf("counted %d failures, want 3", n)
+	}
+}
+
+// onlyInCloud are the events that TestAuditLogInTheCloud causes.
+var onlyInCloud = []string{string(event.AccountClosed), string(event.AccountReopened), string(event.EmailChanged)}
+
+// E17-REQ-04: an installation in the cloud takes no license, so the test itself starts the recording.
+func TestAuditLogInTheCloud(t *testing.T) {
+	t.Parallel()
+	i := startCloud(t)
+	maya, id := i.signUp(t, "maya@acme.com")
+	maya.post("/api/v1/workspaces", object{"name": "Acme", "slug": "acme"}).want(t, http.StatusCreated, "")
+	i.workChecked(t)
+	i.exec(t, "INSERT INTO audit_recording DEFAULT VALUES")
+
+	person := i.clerk.Get(id)
+	change := func(kind string) {
+		t.Helper()
+		i.clerk.Save(person)
+		i.report(t, kind, id).want(t, http.StatusNoContent, "")
+		i.waitUntil(t, waiting, 0)
+	}
+	person.Email = "new@acme.com"
+	change("user.updated")
+	person.Banned = true
+	change("user.updated")
+	person.Banned = false
+	change("user.updated")
+	i.exchange(maya, i.token(id)).want(t, http.StatusOK, "")
+
+	got := i.text(t, `SELECT string_agg(concat_ws(' ', event, coalesce(nullif(actor_name, ''), 'Pacetion'), subject_name, changes::text), E'\n' ORDER BY id) FROM audit_entries`)
+	for _, name := range append([]string{"account.session_ended", "account.signed_in"}, onlyInCloud...) {
+		if !strings.Contains(got, name+" ") {
+			t.Errorf("no %s in\n%s", name, got)
+		}
 	}
 }

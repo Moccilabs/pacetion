@@ -62,7 +62,7 @@ type listProjectMembersInput struct {
 type projectMemberBody struct {
 	UserID uuid.UUID `json:"user_id"`
 	Name   string    `json:"name"`
-	Email  string    `json:"email"`
+	Email  string    `json:"email" doc:"Empty when the account is closed. That only happens in the cloud."`
 	Role   string    `json:"role" enum:"owner,admin,member,guest" doc:"The role in the workspace."`
 	IsLead bool      `json:"is_lead"`
 }

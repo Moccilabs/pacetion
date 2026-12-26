@@ -126,6 +126,9 @@ func (s *Service) transferOwnership(ctx context.Context, actor authz.Actor, user
 		if err != nil {
 			return err
 		}
+		if err := s.requireOpen(ctx, tx, userID); err != nil {
+			return err
+		}
 		if err := s.expireInvites(ctx, tx, q, actor, lostRoles(actor.WorkspaceID, actor.Role, authz.Admin)); err != nil {
 			return err
 		}

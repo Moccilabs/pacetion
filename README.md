@@ -276,6 +276,7 @@ The background jobs delete demos one after the other, so visitors do not notice 
 | `PACETION_S3_BUCKET`, `PACETION_S3_ACCESS_KEY`, `PACETION_S3_SECRET_KEY` | app, worker | Required with `PACETION_S3_ENDPOINT` |
 | `PACETION_S3_REGION` | app, worker | Optional, default `us-east-1` |
 | `PACETION_ALLOWED_PRIVATE_ADDRESSES` | app, worker | Optional: addresses in your own network that Pacetion may load the metadata of an identity provider from, for example `10.0.0.5,192.168.1.0/24` |
+| `PACETION_CLERK_PUBLISHABLE_KEY`, `PACETION_CLERK_SECRET_KEY`, `PACETION_CLERK_WEBHOOK_SECRET` | app, worker | Only for offering Pacetion as a service, where [Clerk signs people in](docs/cloud.md). Without them, Pacetion never contacts Clerk |
 | `PACETION_DEMO` | app, worker | Optional, default `false`: `true` makes this installation a [public demo](#public-demo) |
 | `PACETION_DEMO_PER_ADDRESS`, `PACETION_DEMO_MAX_ACTIVE` | app | Optional, default 10 and 300: how many demos one address can open within an hour, and how many there are at once |
 | `PACETION_TRUSTED_PROXIES` | app | Optional: the addresses of the reverse proxy in front of a public demo, for example `172.16.0.0/12`. Only they are believed when they say who the visitor is |
@@ -325,7 +326,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except those of the five commands below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, and a fourth one is a public demo. Needs `openssl` |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
@@ -348,6 +349,7 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 | `cmd/loadtest` | The people of the [load test](#load-test) |
 | `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to addresses that a user has entered (`outbound`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
+| `internal/identity/clerk` | [Cloud mode](docs/cloud.md): proofs and reports of Clerk, what is turned off. `cmd/fake-clerk` takes the place of Clerk in the tests |
 | `internal/demo` | The [public demo](#public-demo): examples, limits, what is turned off, deletion |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |

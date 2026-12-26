@@ -21,6 +21,7 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/identity/clerk"
 	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
@@ -382,6 +383,12 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 	if i.app.demo != nil {
 		cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
 		if err := demo.AddJobs(cfg, func() *demo.Service { return i.app.demo }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if i.app.cloud != nil {
+		cfg.Queues[clerk.Queue] = river.QueueConfig{MaxWorkers: clerk.QueueWorkers}
+		if err := i.app.cloud.AddJobs(cfg, func() *identity.Service { return i.app.identity }); err != nil {
 			t.Fatal(err)
 		}
 	}

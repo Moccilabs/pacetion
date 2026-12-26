@@ -51,6 +51,13 @@ const (
 	SessionsEnded AccountType = "account.session_ended"
 	// IdentityConnected means that a provider can sign the account in from now on.
 	IdentityConnected AccountType = "account.identity_connected"
+	// AccountClosed says with reason whether the person was deleted or banned at the provider that has
+	// the last word about accounts. Their sessions have ended, and their work stays.
+	AccountClosed AccountType = "account.closed"
+	// AccountReopened means that the person is not banned any more.
+	AccountReopened AccountType = "account.reopened"
+	// EmailChanged means that the provider has confirmed another address.
+	EmailChanged AccountType = "account.email_changed"
 )
 
 // AccountEvent is something that happened to an account.

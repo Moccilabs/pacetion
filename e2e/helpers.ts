@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
+import { type AddressInfo, connect } from "node:net";
+import { createServer as createTLSServer } from "node:tls";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 export const password = "correct horse battery";
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
 
-/** Runs docker compose for the installation under test. */
+/** Runs docker compose for the installation under test. In a full run, the log of the app has several megabytes. */
 export const compose = (...args: string[]) => composeWith("", ...args);
-export const composeWith = (input: string, ...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8", input });
+export const composeWith = (input: string, ...args: string[]) => execFileSync("docker", ["compose", ...args], { cwd: "..", encoding: "utf8", input, maxBuffer: 64 << 20 });
 
 /** The same for the other installations. e2e/run.sh starts them like this. */
 const other =
@@ -22,8 +24,23 @@ const other =
 export const seller = other("seller", { COMPOSE_FILE: `${process.env.COMPOSE_FILE}:e2e/sales.yaml` });
 /** It has an https address, which SAML needs. */
 export const sso = other("sso", { PACETION_BASE_URL: "https://pacetion.example" });
+/** It is in cloud mode. */
+export const cloud = other("cloud", { COMPOSE_FILE: `${process.env.COMPOSE_FILE}:e2e/cloud.yaml`, PACETION_BASE_URL: "https://cloud.example" });
 /** It gives every visitor a workspace of their own. */
 export const demo = other("demo", {});
+
+/** Puts https in front of an installation, like the proxy of a real one. `address` is what `docker compose port` says. */
+export async function listenWithTLS(certificate: { key: string | Buffer; cert: string | Buffer }, address: string) {
+  const [host, port] = address.split(":");
+  const proxy = createTLSServer(certificate, (socket) => {
+    const upstream = connect(Number(port), host);
+    socket.pipe(upstream).pipe(socket);
+    socket.on("error", () => upstream.destroy());
+    upstream.on("error", () => socket.destroy());
+  });
+  await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+  return { port: (proxy.address() as AddressInfo).port, close: () => proxy.close() };
+}
 
 /** Changes what no user can, such as the time. */
 export const sql = (statements: string) => composeWith(statements, "exec", "-T", "postgres", "psql", "-U", "pacetion_owner", "-d", "pacetion", "-v", "ON_ERROR_STOP=1", "-At");

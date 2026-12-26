@@ -13,7 +13,7 @@ var labels = map[string]string{
 	"identifier": "Identifier", "lead_id": "Lead", "visibility": "Visibility", "role": "Role", "expires_at": "Valid until",
 	"key": "License key", "valid_until": "Valid until", "features": "Features",
 	"metadata": "Metadata", "metadata_url": "Metadata URL", "id_attribute": "ID attribute", "session_hours": "Session length",
-	"enabled": "Continue with SSO", "required": "Require SSO", "password": "Password",
+	"enabled": "Continue with SSO", "required": "Require SSO", "password": "Password", "email": "Email",
 }
 
 // words has the values that are names for programs, by field.
@@ -22,10 +22,11 @@ var words = map[string]map[string]string{
 	"visibility": {"workspace": "Workspace", "private": "Private"},
 	"week_start": {"monday": "Monday", "sunday": "Sunday", "saturday": "Saturday"},
 	"features":   {"saml": "SAML", "audit_log": "Audit log"},
-	"method":     {"password": "With a password", "saml": "With SSO", "reset_link": "With a reset link"},
+	"method":     {"password": "With a password", "saml": "With SSO", "clerk": "With Clerk", "reset_link": "With a reset link"},
 	"reason": {
 		"wrong_password": "Wrong password", "sso_required": "SSO is required", "other_identity": "Another SSO identity is connected",
 		"signed_out": "Signed out", "revoked": "Signed out from another session", "new_password": "Password changed",
+		"account_closed": "The account was closed", "deleted": "The account was deleted", "banned": "The account was banned",
 	},
 	"failure": {"disk_full": "The server has no space left", "internal": "Something went wrong"},
 }

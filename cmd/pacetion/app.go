@@ -19,6 +19,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/identity/clerk"
 	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/planning"
@@ -69,8 +70,9 @@ type app struct {
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
 	live       *live.Hub
-	paid       paidParts     // nil without the code in ee/
-	demo       *demo.Service // nil unless this is a public demo
+	paid       paidParts      // nil without the code in ee/
+	demo       *demo.Service  // nil unless this is a public demo
+	cloud      *clerk.Service // nil unless this is the cloud
 	withWorker bool
 	softStop   time.Duration // shutdownTimeout, and less in tests
 
@@ -112,6 +114,9 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.files, err = a.newStore(); err != nil {
 		return nil, err
 	}
+	if cfg.Cloud != nil {
+		a.cloud = clerk.New(clerk.Options{DB: a.db, Config: *cfg.Cloud, BaseURL: cfg.BaseURL, Jobs: func() *river.Client[pgx.Tx] { return a.jobs }, Log: log})
+	}
 	links, resetLinks, inboxLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL), notify.NewLinks(signer, cfg.BaseURL)
 	if a.jobs, err = a.newJobClient(links, resetLinks, inboxLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
@@ -137,6 +142,11 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	})
 	if cfg.Demo != nil {
 		if a.demo, err = a.newDemo(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if a.cloud != nil {
+		if err := a.checkCloud(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -190,8 +200,12 @@ func (i importedItems) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor,
 	return i.service.Import(ctx, tx, actor, projectID, importID, created)
 }
 
-// passwordRule knows the provider that can be used instead of a password, which only ee/ has.
+// passwordRule knows the provider that can be used instead of a password. That is Clerk in the cloud,
+// and only ee/ has another one.
 func (a *app) passwordRule() *identity.PasswordRule {
+	if a.cloud != nil {
+		return identity.NewPasswordRule(workspace.Directory{}, a.cloud)
+	}
 	if a.paid == nil {
 		return identity.NewPasswordRule(workspace.Directory{}, nil)
 	}
@@ -243,10 +257,18 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 			return nil, err
 		}
 	}
+	if a.cloud != nil {
+		if err := a.cloud.AddJobs(cfg, func() *identity.Service { return a.identity }); err != nil {
+			return nil, err
+		}
+	}
 	if a.withWorker {
 		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}}
 		if a.cfg.Demo != nil {
 			cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
+		}
+		if a.cloud != nil {
+			cfg.Queues[clerk.Queue] = river.QueueConfig{MaxWorkers: clerk.QueueWorkers}
 		}
 	} else {
 		cfg.PeriodicJobs = nil
@@ -263,12 +285,18 @@ func (a *app) register(api huma.API) {
 	if a.demo != nil {
 		api = demo.Restrict(api)
 	}
+	if a.cloud != nil {
+		api = httpapi.Restrict(api, clerk.Operations, httpapi.NotFound())
+	}
 	authed := httpapi.RequireUser(api, cookie, a.identity.Authenticate)
 	a.registerInstance(api)
 	// Without the mode, these addresses do not exist. The description of the API has them anyway: it
 	// is made without a database, and says when they are there.
 	if a.demo != nil || a.db == nil {
 		a.demo.Register(api, authed, cookie, a.identity.Authenticate)
+	}
+	if a.cloud != nil || a.db == nil {
+		a.cloud.Register(api, cookie, a.identity)
 	}
 	a.identity.Register(api, authed, cookie)
 	a.workspaces.Register(api, authed)
@@ -304,6 +332,12 @@ type instanceBody struct {
 	Features      []string `json:"features" nullable:"false" doc:"Optional features that are on. Clients ignore names they do not know."`
 	SetupRequired bool     `json:"setup_required" doc:"Whether the first account still has to be created."`
 	MaxFileBytes  int64    `json:"max_file_bytes" example:"52428800" doc:"The size of the largest file that people can attach."`
+	// Clerk is how the web app recognizes the cloud.
+	Clerk *clerkBody `json:"clerk,omitempty" doc:"Only in the cloud, where people sign up and sign in with Clerk."`
+}
+
+type clerkBody struct {
+	PublishableKey string `json:"publishable_key" doc:"Names the application at Clerk. It is not a secret."`
 }
 
 func (a *app) registerInstance(api huma.API) {
@@ -335,23 +369,32 @@ func (a *app) registerInstance(api huma.API) {
 			}
 			features = append(features, paid...)
 		}
-		return &instanceOutput{Body: instanceBody{
+		out := &instanceOutput{Body: instanceBody{
 			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired, MaxFileBytes: a.cfg.MaxFileBytes,
-		}}, nil
+		}}
+		if a.cloud != nil {
+			out.Body.SetupRequired = false // whoever comes first is nobody special
+			out.Body.Clerk = &clerkBody{PublishableKey: a.cfg.Cloud.PublishableKey}
+		}
+		return out, nil
 	})
 }
 
 func (a *app) handler() http.Handler {
+	policy := "" // no other server
+	if a.cloud != nil {
+		policy = clerk.ContentPolicy(*a.cfg.Cloud)
+	}
 	return httpapi.NewHandler(httpapi.Options{
 		BaseURL: a.cfg.BaseURL, Log: a.log, Healthy: a.db.Ping,
-		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Register: a.register,
+		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Policy: policy, Register: a.register,
 	})
 }
 
 // serve answers HTTP requests until ctx ends, then lets running requests and jobs finish.
 func (a *app) serve(ctx context.Context) error {
 	var token string
-	if a.demo == nil {
+	if a.demo == nil && a.cloud == nil {
 		var err error
 		if token, err = a.identity.IssueSetupToken(ctx); err != nil {
 			return err

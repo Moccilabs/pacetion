@@ -20,7 +20,8 @@ INSERT INTO users (id, name, email, password_hash, is_instance_admin)
 VALUES (@id, @name, @email, @password_hash, @is_instance_admin);
 
 -- name: GetUser :one
-SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id, (password_hash <> '')::boolean AS has_password
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id, (password_hash <> '')::boolean AS has_password,
+       (closed_at IS NOT NULL)::boolean AS closed
 FROM users WHERE id = @id;
 
 -- name: UpdateUser :execrows
@@ -56,7 +57,8 @@ SELECT id, email FROM users WHERE email = ANY (sqlc.arg(emails)::text[]);
 SELECT id, name FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
 
 -- name: ListAccounts :many
-SELECT id, name, email FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
+-- A closed account has no address any more.
+SELECT id, name, (CASE WHEN closed_at IS NULL THEN email ELSE '' END)::text AS email FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
 
 -- name: ListInstanceAdmins :many
 SELECT id, email FROM users WHERE is_instance_admin ORDER BY id;
@@ -65,8 +67,8 @@ SELECT id, email FROM users WHERE is_instance_admin ORDER BY id;
 SELECT id, password_hash FROM users WHERE email = @email;
 
 -- name: CreateSession :exec
-INSERT INTO sessions (id, user_id, token_hash, user_agent, provider, expires_at)
-VALUES (@id, @user_id, @token_hash, @user_agent, @provider, now() + sqlc.arg(lifetime)::interval);
+INSERT INTO sessions (id, user_id, token_hash, user_agent, provider, provider_session, expires_at)
+VALUES (@id, @user_id, @token_hash, @user_agent, @provider, @provider_session, now() + sqlc.arg(lifetime)::interval);
 
 -- name: GetSessionUser :one
 SELECT u.id, u.is_instance_admin, s.id AS session_id,
@@ -96,11 +98,23 @@ WHERE user_id = @user_id AND expires_at > now()
 ORDER BY id = sqlc.arg(current)::uuid DESC, id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
--- name: DeleteSession :execrows
-DELETE FROM sessions WHERE id = @id AND user_id = @user_id;
+-- name: DeleteSession :many
+-- Also ends the others that came from the same session at the provider: it is one browser.
+DELETE FROM sessions s USING sessions chosen
+WHERE chosen.id = @id AND chosen.user_id = @user_id AND s.user_id = chosen.user_id
+  AND (s.id = chosen.id OR s.provider_session <> '' AND (s.provider, s.provider_session) = (chosen.provider, chosen.provider_session))
+RETURNING s.provider_session;
 
--- name: DeleteOtherSessions :execrows
-DELETE FROM sessions WHERE user_id = @user_id AND id <> sqlc.arg(kept)::uuid;
+-- name: DeleteSessionsFrom :exec
+-- Somebody who signs in again with the same session at the provider has lost the cookie of the old one.
+DELETE FROM sessions WHERE user_id = @user_id AND provider = @provider AND provider_session = @provider_session;
+
+-- name: DeleteOtherSessions :many
+-- The kept one can have come from the same session at the provider as another one. That goes on.
+DELETE FROM sessions s WHERE s.user_id = @user_id AND s.id <> sqlc.arg(kept)::uuid
+RETURNING (CASE WHEN EXISTS (
+    SELECT FROM sessions k WHERE k.id = sqlc.arg(kept)::uuid AND k.provider = s.provider AND k.provider_session = s.provider_session
+) THEN '' ELSE s.provider_session END)::text AS provider_session;
 
 -- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= now();
@@ -221,3 +235,71 @@ DELETE FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
 
 -- name: HasUsersOutside :one
 SELECT EXISTS (SELECT FROM users WHERE right(email, char_length(sqlc.arg(ending)::text)) <> sqlc.arg(ending)::text);
+
+-- name: LockIdentity :exec
+-- Whatever happens to one identity of an OpenProvider happens one after the other, also while there is
+-- no account for it yet.
+SELECT pg_advisory_xact_lock(hashtext('pacetion.identity'), hashtext(sqlc.arg(issuer)::text || ' ' || sqlc.arg(subject)::text));
+
+-- name: GetIdentityAccount :one
+-- FOR SHARE lets several browsers sign in at once, but not while the account is closed or signed out.
+SELECT u.id, (u.closed_at IS NOT NULL)::boolean AS closed
+FROM external_identities e JOIN users u ON u.id = e.user_id
+WHERE e.issuer = @issuer AND e.subject = @subject
+FOR SHARE OF u;
+
+-- name: LockAccount :exec
+-- For whoever ends sessions: nobody signs in to the account in the meantime.
+SELECT FROM users WHERE id = @id FOR NO KEY UPDATE;
+
+-- name: LockIdentityAccount :one
+SELECT u.id, u.email, (u.closed_at IS NOT NULL)::boolean AS closed
+FROM external_identities e JOIN users u ON u.id = e.user_id
+WHERE e.issuer = @issuer AND e.subject = @subject
+FOR NO KEY UPDATE OF u;
+
+-- name: SaveEndedProviderSessions :many
+-- Returns those that nobody has ended before.
+INSERT INTO ended_provider_sessions (provider, session)
+SELECT DISTINCT sqlc.arg(provider)::text, unnest(sqlc.arg(sessions)::text[]) ON CONFLICT DO NOTHING
+RETURNING session;
+
+-- name: HasEndedProviderSession :one
+SELECT EXISTS (SELECT FROM ended_provider_sessions WHERE provider = @provider AND session = @session);
+
+-- name: DeleteOldEndedProviderSessions :execrows
+DELETE FROM ended_provider_sessions WHERE ended_at <= now() - sqlc.arg(age)::interval;
+
+-- name: HasOpenAccount :one
+SELECT EXISTS (SELECT FROM users WHERE id = ANY(@ids::uuid[]) AND closed_at IS NULL);
+
+-- name: CloseUser :exec
+UPDATE users SET closed_at = coalesce(closed_at, now()), updated_at = now() WHERE id = @id;
+
+-- name: ReopenUser :exec
+UPDATE users SET closed_at = NULL, updated_at = now() WHERE id = @id;
+
+-- name: HasUserWithEmail :one
+SELECT EXISTS (SELECT FROM users WHERE email = @email);
+
+-- name: SetEmail :exec
+UPDATE users SET email = @email, updated_at = now() WHERE id = @id;
+
+-- name: DeleteIdentity :exec
+DELETE FROM external_identities WHERE issuer = @issuer AND subject = @subject;
+
+-- name: ListIdentities :many
+SELECT e.id, e.subject, u.email, (u.closed_at IS NOT NULL)::boolean AS closed
+FROM external_identities e JOIN users u ON u.id = e.user_id
+WHERE e.issuer = @issuer AND e.id > sqlc.arg(after)::uuid
+ORDER BY e.id LIMIT sqlc.arg(max_rows)::int;
+
+-- name: HasUsersNotFrom :one
+-- Whether somebody has an account that does not come from the issuer. Those of a public demo have
+-- neither a password nor an identity. A closed account has lost its identity: only the cloud closes any.
+SELECT (EXISTS (SELECT FROM users u WHERE u.password_hash <> '' OR u.is_instance_admin
+        OR u.closed_at IS NULL AND NOT EXISTS (SELECT FROM external_identities e WHERE e.user_id = u.id))
+    OR EXISTS (SELECT FROM external_identities WHERE issuer <> sqlc.arg(issuer)::text))::boolean AS found;
+
+-- name: HasIdentity :one
+SELECT EXISTS (SELECT FROM external_identities WHERE issuer = @issuer AND subject = @subject);

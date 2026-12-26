@@ -484,3 +484,20 @@ func TestDamagedStoredKey(t *testing.T) {
 	rafi.get(acme).want(t, http.StatusOK, "")
 	rafi.saveLicense(makeKey(t, "Acme", inDays(300))).want(t, http.StatusOK, "")
 }
+
+// E17: the cloud never runs on the database of an installation with a license.
+func TestCloudAndALicenseExcludeEachOther(t *testing.T) {
+	t.Parallel()
+	i, rafi := startWithAdmin(t)
+	rafi.saveLicense(makeKey(t, "Acme", inDays(400))).want(t, http.StatusOK, "")
+	i.exec(t, "DELETE FROM users") // so that only the license is in the way
+	cfg := i.app.cfg
+	cloudMode(newClerk(t))(&cfg)
+	a, err := newApp(t.Context(), cfg, slog.New(slog.DiscardHandler), false)
+	if err == nil {
+		a.close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "license") {
+		t.Errorf("the start says %v", err)
+	}
+}

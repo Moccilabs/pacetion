@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { api, ApiError, type Invitation, type User } from "../api/client";
+import { rememberDestination } from "../cloud";
 import { Button, buttonClass } from "../components/button";
 import { Alert } from "../components/feedback";
 import { TextField } from "../components/field";
@@ -22,10 +23,23 @@ type JoinProps = {
   user: User | null;
   /** Undefined where people can only use a password. */
   sso: SSO | undefined;
+  /** Whether accounts are created with Clerk instead of here. */
+  cloud: boolean;
 };
 
-export function JoinScreen({ token, path, invitation, user, sso }: JoinProps) {
+export function JoinScreen({ token, path, invitation, user, sso, cloud }: JoinProps) {
   if (!invitation) return <DeadInvite signedIn={user !== null} />;
+  if (!user && cloud) {
+    return (
+      <AuthLayout title={`Join ${invitation.workspace_name}`} description={describe(invitation)}>
+        <About invitation={invitation} />
+        <Link to="/sign-up" onClick={() => rememberDestination({ next: path, invite: { token, email: invitation.email } })} className={buttonClass({ size: "large" })}>
+          Create account
+        </Link>
+        <SignInInstead path={path} />
+      </AuthLayout>
+    );
+  }
   // A link for anyone names no address, and SSO needs an invite the first time.
   if (!user && sso?.required) {
     return (

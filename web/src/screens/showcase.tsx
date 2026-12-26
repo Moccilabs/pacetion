@@ -6,6 +6,7 @@ import {
   GitBranchIcon,
   InformationCircleIcon,
 } from "@hugeicons/core-free-icons";
+import { useCloud } from "../cloud";
 import { Icon } from "../components/icon";
 
 /** Decoration next to the sign-in and setup forms. The cards stay light in dark mode, as in the design. */
@@ -35,7 +36,7 @@ export function Showcase() {
             ]}
           />
         </div>
-        <p className="text-[20px] leading-[29px] font-medium text-on-brand">Plan, track and ship. On your own server.</p>
+        <p className="text-[20px] leading-[29px] font-medium text-on-brand">Plan, track and ship. {useCloud() ? "All in one place." : "On your own server."}</p>
       </div>
     </aside>
   );

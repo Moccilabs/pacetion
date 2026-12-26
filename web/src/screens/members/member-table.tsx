@@ -14,6 +14,7 @@ import { Menu, MenuItem } from "../../components/menu";
 import { Modal, ModalActions } from "../../components/modal";
 import { Select } from "../../components/select";
 import { Cell, type Column, Row, Table } from "../../components/table";
+import { closedAccount } from "../../cloud";
 import { useDemo } from "../../demo";
 import { can, canManage, manageableRoles, type Role, roles } from "../../roles";
 import { count, isOnline, lastActive } from "../../time";
@@ -230,7 +231,7 @@ function MemberRow({ selection, ...person }: RowProps) {
               {isUser && <Badge>You</Badge>}
               {member.role === "guest" && <Badge tone="warning">External</Badge>}
             </span>
-            <span className="truncate text-[12px] text-muted-foreground">{member.email}</span>
+            <span className="truncate text-[12px] text-muted-foreground">{member.email || closedAccount}</span>
             {about && <span className="truncate text-[12px] text-muted-foreground">{about}</span>}
           </div>
         </div>

@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { useState } from "react";
 import { api, type Project, type ProjectMember, type Workspace } from "../../api/client";
 import { projectMembersQuery, useEveryone } from "../../api/queries";
+import { closedAccount } from "../../cloud";
 import { Avatar } from "../../components/avatar";
 import { Badge } from "../../components/badge";
 import { Button } from "../../components/button";
@@ -81,7 +82,7 @@ export function ProjectPeople({ workspace, project }: ProjectProps) {
             <Avatar id={person.user_id} name={person.name} size={24} />
             <div className="flex min-w-0 flex-1 flex-col gap-px">
               <span className="truncate text-[14px] font-medium">{person.name}</span>
-              <span className="truncate text-[12px] text-muted-foreground">{person.email}</span>
+              <span className="truncate text-[12px] text-muted-foreground">{person.email || closedAccount}</span>
             </div>
             {project.visibility === "private" && (person.is_lead ? <Badge>Lead</Badge> : person.role === "guest" && <Badge tone="warning">External</Badge>)}
             {!person.is_lead && (
@@ -115,7 +116,7 @@ function AddModal({ workspace, project, present, onClose }: ProjectProps & { pre
   const [chosen, setChosen] = useState("");
   const added = new Set(present.map((person) => person.user_id));
   // Everyone else sees the project because of their role.
-  const choices = members.filter(({ user_id, role }) => !added.has(user_id) && (role === "guest" || (role === "member" && project.visibility === "private")));
+  const choices = members.filter(({ user_id, email, role }) => email && !added.has(user_id) && (role === "guest" || (role === "member" && project.visibility === "private")));
   // Someone else may have changed who can be chosen.
   const value = choices.some(({ user_id }) => user_id === chosen) ? chosen : "";
   const add = useMutation({

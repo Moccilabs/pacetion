@@ -257,7 +257,7 @@ func (s *Service) signIn(ctx context.Context, proof Proof) (SignedIn, error) {
 		q := store.New(tx)
 		userID, err := q.GetIdentityUser(ctx, store.GetIdentityUserParams{Issuer: proof.Issuer, Subject: proof.Subject})
 		if err == nil {
-			result.Session, err = createSession(ctx, tx, userID, provider, proof.UserAgent, proof.Lifetime)
+			result.Session, err = createSession(ctx, tx, userID, origin{provider: provider}, proof.UserAgent, proof.Lifetime)
 			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -320,7 +320,7 @@ func (s *Service) signIn(ctx context.Context, proof Proof) (SignedIn, error) {
 			return err
 		}
 		result.Created = true
-		result.Session, err = createSession(ctx, tx, user.ID, provider, proof.UserAgent, proof.Lifetime)
+		result.Session, err = createSession(ctx, tx, user.ID, origin{provider: provider}, proof.UserAgent, proof.Lifetime)
 		return err
 	})
 	if err != nil {
@@ -423,7 +423,7 @@ func (s *Service) Connect(ctx context.Context, token, password, userAgent string
 			return err
 		}
 		target = taken.Target
-		session, err = createSession(ctx, tx, taken.UserID, pending.Provider, userAgent, taken.Lifetime)
+		session, err = createSession(ctx, tx, taken.UserID, origin{provider: pending.Provider}, userAgent, taken.Lifetime)
 		return err
 	})
 	if errors.Is(err, errPasswordOfAccount) {

@@ -61,17 +61,6 @@ func (q *Queries) CountInvites(ctx context.Context, workspaceID uuid.UUID) (int6
 	return count, err
 }
 
-const countOwners = `-- name: CountOwners :one
-SELECT count(*) FROM memberships WHERE workspace_id = $1 AND role = 'owner'
-`
-
-func (q *Queries) CountOwners(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countOwners, workspaceID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createInvite = `-- name: CreateInvite :one
 INSERT INTO invites (id, workspace_id, email, role, invited_by, expires_at)
 VALUES ($1, $2, $3, $4, $5::uuid, now() + $6::interval)
@@ -743,6 +732,30 @@ WHERE m.role = 'owner' AND w.archived_at IS NULL AND w.created_at < $1
 // Of all workspaces that are not archived and were created before that time.
 func (q *Queries) ListOwnerIDs(ctx context.Context, createdBefore time.Time) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listOwnerIDs, createdBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwners = `-- name: ListOwners :many
+SELECT user_id FROM memberships WHERE workspace_id = $1 AND role = 'owner'
+`
+
+func (q *Queries) ListOwners(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listOwners, workspaceID)
 	if err != nil {
 		return nil, err
 	}

@@ -46,6 +46,7 @@ const labels: Record<string, string> = {
   enabled: "Continue with SSO",
   required: "Require SSO",
   password: "Password",
+  email: "Email",
 };
 
 /** The values that are names for programs, by field. */
@@ -54,7 +55,7 @@ const words: Record<string, Record<string, string>> = {
   visibility: { workspace: "Workspace", private: "Private" },
   week_start: { monday: "Monday", sunday: "Sunday", saturday: "Saturday" },
   features: { saml: "SAML", audit_log: "Audit log" },
-  method: { password: "With a password", saml: "With SSO", reset_link: "With a reset link" },
+  method: { password: "With a password", saml: "With SSO", clerk: "With Clerk", reset_link: "With a reset link" },
   reason: {
     wrong_password: "Wrong password",
     sso_required: "SSO is required",
@@ -62,6 +63,9 @@ const words: Record<string, Record<string, string>> = {
     signed_out: "Signed out",
     revoked: "Signed out from another session",
     new_password: "Password changed",
+    account_closed: "The account was closed",
+    deleted: "The account was deleted",
+    banned: "The account was banned",
   },
   failure: { disk_full: "The server has no space left", internal: "Something went wrong" },
 };
@@ -164,6 +168,9 @@ const kinds: Record<string, Kind> = {
   "account.password_refused": ["security", "Password change failed", reasonAndMethod],
   "account.session_ended": ["security", "Session ended", endedSessions],
   "account.identity_connected": ["security", "SSO connected", always("Can sign in with SSO from now on")],
+  "account.closed": ["security", "Account closed", reasonAndMethod],
+  "account.reopened": ["security", "Account reopened", always("Can sign in again")],
+  "account.email_changed": ["security", "Email changed", changesOnly],
 
   "workspace.created": ["workspace_settings", "Workspace created", nameOfSubject],
   "workspace.updated": ["workspace_settings", "Workspace settings changed", changesOnly],

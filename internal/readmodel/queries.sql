@@ -1,10 +1,10 @@
 -- name: ListMembers :many
--- strpos compares literally, so % and _ in the search mean themselves.
-SELECT m.id AS membership_id, u.id AS user_id, u.name, u.email, u.title, u.timezone, m.role, m.version, m.created_at AS joined_at, u.last_active_at
+-- strpos compares literally, so % and _ in the search mean themselves. A closed account has no address.
+SELECT m.id AS membership_id, u.id AS user_id, u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email, u.title, u.timezone, m.role, m.version, m.created_at AS joined_at, u.last_active_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id AND m.id > sqlc.arg(after)::uuid
   AND (sqlc.arg(role)::text = '' OR m.role = sqlc.arg(role)::text)
-  AND (strpos(lower(u.name), lower(sqlc.arg(search)::text)) > 0 OR strpos(u.email, lower(sqlc.arg(search)::text)) > 0)
+  AND (strpos(lower(u.name), lower(sqlc.arg(search)::text)) > 0 OR u.closed_at IS NULL AND strpos(u.email, lower(sqlc.arg(search)::text)) > 0)
 ORDER BY m.id
 LIMIT sqlc.arg(max_rows)::int;
 
@@ -54,7 +54,7 @@ WHERE p.workspace_id = @workspace_id AND p.archived_at IS NULL
     WHERE i.workspace_id = p.workspace_id AND i.project_id = p.id AND i.identifier = upper(sqlc.arg(ref)::text)));
 
 -- name: ListProjectMembers :many
-SELECT pm.id AS project_member_id, u.id AS user_id, u.name, u.email, m.role, (p.lead_id IS NOT DISTINCT FROM u.id)::boolean AS leads
+SELECT pm.id AS project_member_id, u.id AS user_id, u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email, m.role, (p.lead_id IS NOT DISTINCT FROM u.id)::boolean AS leads
 FROM project_members pm
 JOIN projects p ON p.workspace_id = pm.workspace_id AND p.id = pm.project_id
 JOIN memberships m ON m.workspace_id = pm.workspace_id AND m.user_id = pm.user_id
@@ -207,7 +207,7 @@ SELECT count(*) FROM work_items WHERE workspace_id = @workspace_id AND project_i
 
 -- name: ListPeopleWithEmail :many
 -- Everyone who sees a project, like ListProjectPeople.
-SELECT u.id, u.name, u.email
+SELECT u.id, u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email
 FROM projects p
 JOIN memberships m ON m.workspace_id = p.workspace_id
 JOIN users u ON u.id = m.user_id
@@ -233,7 +233,7 @@ ORDER BY i.started_at DESC, i.id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: ListMembersToExport :many
-SELECT u.name, u.email, m.role, u.title, u.timezone, m.created_at AS joined_at
+SELECT u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email, m.role, u.title, u.timezone, m.created_at AS joined_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id
 ORDER BY m.id;
@@ -244,7 +244,7 @@ SELECT name, label_group, description, color FROM labels WHERE workspace_id = @w
 -- name: ListWorkItemsToExport :many
 -- The next work items of a project in the order that people chose.
 SELECT w.id, w.rank, w.number, p.identifier, w.title, s.name AS status, w.priority, w.due_date, w.estimate, w.archived_at,
-    COALESCE(w.assignee_text, CASE WHEN sqlc.arg(with_emails)::boolean THEN u.email ELSE u.name END, '')::text AS assignee,
+    COALESCE(w.assignee_text, CASE WHEN sqlc.arg(with_emails)::boolean AND u.closed_at IS NULL THEN u.email ELSE u.name END, '')::text AS assignee,
     COALESCE(d.plain_text, '') AS description, COALESCE(c.name, '') AS cycle,
     ARRAY(SELECT l.name FROM work_item_labels wl JOIN labels l ON l.workspace_id = wl.workspace_id AND l.id = wl.label_id
         WHERE wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id ORDER BY l.label_group DESC, lower(l.name))::text[] AS labels

@@ -47,8 +47,7 @@ func CheckSignature(secret, signature string, now time.Time, body []byte) error 
 			}
 		}
 	}
-	seconds, err := strconv.ParseInt(unix, 10, 64)
-	if err != nil || len(sums) == 0 {
+	if unix == "" || len(sums) == 0 {
 		return fmt.Errorf("%w: it has no signature", ErrRefused)
 	}
 	want, matches := sum(secret, unix, body), false
@@ -57,6 +56,15 @@ func CheckSignature(secret, signature string, now time.Time, body []byte) error 
 	}
 	if !matches {
 		return fmt.Errorf("%w: the signature is wrong", ErrRefused)
+	}
+	return checkTime(unix, now)
+}
+
+// checkTime checks when a report was signed, in seconds since 1970.
+func checkTime(unix string, now time.Time) error {
+	seconds, err := strconv.ParseInt(unix, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%w: it does not say when it was signed", ErrRefused)
 	}
 	// Compared as times, so that no number of seconds can overflow.
 	if at := time.Unix(seconds, 0); at.Before(now.Add(-Tolerance)) || at.After(now.Add(Tolerance)) {

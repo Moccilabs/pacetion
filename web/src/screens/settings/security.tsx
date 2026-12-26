@@ -10,6 +10,7 @@ import { Alert } from "../../components/feedback";
 import { PasswordField } from "../../components/field";
 import { Icon, type IconSvgElement } from "../../components/icon";
 import { Modal, ModalActions } from "../../components/modal";
+import { useCloud } from "../../cloud";
 import { useDemo } from "../../demo";
 import { deviceOf } from "../../device";
 import { checkNewPassword, minPasswordLength, required, useFieldErrors } from "../../form";
@@ -19,6 +20,8 @@ import { Card, SettingsPage } from "./settings-page";
 
 export function SecurityScreen({ user, workspace }: { user: User; workspace: Workspace }) {
   const demo = useDemo();
+  const cloud = useCloud();
+  const hasPasswords = !demo && !cloud;
   const [changing, setChanging] = useState(false);
   const [changed, setChanged] = useState(false);
   return (
@@ -26,9 +29,9 @@ export function SecurityScreen({ user, workspace }: { user: User; workspace: Wor
       user={user}
       workspace={workspace}
       title="Security"
-      description={demo ? "Keep an eye on where you're signed in." : "Protect your account with a strong password and keep an eye on where you're signed in."}
+      description={hasPasswords ? "Protect your account with a strong password and keep an eye on where you're signed in." : "Keep an eye on where you're signed in."}
     >
-      {!demo && (
+      {hasPasswords && (
         <Card title="Password" description="Used together with your email to sign in.">
           {user.has_password ? (
             <div className="pt-1.5">
@@ -114,7 +117,10 @@ function DeviceRow({ icon, title, meta, children }: { icon: IconSvgElement; titl
 
 function Sessions() {
   const queryClient = useQueryClient();
+  // Everybody comes from the same place in a demo and in the cloud.
   const demo = useDemo();
+  const cloud = useCloud();
+  const hasSSO = !demo && !cloud;
   const query = useInfiniteQuery(sessionsQuery);
   const sessions = query.data?.pages.flatMap((page) => page.items) ?? [];
   const end = useMutation({
@@ -156,7 +162,7 @@ function Sessions() {
               <DeviceRow
                 icon={device.phone ? SmartPhone01Icon : LaptopIcon}
                 title={device.name}
-                meta={`${session.provider && !demo ? "SSO · " : ""}${session.current || isOnline(session.last_used_at) ? "Active now" : `Last used ${timeAgo(session.last_used_at)}`}`}
+                meta={`${session.provider && hasSSO ? "SSO · " : ""}${session.current || isOnline(session.last_used_at) ? "Active now" : `Last used ${timeAgo(session.last_used_at)}`}`}
               >
                 {session.current ? (
                   <Badge tone="success" dot>

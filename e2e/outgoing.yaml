@@ -1,0 +1,9 @@
+# E17-REQ-01: writes down what the app asks of servers outside of its network. e2e/run.sh builds it
+# from cmd/log-outgoing. workspace-outgoing.spec.ts reads the result.
+services:
+  app:
+    # Without the search domains of the host, whose names would get into the log after "postgres".
+    dns_search: .
+    entrypoint: ["sh", "-c", "/opt/tools/log-outgoing & exec pacetion serve"]
+    volumes:
+      - ${E2E_TOOLS}:/opt/tools:ro

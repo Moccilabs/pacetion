@@ -35,6 +35,15 @@ func (q *Queries) ClosePasswordResets(ctx context.Context, email string) error {
 	return err
 }
 
+const closeUser = `-- name: CloseUser :exec
+UPDATE users SET closed_at = coalesce(closed_at, now()), updated_at = now() WHERE id = $1
+`
+
+func (q *Queries) CloseUser(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, closeUser, id)
+	return err
+}
+
 const countEmailedResets = `-- name: CountEmailedResets :one
 SELECT count(*) FROM password_resets
 WHERE email = $1 AND emailed AND created_at > now() - $2::interval
@@ -140,17 +149,18 @@ func (q *Queries) CreatePendingIdentity(ctx context.Context, arg CreatePendingId
 }
 
 const createSession = `-- name: CreateSession :exec
-INSERT INTO sessions (id, user_id, token_hash, user_agent, provider, expires_at)
-VALUES ($1, $2, $3, $4, $5, now() + $6::interval)
+INSERT INTO sessions (id, user_id, token_hash, user_agent, provider, provider_session, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, now() + $7::interval)
 `
 
 type CreateSessionParams struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	TokenHash []byte
-	UserAgent string
-	Provider  string
-	Lifetime  time.Duration
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	TokenHash       []byte
+	UserAgent       string
+	Provider        string
+	ProviderSession string
+	Lifetime        time.Duration
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
@@ -160,6 +170,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.TokenHash,
 		arg.UserAgent,
 		arg.Provider,
+		arg.ProviderSession,
 		arg.Lifetime,
 	)
 	return err
@@ -234,6 +245,20 @@ func (q *Queries) DeleteExpiredSessions(ctx context.Context) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteIdentity = `-- name: DeleteIdentity :exec
+DELETE FROM external_identities WHERE issuer = $1 AND subject = $2
+`
+
+type DeleteIdentityParams struct {
+	Issuer  string
+	Subject string
+}
+
+func (q *Queries) DeleteIdentity(ctx context.Context, arg DeleteIdentityParams) error {
+	_, err := q.db.Exec(ctx, deleteIdentity, arg.Issuer, arg.Subject)
+	return err
+}
+
 const deleteLoginAttempt = `-- name: DeleteLoginAttempt :exec
 DELETE FROM login_attempts WHERE id = $1
 `
@@ -252,6 +277,18 @@ func (q *Queries) DeleteLoginAttemptsOf(ctx context.Context, email string) error
 	return err
 }
 
+const deleteOldEndedProviderSessions = `-- name: DeleteOldEndedProviderSessions :execrows
+DELETE FROM ended_provider_sessions WHERE ended_at <= now() - $1::interval
+`
+
+func (q *Queries) DeleteOldEndedProviderSessions(ctx context.Context, age time.Duration) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldEndedProviderSessions, age)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOldLoginAttempts = `-- name: DeleteOldLoginAttempts :execrows
 DELETE FROM login_attempts WHERE attempted_at <= now() - $1::interval
 `
@@ -264,8 +301,11 @@ func (q *Queries) DeleteOldLoginAttempts(ctx context.Context, timeWindow time.Du
 	return result.RowsAffected(), nil
 }
 
-const deleteOtherSessions = `-- name: DeleteOtherSessions :execrows
-DELETE FROM sessions WHERE user_id = $1 AND id <> $2::uuid
+const deleteOtherSessions = `-- name: DeleteOtherSessions :many
+DELETE FROM sessions s WHERE s.user_id = $1 AND s.id <> $2::uuid
+RETURNING (CASE WHEN EXISTS (
+    SELECT FROM sessions k WHERE k.id = $2::uuid AND k.provider = s.provider AND k.provider_session = s.provider_session
+) THEN '' ELSE s.provider_session END)::text AS provider_session
 `
 
 type DeleteOtherSessionsParams struct {
@@ -273,16 +313,32 @@ type DeleteOtherSessionsParams struct {
 	Kept   uuid.UUID
 }
 
-func (q *Queries) DeleteOtherSessions(ctx context.Context, arg DeleteOtherSessionsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOtherSessions, arg.UserID, arg.Kept)
+// The kept one can have come from the same session at the provider as another one. That goes on.
+func (q *Queries) DeleteOtherSessions(ctx context.Context, arg DeleteOtherSessionsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteOtherSessions, arg.UserID, arg.Kept)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var provider_session string
+		if err := rows.Scan(&provider_session); err != nil {
+			return nil, err
+		}
+		items = append(items, provider_session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const deleteSession = `-- name: DeleteSession :execrows
-DELETE FROM sessions WHERE id = $1 AND user_id = $2
+const deleteSession = `-- name: DeleteSession :many
+DELETE FROM sessions s USING sessions chosen
+WHERE chosen.id = $1 AND chosen.user_id = $2 AND s.user_id = chosen.user_id
+  AND (s.id = chosen.id OR s.provider_session <> '' AND (s.provider, s.provider_session) = (chosen.provider, chosen.provider_session))
+RETURNING s.provider_session
 `
 
 type DeleteSessionParams struct {
@@ -290,12 +346,41 @@ type DeleteSessionParams struct {
 	UserID uuid.UUID
 }
 
-func (q *Queries) DeleteSession(ctx context.Context, arg DeleteSessionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteSession, arg.ID, arg.UserID)
+// Also ends the others that came from the same session at the provider: it is one browser.
+func (q *Queries) DeleteSession(ctx context.Context, arg DeleteSessionParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteSession, arg.ID, arg.UserID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var provider_session string
+		if err := rows.Scan(&provider_session); err != nil {
+			return nil, err
+		}
+		items = append(items, provider_session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteSessionsFrom = `-- name: DeleteSessionsFrom :exec
+DELETE FROM sessions WHERE user_id = $1 AND provider = $2 AND provider_session = $3
+`
+
+type DeleteSessionsFromParams struct {
+	UserID          uuid.UUID
+	Provider        string
+	ProviderSession string
+}
+
+// Somebody who signs in again with the same session at the provider has lost the cookie of the old one.
+func (q *Queries) DeleteSessionsFrom(ctx context.Context, arg DeleteSessionsFromParams) error {
+	_, err := q.db.Exec(ctx, deleteSessionsFrom, arg.UserID, arg.Provider, arg.ProviderSession)
+	return err
 }
 
 const deleteSetupToken = `-- name: DeleteSetupToken :exec
@@ -341,6 +426,31 @@ func (q *Queries) EndPasswordSessions(ctx context.Context, owners []uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const getIdentityAccount = `-- name: GetIdentityAccount :one
+SELECT u.id, (u.closed_at IS NOT NULL)::boolean AS closed
+FROM external_identities e JOIN users u ON u.id = e.user_id
+WHERE e.issuer = $1 AND e.subject = $2
+FOR SHARE OF u
+`
+
+type GetIdentityAccountParams struct {
+	Issuer  string
+	Subject string
+}
+
+type GetIdentityAccountRow struct {
+	ID     uuid.UUID
+	Closed bool
+}
+
+// FOR SHARE lets several browsers sign in at once, but not while the account is closed or signed out.
+func (q *Queries) GetIdentityAccount(ctx context.Context, arg GetIdentityAccountParams) (GetIdentityAccountRow, error) {
+	row := q.db.QueryRow(ctx, getIdentityAccount, arg.Issuer, arg.Subject)
+	var i GetIdentityAccountRow
+	err := row.Scan(&i.ID, &i.Closed)
+	return i, err
 }
 
 const getIdentityUser = `-- name: GetIdentityUser :one
@@ -463,7 +573,8 @@ func (q *Queries) GetSignInRule(ctx context.Context) (GetSignInRuleRow, error) {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id, (password_hash <> '')::boolean AS has_password
+SELECT id, name, email, is_instance_admin, title, timezone, theme, password_changed_at, picture_id, (password_hash <> '')::boolean AS has_password,
+       (closed_at IS NOT NULL)::boolean AS closed
 FROM users WHERE id = $1
 `
 
@@ -478,6 +589,7 @@ type GetUserRow struct {
 	PasswordChangedAt time.Time
 	PictureID         *uuid.UUID
 	HasPassword       bool
+	Closed            bool
 }
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error) {
@@ -494,6 +606,7 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 		&i.PasswordChangedAt,
 		&i.PictureID,
 		&i.HasPassword,
+		&i.Closed,
 	)
 	return i, err
 }
@@ -514,12 +627,66 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEm
 	return i, err
 }
 
+const hasEndedProviderSession = `-- name: HasEndedProviderSession :one
+SELECT EXISTS (SELECT FROM ended_provider_sessions WHERE provider = $1 AND session = $2)
+`
+
+type HasEndedProviderSessionParams struct {
+	Provider string
+	Session  string
+}
+
+func (q *Queries) HasEndedProviderSession(ctx context.Context, arg HasEndedProviderSessionParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasEndedProviderSession, arg.Provider, arg.Session)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasIdentity = `-- name: HasIdentity :one
+SELECT EXISTS (SELECT FROM external_identities WHERE issuer = $1 AND subject = $2)
+`
+
+type HasIdentityParams struct {
+	Issuer  string
+	Subject string
+}
+
+func (q *Queries) HasIdentity(ctx context.Context, arg HasIdentityParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasIdentity, arg.Issuer, arg.Subject)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasOpenAccount = `-- name: HasOpenAccount :one
+SELECT EXISTS (SELECT FROM users WHERE id = ANY($1::uuid[]) AND closed_at IS NULL)
+`
+
+func (q *Queries) HasOpenAccount(ctx context.Context, ids []uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOpenAccount, ids)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasSession = `-- name: HasSession :one
 SELECT EXISTS (SELECT FROM sessions WHERE id = $1 AND expires_at > now())
 `
 
 func (q *Queries) HasSession(ctx context.Context, id uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, hasSession, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasUserWithEmail = `-- name: HasUserWithEmail :one
+SELECT EXISTS (SELECT FROM users WHERE email = $1)
+`
+
+func (q *Queries) HasUserWithEmail(ctx context.Context, email string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUserWithEmail, email)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -534,6 +701,21 @@ func (q *Queries) HasUsers(ctx context.Context) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const hasUsersNotFrom = `-- name: HasUsersNotFrom :one
+SELECT (EXISTS (SELECT FROM users u WHERE u.password_hash <> '' OR u.is_instance_admin
+        OR u.closed_at IS NULL AND NOT EXISTS (SELECT FROM external_identities e WHERE e.user_id = u.id))
+    OR EXISTS (SELECT FROM external_identities WHERE issuer <> $1::text))::boolean AS found
+`
+
+// Whether somebody has an account that does not come from the issuer. Those of a public demo have
+// neither a password nor an identity. A closed account has lost its identity: only the cloud closes any.
+func (q *Queries) HasUsersNotFrom(ctx context.Context, issuer string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUsersNotFrom, issuer)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
 }
 
 const hasUsersOutside = `-- name: HasUsersOutside :one
@@ -558,7 +740,7 @@ func (q *Queries) HoldSignInRule(ctx context.Context) error {
 }
 
 const listAccounts = `-- name: ListAccounts :many
-SELECT id, name, email FROM users WHERE id = ANY ($1::uuid[])
+SELECT id, name, (CASE WHEN closed_at IS NULL THEN email ELSE '' END)::text AS email FROM users WHERE id = ANY ($1::uuid[])
 `
 
 type ListAccountsRow struct {
@@ -567,6 +749,7 @@ type ListAccountsRow struct {
 	Email string
 }
 
+// A closed account has no address any more.
 func (q *Queries) ListAccounts(ctx context.Context, ids []uuid.UUID) ([]ListAccountsRow, error) {
 	rows, err := q.db.Query(ctx, listAccounts, ids)
 	if err != nil {
@@ -577,6 +760,51 @@ func (q *Queries) ListAccounts(ctx context.Context, ids []uuid.UUID) ([]ListAcco
 	for rows.Next() {
 		var i ListAccountsRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIdentities = `-- name: ListIdentities :many
+SELECT e.id, e.subject, u.email, (u.closed_at IS NOT NULL)::boolean AS closed
+FROM external_identities e JOIN users u ON u.id = e.user_id
+WHERE e.issuer = $1 AND e.id > $2::uuid
+ORDER BY e.id LIMIT $3::int
+`
+
+type ListIdentitiesParams struct {
+	Issuer  string
+	After   uuid.UUID
+	MaxRows int32
+}
+
+type ListIdentitiesRow struct {
+	ID      uuid.UUID
+	Subject string
+	Email   string
+	Closed  bool
+}
+
+func (q *Queries) ListIdentities(ctx context.Context, arg ListIdentitiesParams) ([]ListIdentitiesRow, error) {
+	rows, err := q.db.Query(ctx, listIdentities, arg.Issuer, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListIdentitiesRow
+	for rows.Next() {
+		var i ListIdentitiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Subject,
+			&i.Email,
+			&i.Closed,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -754,6 +982,57 @@ func (q *Queries) ListUserNames(ctx context.Context, ids []uuid.UUID) ([]ListUse
 	return items, nil
 }
 
+const lockAccount = `-- name: LockAccount :exec
+SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// For whoever ends sessions: nobody signs in to the account in the meantime.
+func (q *Queries) LockAccount(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockAccount, id)
+	return err
+}
+
+const lockIdentity = `-- name: LockIdentity :exec
+SELECT pg_advisory_xact_lock(hashtext('pacetion.identity'), hashtext($1::text || ' ' || $2::text))
+`
+
+type LockIdentityParams struct {
+	Issuer  string
+	Subject string
+}
+
+// Whatever happens to one identity of an OpenProvider happens one after the other, also while there is
+// no account for it yet.
+func (q *Queries) LockIdentity(ctx context.Context, arg LockIdentityParams) error {
+	_, err := q.db.Exec(ctx, lockIdentity, arg.Issuer, arg.Subject)
+	return err
+}
+
+const lockIdentityAccount = `-- name: LockIdentityAccount :one
+SELECT u.id, u.email, (u.closed_at IS NOT NULL)::boolean AS closed
+FROM external_identities e JOIN users u ON u.id = e.user_id
+WHERE e.issuer = $1 AND e.subject = $2
+FOR NO KEY UPDATE OF u
+`
+
+type LockIdentityAccountParams struct {
+	Issuer  string
+	Subject string
+}
+
+type LockIdentityAccountRow struct {
+	ID     uuid.UUID
+	Email  string
+	Closed bool
+}
+
+func (q *Queries) LockIdentityAccount(ctx context.Context, arg LockIdentityAccountParams) (LockIdentityAccountRow, error) {
+	row := q.db.QueryRow(ctx, lockIdentityAccount, arg.Issuer, arg.Subject)
+	var i LockIdentityAccountRow
+	err := row.Scan(&i.ID, &i.Email, &i.Closed)
+	return i, err
+}
+
 const lockLoginAttempts = `-- name: LockLoginAttempts :exec
 SELECT pg_advisory_xact_lock(hashtext('pacetion.login'), hashtext($1::text))
 `
@@ -885,6 +1164,47 @@ func (q *Queries) RecordSessionUse(ctx context.Context, arg RecordSessionUsePara
 	return err
 }
 
+const reopenUser = `-- name: ReopenUser :exec
+UPDATE users SET closed_at = NULL, updated_at = now() WHERE id = $1
+`
+
+func (q *Queries) ReopenUser(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, reopenUser, id)
+	return err
+}
+
+const saveEndedProviderSessions = `-- name: SaveEndedProviderSessions :many
+INSERT INTO ended_provider_sessions (provider, session)
+SELECT DISTINCT $1::text, unnest($2::text[]) ON CONFLICT DO NOTHING
+RETURNING session
+`
+
+type SaveEndedProviderSessionsParams struct {
+	Provider string
+	Sessions []string
+}
+
+// Returns those that nobody has ended before.
+func (q *Queries) SaveEndedProviderSessions(ctx context.Context, arg SaveEndedProviderSessionsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, saveEndedProviderSessions, arg.Provider, arg.Sessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session string
+		if err := rows.Scan(&session); err != nil {
+			return nil, err
+		}
+		items = append(items, session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveIdentity = `-- name: SaveIdentity :exec
 INSERT INTO external_identities (id, user_id, provider, issuer, subject)
 VALUES ($1, $2, $3, $4, $5)
@@ -908,6 +1228,20 @@ func (q *Queries) SaveIdentity(ctx context.Context, arg SaveIdentityParams) erro
 		arg.Issuer,
 		arg.Subject,
 	)
+	return err
+}
+
+const setEmail = `-- name: SetEmail :exec
+UPDATE users SET email = $1, updated_at = now() WHERE id = $2
+`
+
+type SetEmailParams struct {
+	Email string
+	ID    uuid.UUID
+}
+
+func (q *Queries) SetEmail(ctx context.Context, arg SetEmailParams) error {
+	_, err := q.db.Exec(ctx, setEmail, arg.Email, arg.ID)
 	return err
 }
 

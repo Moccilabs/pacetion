@@ -2469,11 +2469,11 @@ func (q *Queries) ListLinkedWorkItems(ctx context.Context, arg ListLinkedWorkIte
 }
 
 const listMembers = `-- name: ListMembers :many
-SELECT m.id AS membership_id, u.id AS user_id, u.name, u.email, u.title, u.timezone, m.role, m.version, m.created_at AS joined_at, u.last_active_at
+SELECT m.id AS membership_id, u.id AS user_id, u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email, u.title, u.timezone, m.role, m.version, m.created_at AS joined_at, u.last_active_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = $1 AND m.id > $2::uuid
   AND ($3::text = '' OR m.role = $3::text)
-  AND (strpos(lower(u.name), lower($4::text)) > 0 OR strpos(u.email, lower($4::text)) > 0)
+  AND (strpos(lower(u.name), lower($4::text)) > 0 OR u.closed_at IS NULL AND strpos(u.email, lower($4::text)) > 0)
 ORDER BY m.id
 LIMIT $5::int
 `
@@ -2499,7 +2499,7 @@ type ListMembersRow struct {
 	LastActiveAt *time.Time
 }
 
-// strpos compares literally, so % and _ in the search mean themselves.
+// strpos compares literally, so % and _ in the search mean themselves. A closed account has no address.
 func (q *Queries) ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error) {
 	rows, err := q.db.Query(ctx, listMembers,
 		arg.WorkspaceID,
@@ -2538,7 +2538,7 @@ func (q *Queries) ListMembers(ctx context.Context, arg ListMembersParams) ([]Lis
 }
 
 const listMembersToExport = `-- name: ListMembersToExport :many
-SELECT u.name, u.email, m.role, u.title, u.timezone, m.created_at AS joined_at
+SELECT u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email, m.role, u.title, u.timezone, m.created_at AS joined_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = $1
 ORDER BY m.id
@@ -2763,7 +2763,7 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 }
 
 const listPeopleWithEmail = `-- name: ListPeopleWithEmail :many
-SELECT u.id, u.name, u.email
+SELECT u.id, u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email
 FROM projects p
 JOIN memberships m ON m.workspace_id = p.workspace_id
 JOIN users u ON u.id = m.user_id
@@ -2917,7 +2917,7 @@ func (q *Queries) ListProjectLeads(ctx context.Context, arg ListProjectLeadsPara
 }
 
 const listProjectMembers = `-- name: ListProjectMembers :many
-SELECT pm.id AS project_member_id, u.id AS user_id, u.name, u.email, m.role, (p.lead_id IS NOT DISTINCT FROM u.id)::boolean AS leads
+SELECT pm.id AS project_member_id, u.id AS user_id, u.name, (CASE WHEN u.closed_at IS NULL THEN u.email ELSE '' END)::text AS email, m.role, (p.lead_id IS NOT DISTINCT FROM u.id)::boolean AS leads
 FROM project_members pm
 JOIN projects p ON p.workspace_id = pm.workspace_id AND p.id = pm.project_id
 JOIN memberships m ON m.workspace_id = pm.workspace_id AND m.user_id = pm.user_id
@@ -3617,7 +3617,7 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 
 const listWorkItemsToExport = `-- name: ListWorkItemsToExport :many
 SELECT w.id, w.rank, w.number, p.identifier, w.title, s.name AS status, w.priority, w.due_date, w.estimate, w.archived_at,
-    COALESCE(w.assignee_text, CASE WHEN $1::boolean THEN u.email ELSE u.name END, '')::text AS assignee,
+    COALESCE(w.assignee_text, CASE WHEN $1::boolean AND u.closed_at IS NULL THEN u.email ELSE u.name END, '')::text AS assignee,
     COALESCE(d.plain_text, '') AS description, COALESCE(c.name, '') AS cycle,
     ARRAY(SELECT l.name FROM work_item_labels wl JOIN labels l ON l.workspace_id = wl.workspace_id AND l.id = wl.label_id
         WHERE wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id ORDER BY l.label_group DESC, lower(l.name))::text[] AS labels

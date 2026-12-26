@@ -91,19 +91,26 @@ func HideToken(path string) string {
 	return path
 }
 
-// securityHeaders also enforces that the web app loads nothing from other servers:
-// a self-hosted installation works without internet (INV-3).
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; "+
-			"base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		// Addresses of invites and reset links contain a token, and proxies like to log the Referer.
-		h.Set("Referrer-Policy", "no-referrer")
-		next.ServeHTTP(w, r)
-	})
+// defaultPolicy makes sure that the web app loads nothing from other servers: a self-hosted
+// installation works without internet (INV-3).
+const defaultPolicy = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// securityHeaders sends policy as the Content-Security-Policy, and defaultPolicy if it is empty.
+func securityHeaders(policy string) func(http.Handler) http.Handler {
+	if policy == "" {
+		policy = defaultPolicy
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("Content-Security-Policy", policy)
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			// Addresses of invites and reset links contain a token, and proxies like to log the Referer.
+			h.Set("Referrer-Policy", "no-referrer")
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // rejectCrossOrigin refuses writes that another site triggers in a user's browser (AD-10), except

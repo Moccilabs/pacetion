@@ -177,6 +177,8 @@ var Operations = map[string]bool{
 	"list-audit-log-people":  false,
 	"export-audit-log":       false,
 	"receive-payment-report": false,
+	"sign-in-with-clerk":     false, // only in the cloud
+	"receive-clerk-report":   false,
 	"probe-paid-feature":     false, // only in builds for tests
 	"probe-paid-settings":    false,
 }
@@ -186,14 +188,4 @@ var errDisabled = httpapi.NewProblem(http.StatusForbidden, "demo_disabled",
 
 // Restrict returns a group that refuses everything which Operations turns off, before anything else
 // looks at the request.
-func Restrict(api huma.API) huma.API {
-	group := huma.NewGroup(api)
-	group.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
-		if !Operations[ctx.Operation().OperationID] {
-			errDisabled.Answer(ctx)
-			return
-		}
-		next(ctx)
-	})
-	return group
-}
+func Restrict(api huma.API) huma.API { return httpapi.Restrict(api, Operations, errDisabled) }

@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/auth/clerk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign up or sign in with Clerk
+         * @description Only in the cloud: other installations answer 404. Sets the session cookie, and creates the account when there is none for this person yet. A token that is not valid gets 401 with the code `clerk_token_invalid`, and one of a session that was ended here `session_ended`. 403 means `email_not_verified` or `account_closed`. An address that belongs to another account gets 409 with the code `email_in_use`: accounts are never connected by address. While Clerk does not answer, this is 503 with the code `clerk_unavailable`.
+         */
+        post: operations["sign-in-with-clerk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/forgot-password": {
         parameters: {
             query?: never;
@@ -2253,6 +2273,18 @@ export interface components {
              */
             visibility?: "personal" | "shared";
         };
+        ClerkBody: {
+            /** @description Names the application at Clerk. It is not a secret. */
+            publishable_key: string;
+        };
+        ClerkSignInBody: {
+            /** @description The session token of Clerk, which is valid for a minute. */
+            token: string;
+        };
+        ClerkSignedInBody: {
+            /** @description Whether the account is new. */
+            created: boolean;
+        };
         CommentBody: {
             attachments: components["schemas"]["AttachmentBody"][];
             /** @description Missing when the account is gone. */
@@ -2795,6 +2827,8 @@ export interface components {
             unread: number;
         };
         InstanceBody: {
+            /** @description Only in the cloud, where people sign up and sign in with Clerk. */
+            clerk?: components["schemas"]["ClerkBody"];
             /** @enum {string} */
             edition: "core" | "enterprise";
             /** @description Optional features that are on. Clients ignore names they do not know. */
@@ -3217,6 +3251,7 @@ export interface components {
             start: number;
         };
         MemberBody: {
+            /** @description Empty when the account is closed. That only happens in the cloud. */
             email: string;
             /** Format: date-time */
             joined_at: string;
@@ -3726,6 +3761,7 @@ export interface components {
             total: number;
         };
         ProjectMemberBody: {
+            /** @description Empty when the account is closed. That only happens in the cloud. */
             email: string;
             is_lead: boolean;
             name: string;
@@ -4493,6 +4529,85 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "sign-in-with-clerk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClerkSignInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClerkSignedInBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "forgot-password": {
         parameters: {
             query?: never;

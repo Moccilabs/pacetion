@@ -10,6 +10,7 @@ import { Button, buttonClass } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { TextField } from "../../components/field";
 import { Select } from "../../components/select";
+import { closedAccount } from "../../cloud";
 import { useInviteForm } from "../../invite-form";
 import { type Role, roles } from "../../roles";
 import { count } from "../../time";
@@ -52,7 +53,7 @@ export function MembersCard({ user, workspace, onDenied }: { user: User; workspa
                       <span className="truncate text-[14px] font-medium">{member.name}</span>
                       {person.isUser && <Badge>You</Badge>}
                     </span>
-                    <span className="truncate text-[12px] text-muted-foreground">{member.email}</span>
+                    <span className="truncate text-[12px] text-muted-foreground">{member.email || closedAccount}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1 text-[13px]">
                     <MemberRole {...person} className="w-[104px] sm:w-[130px]" />

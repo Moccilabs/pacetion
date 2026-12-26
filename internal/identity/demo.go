@@ -44,6 +44,6 @@ func (*Service) HasAccountsOutside(ctx context.Context, tx pgx.Tx, domain string
 // StartSession signs somebody in who has proved nothing: only the visitor of a demo is. It returns
 // the token for their cookie.
 func (*Service) StartSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, userAgent string, lifetime time.Duration) (string, error) {
-	session, err := createSession(ctx, tx, userID, withDemo, userAgent, lifetime)
+	session, err := createSession(ctx, tx, userID, origin{provider: withDemo}, userAgent, lifetime)
 	return session.Token, err
 }

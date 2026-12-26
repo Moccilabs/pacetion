@@ -26,8 +26,10 @@ type userBody struct {
 }
 
 func toBody(u User) userBody {
-	u.PasswordChangedAt = u.PasswordChangedAt.UTC()
-	return userBody(u)
+	return userBody{
+		ID: u.ID, Name: u.Name, Email: u.Email, IsInstanceAdmin: u.IsInstanceAdmin, Title: u.Title, Timezone: u.Timezone, Theme: u.Theme,
+		PasswordChangedAt: u.PasswordChangedAt.UTC(), PictureID: u.PictureID, HasPassword: u.HasPassword,
+	}
 }
 
 type userOutput struct {
