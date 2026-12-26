@@ -181,7 +181,9 @@ func (r *Registry) applicable(ctx context.Context, tx pgx.Tx) (*Registry, error)
 			sheets = append(sheets, s)
 		}
 	}
-	return &Registry{tables: tables, views: r.views, sheets: sheets, skipped: r.skipped}, nil
+	applicable := *r
+	applicable.tables, applicable.sheets = tables, sheets
+	return &applicable, nil
 }
 
 func (c Condition) holds(ctx context.Context, tx pgx.Tx) (bool, error) {
