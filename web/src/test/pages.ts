@@ -7,7 +7,7 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import type { Page, References, StoredDocument } from "../api/client";
 import type { Snapshot } from "../collab/shared-text";
-import { createEditor } from "../screens/work-item/editor";
+import { createEditor } from "../editor/create";
 import type { FakeProject } from "./projects";
 import { type Answer, problem } from "./server";
 
@@ -125,7 +125,7 @@ export function answerPages(state: State, method: string, parts: string[], body:
   return { body: asSeen(found, state.projects) };
 }
 
-/** What `openPageText` returns, without a server. Tests decide how it is. */
+/** What `openText` returns, without a server. Tests decide how it is. */
 export class FakeText {
   readonly document = new Y.Doc();
   readonly awareness = new Awareness(this.document);

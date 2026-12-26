@@ -186,8 +186,9 @@ func (h *Hub) publish(signal event.Signal) {
 			}
 		}
 	}
-	// Nobody has other rights after a page was archived, but whoever has it open loses it.
-	if changesAccess(signal.Type) || signal.Type == event.PageArchived {
+	// Nobody has other rights after a page was archived, but whoever has it open loses it. The description of
+	// a work item can only be read from then on.
+	if changesAccess(signal.Type) || signal.Type == event.PageArchived || signal.Type == event.WorkItemArchived {
 		for _, fn := range h.onAccess {
 			fn()
 		}

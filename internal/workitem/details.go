@@ -3,14 +3,11 @@ package workitem
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
-	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/workitem/store"
 )
 
@@ -144,29 +141,4 @@ func namesOf(names map[uuid.UUID]string, ids []uuid.UUID) []string {
 		list[n] = names[id]
 	}
 	return list
-}
-
-// ViewText lets everyone who sees a work item read its description, also of an archived one as
-// long as it can be restored.
-func (s *Service) ViewText(ctx context.Context, tx pgx.Tx, actor authz.Actor, id uuid.UUID) (uuid.UUID, error) {
-	row, _, err := s.see(ctx, tx, actor, id)
-	if err == nil && row.ArchivedAt != nil && time.Since(*row.ArchivedAt) > retention {
-		return uuid.Nil, httpapi.NotFound()
-	}
-	return row.ProjectID, err
-}
-
-// HoldText lets everyone who may change a work item change its description.
-func (s *Service) HoldText(ctx context.Context, tx pgx.Tx, actor authz.Actor, id uuid.UUID) (projectID uuid.UUID, err error) {
-	t := target{Ref: id.String()}
-	err = s.changeIn(ctx, tx, actor, []target{t}, authz.WorkItemEdit, nil, s.projects.Hold, func(c command) error {
-		projectID = c.rows[0].ProjectID
-		return c.open(t)
-	})
-	return projectID, err
-}
-
-// AttachText remembers the document of a description that was empty before.
-func (s *Service) AttachText(ctx context.Context, tx pgx.Tx, workspaceID, id, documentID uuid.UUID) error {
-	return store.New(tx).AttachDocument(ctx, store.AttachDocumentParams{WorkspaceID: workspaceID, ID: id, DocumentID: &documentID})
 }

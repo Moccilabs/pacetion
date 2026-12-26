@@ -12,6 +12,64 @@ import (
 	"github.com/google/uuid"
 )
 
+const addImages = `-- name: AddImages :exec
+INSERT INTO work_item_images (workspace_id, work_item_id, file_id)
+SELECT $1::uuid, $2::uuid, f.id FROM unnest($3::uuid[]) AS f (id)
+WHERE NOT EXISTS (SELECT FROM work_item_attachments a WHERE a.workspace_id = $1 AND a.work_item_id = $2 AND a.file_id = f.id)
+ON CONFLICT DO NOTHING
+`
+
+type AddImagesParams struct {
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	FileIds     []uuid.UUID
+}
+
+// What is an attachment of the work item needs nothing more.
+func (q *Queries) AddImages(ctx context.Context, arg AddImagesParams) error {
+	_, err := q.db.Exec(ctx, addImages, arg.WorkspaceID, arg.WorkItemID, arg.FileIds)
+	return err
+}
+
+const addItemMentions = `-- name: AddItemMentions :exec
+INSERT INTO work_item_mentions (workspace_id, work_item_id, mention_id, user_id)
+SELECT $1, $2, m.id, m.user_id FROM (SELECT unnest($3::uuid[]) AS id, unnest($4::uuid[]) AS user_id) m
+ON CONFLICT DO NOTHING
+`
+
+type AddItemMentionsParams struct {
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	Ids         []uuid.UUID
+	UserIds     []uuid.UUID
+}
+
+func (q *Queries) AddItemMentions(ctx context.Context, arg AddItemMentionsParams) error {
+	_, err := q.db.Exec(ctx, addItemMentions,
+		arg.WorkspaceID,
+		arg.WorkItemID,
+		arg.Ids,
+		arg.UserIds,
+	)
+	return err
+}
+
+const addItemStrangers = `-- name: AddItemStrangers :exec
+INSERT INTO work_item_mentions (workspace_id, work_item_id, mention_id) SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING
+`
+
+type AddItemStrangersParams struct {
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	Ids         []uuid.UUID
+}
+
+// The same for mentions of people who may not see the work item.
+func (q *Queries) AddItemStrangers(ctx context.Context, arg AddItemStrangersParams) error {
+	_, err := q.db.Exec(ctx, addItemStrangers, arg.WorkspaceID, arg.WorkItemID, arg.Ids)
+	return err
+}
+
 const addLabels = `-- name: AddLabels :exec
 INSERT INTO work_item_labels (workspace_id, work_item_id, label_id)
 SELECT $1::uuid, $2::uuid, unnest($3::uuid[])
@@ -423,6 +481,20 @@ func (q *Queries) DeleteLink(ctx context.Context, arg DeleteLinkParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const detach = `-- name: Detach :exec
+DELETE FROM work_item_attachments WHERE workspace_id = $1 AND file_id = $2
+`
+
+type DetachParams struct {
+	WorkspaceID uuid.UUID
+	FileID      uuid.UUID
+}
+
+func (q *Queries) Detach(ctx context.Context, arg DetachParams) error {
+	_, err := q.db.Exec(ctx, detach, arg.WorkspaceID, arg.FileID)
+	return err
+}
+
 const findExpired = `-- name: FindExpired :one
 SELECT project_id FROM work_items WHERE workspace_id = $1 AND archived_at <= now() - $2::interval ORDER BY archived_at LIMIT 1
 `
@@ -616,6 +688,49 @@ func (q *Queries) ListCommentFiles(ctx context.Context, arg ListCommentFilesPara
 	return items, nil
 }
 
+const listFilePlaces = `-- name: ListFilePlaces :many
+SELECT f.file_id::uuid AS file_id, w.project_id, w.archived_at FROM (
+    SELECT a.workspace_id, a.file_id, a.work_item_id FROM work_item_attachments a WHERE a.workspace_id = $1 AND a.file_id = ANY ($2::uuid[])
+    UNION ALL
+    SELECT i.workspace_id, i.file_id, i.work_item_id FROM work_item_images i WHERE i.workspace_id = $1 AND i.file_id = ANY ($2::uuid[])
+) f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
+WHERE w.archived_at IS NULL OR w.archived_at > now() - $3::interval
+`
+
+type ListFilePlacesParams struct {
+	WorkspaceID uuid.UUID
+	FileIds     []uuid.UUID
+	Retention   time.Duration
+}
+
+type ListFilePlacesRow struct {
+	FileID     uuid.UUID
+	ProjectID  uuid.UUID
+	ArchivedAt *time.Time
+}
+
+// The work items that have some files, as an attachment or as an image that was copied into the
+// description. Without those that nobody can restore any more.
+func (q *Queries) ListFilePlaces(ctx context.Context, arg ListFilePlacesParams) ([]ListFilePlacesRow, error) {
+	rows, err := q.db.Query(ctx, listFilePlaces, arg.WorkspaceID, arg.FileIds, arg.Retention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFilePlacesRow
+	for rows.Next() {
+		var i ListFilePlacesRow
+		if err := rows.Scan(&i.FileID, &i.ProjectID, &i.ArchivedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInvolved = `-- name: ListInvolved :many
 SELECT p.user_id::uuid AS user_id, min(p.since)::timestamptz AS since FROM (
     SELECT w.created_by AS user_id, w.created_at AS since FROM work_items w WHERE w.workspace_id = $1 AND w.id = $2
@@ -787,6 +902,35 @@ func (q *Queries) ListItemsByNumber(ctx context.Context, arg ListItemsByNumberPa
 	return items, nil
 }
 
+const listKnownMentions = `-- name: ListKnownMentions :many
+SELECT mention_id FROM work_item_mentions WHERE workspace_id = $1 AND work_item_id = $2
+`
+
+type ListKnownMentionsParams struct {
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+}
+
+func (q *Queries) ListKnownMentions(ctx context.Context, arg ListKnownMentionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listKnownMentions, arg.WorkspaceID, arg.WorkItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var mention_id uuid.UUID
+		if err := rows.Scan(&mention_id); err != nil {
+			return nil, err
+		}
+		items = append(items, mention_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMentions = `-- name: ListMentions :many
 SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 AND comment_id = $2 ORDER BY user_id
 `
@@ -817,7 +961,9 @@ func (q *Queries) ListMentions(ctx context.Context, arg ListMentionsParams) ([]u
 }
 
 const listNeededFiles = `-- name: ListNeededFiles :many
-SELECT file_id FROM work_item_attachments WHERE workspace_id = $1 AND file_id = ANY ($2::uuid[])
+SELECT a.file_id FROM work_item_attachments a WHERE a.workspace_id = $1 AND a.file_id = ANY ($2::uuid[])
+UNION
+SELECT i.file_id FROM work_item_images i WHERE i.workspace_id = $1 AND i.file_id = ANY ($2::uuid[])
 `
 
 type ListNeededFilesParams struct {

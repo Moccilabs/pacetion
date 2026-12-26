@@ -35,7 +35,9 @@ func TestAnswersToReplacing(t *testing.T) {
 		{answer: http.StatusNoContent},
 		{answer: http.StatusConflict, refused: true},
 		{answer: http.StatusServiceUnavailable, status: http.StatusServiceUnavailable},
-		{answer: http.StatusRequestEntityTooLarge, status: http.StatusUnprocessableEntity, message: "the page with all its earlier changes would be larger than 10 MB"},
+		{answer: http.StatusRequestEntityTooLarge, status: http.StatusUnprocessableEntity, message: "the text with all its earlier changes would be larger than 10 MB"},
+		{answer: http.StatusUnprocessableEntity, status: http.StatusConflict},
+		{answer: http.StatusBadRequest, status: http.StatusUnprocessableEntity, message: "the text cannot be shown in the editor, for example because cells of a table overlap"},
 	} {
 		status = tc.answer
 		refused, err := service.replace(t.Context(), uuid.New(), uuid.New(), replacement{})

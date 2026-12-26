@@ -493,7 +493,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an attachment
-         * @description For whoever uploaded it, the lead of the project, admins and owners. It is gone for good. Also deletes a file that still waits for its comment.
+         * @description For whoever uploaded it, the lead of the project, admins and owners. It is gone for good, except where somebody has copied it into another text as an image. Also deletes a file that still waits for its comment.
          */
         delete: operations["delete-attachment"];
         options?: never;
@@ -510,7 +510,7 @@ export interface paths {
         };
         /**
          * Get the content of an attachment
-         * @description For everyone who sees the work item. Browsers show PNG, JPEG, GIF and WebP images, and save everything else. Ranges work, so that a download can go on after a break.
+         * @description For everyone who sees a work item that has it, also as an image in the description. Browsers show PNG, JPEG, GIF and WebP images, and save everything else. Ranges work, so that a download can go on after a break.
          */
         get: operations["download-attachment"];
         put?: never;
@@ -579,7 +579,7 @@ export interface paths {
         get: operations["get-document"];
         /**
          * Save a formatted text
-         * @description For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` gets 409 with the code `editor_outdated`: load the page again. Whoever has a page open sees the new text at once. While the service for editing together does not work, the text of a page cannot change, and the answer is 503.
+         * @description For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` gets 409 with the code `editor_outdated`: load the page again. Whoever has the text open sees the new one at once. While the service for editing together does not work, no text can change, and the answer is 503. A text that can only be read gets 409 with the code `read_only`, and one that cannot be made ready for editing `document_unreadable`.
          */
         put: operations["save-document"];
         post?: never;
@@ -600,7 +600,7 @@ export interface paths {
         put?: never;
         /**
          * Open a text for editing it together
-         * @description For the text of a page. Work items have none of these. An editor with another `schema_version` than the server gets 409 with the code `editor_outdated`, and one that opens a text of a newer server `document_newer`. The answer is 503 with the code `collaboration_unavailable` while the service for editing together does not work, and with `collaboration_missing` in an installation without it. The text can be read all the same.
+         * @description For the text of a page or the description of a work item. An editor with another `schema_version` than the server gets 409 with the code `editor_outdated`, and one that opens a text of a newer server `document_newer`. The answer is 503 with the code `collaboration_unavailable` while the service for editing together does not work, and with `collaboration_missing` in an installation without it. The text can be read all the same.
          */
         post: operations["open-document"];
         delete?: never;
@@ -4241,7 +4241,7 @@ export interface components {
              * @description When it arrived, or came back after a snooze.
              */
             at: string;
-            /** @description For the reasons mention and comment. Missing when the comment is deleted, and for a page. */
+            /** @description For the reasons mention and comment. Missing when the comment is deleted, for a page, and with in_description. */
             comment?: components["schemas"]["NotifiedCommentBody"];
             /** @description Only for the reason cycle. */
             cycle?: components["schemas"]["NotifiedCycleBody"];
@@ -4253,6 +4253,8 @@ export interface components {
              */
             due_date?: string;
             id: string;
+            /** @description For the reason mention: whether it is in the description of the work item, and not in a comment. */
+            in_description?: boolean;
             /**
              * @description The service that did it, when no person did.
              * @enum {string}

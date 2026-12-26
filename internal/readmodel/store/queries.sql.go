@@ -2824,6 +2824,7 @@ const listNotifications = `-- name: ListNotifications :many
 SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.cycle_id, n.page_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
     g.title AS page_title, g.archived_at AS page_archived_at,
     p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
+    (why.reason = 'mention' AND n.work_item_id IS NOT NULL AND n.comment_id IS NULL)::boolean AS in_description,
     COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed, COALESCE(last.integration, '')::text AS integration,
     cy.name AS cycle_name, (cy.completed_at IS NOT NULL)::boolean AS cycle_completed,
     (SELECT count(*) FROM work_items o JOIN project_statuses os ON os.workspace_id = o.workspace_id AND os.id = o.status_id
@@ -2892,6 +2893,7 @@ type ListNotificationsRow struct {
 	ArchivedAt     *time.Time
 	CommentID      *uuid.UUID
 	Comment        string
+	InDescription  bool
 	FirstChanges   []byte
 	LastChanges    []byte
 	Completed      bool
@@ -2952,6 +2954,7 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 			&i.ArchivedAt,
 			&i.CommentID,
 			&i.Comment,
+			&i.InDescription,
 			&i.FirstChanges,
 			&i.LastChanges,
 			&i.Completed,
@@ -3084,7 +3087,8 @@ const listPersonNames = `-- name: ListPersonNames :many
 SELECT u.id, u.name FROM users u
 WHERE u.id = ANY ($1::uuid[])
   AND (EXISTS (SELECT FROM memberships m WHERE m.workspace_id = $2 AND m.user_id = u.id)
-    OR EXISTS (SELECT FROM page_mentions n WHERE n.workspace_id = $2 AND n.user_id = u.id))
+    OR EXISTS (SELECT FROM page_mentions n WHERE n.workspace_id = $2 AND n.user_id = u.id)
+    OR EXISTS (SELECT FROM work_item_mentions n WHERE n.workspace_id = $2 AND n.user_id = u.id))
 `
 
 type ListPersonNamesParams struct {
@@ -3630,7 +3634,8 @@ FROM projects p
 JOIN users u ON u.id = ANY ($3::uuid[])
 LEFT JOIN memberships m ON m.workspace_id = p.workspace_id AND m.user_id = u.id
 WHERE p.workspace_id = $4 AND p.id = $5
-  AND (m.id IS NOT NULL OR EXISTS (SELECT FROM page_mentions k WHERE k.workspace_id = p.workspace_id AND k.page_id = $6::uuid AND k.user_id = u.id))
+  AND (m.id IS NOT NULL OR EXISTS (SELECT FROM page_mentions k WHERE k.workspace_id = p.workspace_id AND k.page_id = $6::uuid AND k.user_id = u.id)
+    OR EXISTS (SELECT FROM work_item_mentions k WHERE k.workspace_id = p.workspace_id AND k.work_item_id = $6::uuid AND k.user_id = u.id))
 `
 
 type ListReferredPeopleParams struct {
@@ -3906,7 +3911,7 @@ WHERE n.workspace_id = $2 AND n.user_id = $3 AND why.reason = ANY ($4::text[])
   AND p.archived_at IS NULL AND ($5::boolean OR p.id = ANY ($6::uuid[]))
   AND (why.reason = 'cycle' OR n.page_id IS NOT NULL OR w.id IS NOT NULL AND (w.archived_at IS NULL OR w.archived_at > now() - $7::interval))
   AND (n.page_id IS NULL OR EXISTS (SELECT FROM pages g WHERE g.workspace_id = n.workspace_id AND g.id = n.page_id AND g.archived_at IS NULL))
-  AND (why.reason NOT IN ('mention', 'comment') OR n.page_id IS NOT NULL
+  AND (why.reason NOT IN ('mention', 'comment') OR n.page_id IS NOT NULL OR why.reason = 'mention' AND n.comment_id IS NULL
     OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
   AND (why.reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
   AND (why.reason <> 'cycle' OR EXISTS (

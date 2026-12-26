@@ -56,19 +56,28 @@ write_page() {
   text=$api/workspaces/first/documents/page/$page
   write_text "$1"
 }
+# write_description does the same for a work item. It keeps the address in $description.
+write_description() {
+  post projects '{"name":"Website","identifier":"WEB"}' >/dev/null
+  item=$(post projects/WEB/work-items '{"title":"Header","priority":"none"}' | id_in)
+  description=$api/workspaces/first/documents/work_item/$item
+  write_text "$1" "$description"
+}
 post() { curl -fsS -b "$work/cookies" -H 'Content-Type: application/json' -d "$2" "$api/workspaces/first/$1"; }
 id_in() { grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4; }
 # The app refuses a text of an older editor.
 schema=$(sed -n 's/.*"x-schema-version": *\([0-9]*\).*/\1/p' packages/editor-schema/schema.json)
-# write_text replaces the text of the page. That only works when the app and the collab service
-# reach each other and know the same secret.
+# write_text replaces the text of the page, or the one at another address. That only works when the app
+# and the collab service reach each other and know the same secret.
 write_text() {
-  version=$(curl -fsS -b "$work/cookies" "$text" | sed 's/.*"version":\([0-9]*\).*/\1/')
+  to=${2:-$text}
+  version=$(curl -fsS -b "$work/cookies" "$to" | sed 's/.*"version":\([0-9]*\).*/\1/')
   look='"textColor":"default","backgroundColor":"default"'
   block="{\"id\":\"rule\",\"type\":\"paragraph\",\"props\":{$look,\"textAlignment\":\"left\"},\"content\":[{\"type\":\"text\",\"text\":\"$1\",\"styles\":{}}],\"children\":[]}"
   curl -fsS -o /dev/null -X PUT -b "$work/cookies" -H 'Content-Type: application/json' \
-    -d "{\"version\":$version,\"schema_version\":$schema,\"content\":[$block]}" "$text"
+    -d "{\"version\":$version,\"schema_version\":$schema,\"content\":[$block]}" "$to"
 }
-read_page() { curl -fsS -b "$work/cookies" "$text" | grep -o '"text":"[^"]*"' | cut -d'"' -f4; }
+read_page() { read_text "$text"; }
+read_text() { curl -fsS -b "$work/cookies" "$1" | grep -o '"text":"[^"]*"' | cut -d'"' -f4; }
 # list_pages prints the tree of the project, with what the user keeps at hand.
 list_pages() { curl -fsS -b "$work/cookies" "$api/workspaces/first/projects/HAN/pages"; }

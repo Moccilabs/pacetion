@@ -7,7 +7,7 @@ import { project } from "./test/projects";
 import { acme, fakeServer, problem, rafi } from "./test/server";
 import { streams } from "./test/stream";
 
-vi.mock("./collab/open", () => ({ openPageText: (_slug: string, _page: string, user: { id: string; name: string }) => new FakeText(user) }));
+vi.mock("./collab/open", () => ({ openText: (_slug: string, _owner: object, user: { id: string; name: string }) => new FakeText(user) }));
 vi.mock("./collab/local-store", () => ({ localStore: { has: async () => false, forget: async () => {} } }));
 
 beforeEach(() => {

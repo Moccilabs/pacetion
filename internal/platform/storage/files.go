@@ -345,6 +345,36 @@ func (s *Store) Remove(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, id
 	return nil
 }
 
+// Release removes those of the files that no owner needs any more. Whoever had them has forgotten them in
+// this transaction, but other things may have the same file, such as a text that somebody copied an image into.
+func (s *Store) Release(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids ...uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	// Nobody else begins to need one of them from here on.
+	files, err := s.find(ctx, tx, workspaceID, "id = ANY ($1) ORDER BY id FOR UPDATE", ids)
+	if err != nil {
+		return err
+	}
+	byType := map[string][]uuid.UUID{}
+	for _, f := range files {
+		byType[f.OwnerType] = append(byType[f.OwnerType], f.ID)
+	}
+	var unneeded []uuid.UUID
+	for ownerType, ids := range byType {
+		needed, err := s.Owners[ownerType](ctx, tx, workspaceID, ids)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if !slices.Contains(needed, id) {
+				unneeded = append(unneeded, id)
+			}
+		}
+	}
+	return s.Remove(ctx, tx, workspaceID, unneeded...)
+}
+
 func known(id uuid.UUID) *uuid.UUID {
 	if id == uuid.Nil {
 		return nil

@@ -291,12 +291,13 @@ test("a text cannot get too large, and others are not disturbed", async () => {
 });
 
 /** What the Go server does when somebody gives a text a new content through the API. */
-const replaceAt = (port: number) => (version: number, text: string) =>
+const put = (port: number, version: number, content: unknown[]) =>
   fetch(`http://127.0.0.1:${port}/workspaces/${path.workspaceId}/documents/${path.documentId}`, {
     method: "PUT",
     headers: { authorization: `Bearer ${secret}` },
-    body: JSON.stringify({ version, content: [paragraph(text)], user_id: "bot" }),
+    body: JSON.stringify({ version, content, user_id: "bot" }),
   }).then(({ status }) => status);
+const replaceAt = (port: number) => (version: number, text: string) => put(port, version, [paragraph(text)]);
 
 test("a new content that cannot be stored changes nothing", async () => {
   const app = new FakeApp();
@@ -413,4 +414,56 @@ test("a text from a newer server stays closed", async () => {
   const maya = join(port, "maya");
   await vi.waitFor(() => expect(maya.events[0]).toBe(`refused ${reasons.unavailable}`));
   expect(app.state).toBeNull();
+});
+
+test("a text that no editor can show is refused, and stays as it is", async () => {
+  const app = new FakeApp();
+  const cell = { type: "tableCell", content: [], props: { textColor: "default", backgroundColor: "default", textAlignment: "left", colspan: 1, rowspan: 5 } };
+  app.seed = [{ id: "t", type: "table", props: { textColor: "default" }, content: { type: "tableContent", columnWidths: [], rows: [{ cells: [cell] }] }, children: [] }];
+  const { port } = await start(app);
+  const maya = join(port, "maya");
+  await vi.waitFor(() => expect(maya.events).toContain(`refused ${reasons.unreadable}`));
+  expect(await put(port, 1, [paragraph("New")])).toBe(422);
+  expect(app.state).toBeNull();
+  expect(app.changes).toEqual([]);
+});
+
+/** A table whose cells are this wide and this tall. */
+const tableOf = (...rows: [colspan: number, rowspan: number][][]) => ({
+  id: "t",
+  type: "table",
+  props: { textColor: "default" },
+  content: {
+    type: "tableContent",
+    columnWidths: [],
+    rows: rows.map((cells) => ({ cells: cells.map(([colspan, rowspan]) => ({ type: "tableCell", content: [], props: { textColor: "default", backgroundColor: "default", textAlignment: "left", colspan, rowspan } })) })),
+  },
+  children: [],
+});
+
+test.each([
+  ["cells that overlap", tableOf([[1, 1], [1, 2]], [[2, 1]])],
+  ["a cell that is taller than the table", tableOf([[1, 3]])],
+])("a new content with %s is refused, and changes nothing", async (_, table) => {
+  const app = new FakeApp();
+  app.seed = [paragraph("Before")];
+  const { port } = await start(app);
+  const maya = join(port, "maya");
+  await maya.synced();
+  const { state, version, content } = app;
+  expect(await put(port, version, [paragraph("After"), table])).toBe(400);
+  expect([app.state, app.version, app.content, app.changes]).toEqual([state, version, content, []]);
+  expect(maya.text()).toBe("Before");
+  expect(await put(port, version, [paragraph("After")])).toBe(204);
+});
+
+test("the same blocks again are no change, whatever version they come from", async () => {
+  const app = new FakeApp();
+  const blocks = [paragraph("Notes")];
+  app.seed = blocks;
+  const { port } = await start(app);
+  expect(await put(port, 7, blocks)).toBe(204);
+  expect(app.changes).toEqual([]);
+  expect(await put(port, 1, [paragraph("Other")])).toBe(204);
+  expect(app.changes).toHaveLength(1);
 });

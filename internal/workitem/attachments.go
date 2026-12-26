@@ -157,17 +157,34 @@ func (s *Service) attachment(ctx context.Context, tx pgx.Tx, actor authz.Actor, 
 	return files[0], place, nil
 }
 
-// openAttachment returns a file and its content to everyone who sees the work item, also an archived
-// one as long as it can be restored. For all others there is no such file (INV-1).
+// openAttachment returns a file and its content to everyone who sees a work item that has it, also in the
+// description and also an archived one as long as it can be restored. For all others there is no such file (INV-1).
 func (s *Service) openAttachment(ctx context.Context, actor authz.Actor, id uuid.UUID) (f storage.File, content io.ReadSeekCloser, err error) {
 	if err := s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		found, place, err := s.attachment(ctx, tx, actor, id)
+		places, err := store.New(tx).ListFilePlaces(ctx, store.ListFilePlacesParams{WorkspaceID: actor.WorkspaceID, FileIds: []uuid.UUID{id}, Retention: retention})
 		if err != nil {
 			return err
 		}
-		f = found
-		_, err = s.ViewText(ctx, tx, actor, place.WorkItemID)
-		return err
+		for _, p := range places {
+			if !authz.Can(actor, authz.ProjectView, authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: p.ProjectID}) {
+				continue
+			}
+			// Nobody sees the work items of an archived project.
+			if _, err := s.projects.Identifier(ctx, tx, actor.WorkspaceID, p.ProjectID); isNotFound(err) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			files, err := s.files.Get(ctx, tx, actor.WorkspaceID, id)
+			if err == nil && len(files) > 0 {
+				f = files[0]
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return httpapi.NotFound()
 	}); err != nil {
 		return f, nil, err
 	}
@@ -175,7 +192,8 @@ func (s *Service) openAttachment(ctx context.Context, actor authz.Actor, id uuid
 	return f, content, storage.Explain(ctx, err)
 }
 
-// removeAttachment deletes a file for good.
+// removeAttachment takes a file away from a work item. It is gone for good, unless somebody has copied it
+// into another text as an image.
 func (s *Service) removeAttachment(ctx context.Context, actor authz.Actor, id uuid.UUID) error {
 	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		_, place, err := s.attachment(ctx, tx, actor, id)
@@ -198,7 +216,10 @@ func (s *Service) removeAttachment(ctx context.Context, actor authz.Actor, id uu
 			if !authz.Can(c.actor, authz.AttachmentDelete, fileResource(c.rows[0], f)) {
 				return httpapi.Forbidden()
 			}
-			if err := s.files.Remove(ctx, tx, actor.WorkspaceID, id); err != nil {
+			if err := c.q.Detach(ctx, store.DetachParams{WorkspaceID: actor.WorkspaceID, FileID: id}); err != nil {
+				return err
+			}
+			if err := s.files.Release(ctx, tx, actor.WorkspaceID, id); err != nil {
 				return err
 			}
 			changes := map[string]event.Change{"attachment_id": {Old: id}, "file_name": {Old: f.Name}}
@@ -281,7 +302,7 @@ func (s *Service) registerAttachments(members huma.API) {
 	huma.Register(members, huma.Operation{
 		OperationID: "download-attachment", Method: http.MethodGet, Path: "/attachments/{attachment}/file", Tags: tags,
 		Summary: "Get the content of an attachment",
-		Description: "For everyone who sees the work item. Browsers show PNG, JPEG, GIF and WebP images, and save everything else. " +
+		Description: "For everyone who sees a work item that has it, also as an image in the description. Browsers show PNG, JPEG, GIF and WebP images, and save everything else. " +
 			"Ranges work, so that a download can go on after a break.",
 		Responses: storage.FileResponse(), Errors: append([]int{http.StatusUnprocessableEntity}, storage.DownloadErrors...),
 	}, func(ctx context.Context, in *oneAttachmentInput) (*huma.StreamResponse, error) {
@@ -295,7 +316,7 @@ func (s *Service) registerAttachments(members huma.API) {
 	huma.Register(members, huma.Operation{
 		OperationID: "delete-attachment", Method: http.MethodDelete, Path: "/attachments/{attachment}", Tags: tags,
 		Summary:       "Delete an attachment",
-		Description:   "For whoever uploaded it, the lead of the project, admins and owners. It is gone for good. Also deletes a file that still waits for its comment.",
+		Description:   "For whoever uploaded it, the lead of the project, admins and owners. It is gone for good, except where somebody has copied it into another text as an image. Also deletes a file that still waits for its comment.",
 		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusForbidden, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *oneAttachmentInput) (*struct{}, error) {
 		return nil, s.removeAttachment(ctx, httpapi.CurrentActor(ctx), in.Attachment)

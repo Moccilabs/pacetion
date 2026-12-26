@@ -75,6 +75,7 @@ var workspaceKinds = map[Type]Kind{
 	WorkItemArchived:       {Fields: "archived_at"},
 	WorkItemRestored:       {Fields: "archived_at"},
 	WorkItemDeleted:        {Fields: "code"},
+	WorkItemMentioned:      {Fields: "mentioned_ids"},
 	WorkItemSubTaskAdded:   {Fields: "work_item_id"},
 	WorkItemSubTaskRemoved: {Fields: "work_item_id"},
 	WorkItemLinked:         {Fields: "work_item_id"},

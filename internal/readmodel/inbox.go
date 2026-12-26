@@ -71,20 +71,21 @@ type notifiedStatusBody struct {
 }
 
 type notificationBody struct {
-	ID           uuid.UUID            `json:"id"`
-	Reason       string               `json:"reason" enum:"mention,assignment,comment,status,due_date,cycle" doc:"The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle."`
-	At           time.Time            `json:"at" doc:"When it arrived, or came back after a snooze."`
-	Actor        *personBody          `json:"actor,omitempty" doc:"Who did it. Missing when the account is gone, or when the system did it."`
-	Integration  string               `json:"integration,omitempty" enum:"github" doc:"The service that did it, when no person did."`
-	WorkItem     *notifiedItemBody    `json:"work_item,omitempty" doc:"Missing for the reason cycle, and for the reason mention when there is a page."`
-	Cycle        *notifiedCycleBody   `json:"cycle,omitempty" doc:"Only for the reason cycle."`
-	Page         *notifiedPageBody    `json:"page,omitempty" doc:"The page that somebody is mentioned in, for the reason mention."`
-	Comment      *notifiedCommentBody `json:"comment,omitempty" doc:"For the reasons mention and comment. Missing when the comment is deleted, and for a page."`
-	Status       *notifiedStatusBody  `json:"status,omitempty" doc:"For the reason status. Missing when the work item is deleted."`
-	DueDate      *httpapi.Date        `json:"due_date,omitempty" doc:"For the reason due_date: the date that it reminds of. The work item may have another one now. For the reason cycle: the last day of the cycle."`
-	Read         bool                 `json:"read"`
-	Done         bool                 `json:"done"`
-	SnoozedUntil *time.Time           `json:"snoozed_until,omitempty" doc:"Set while it is not in the inbox because of a snooze."`
+	ID            uuid.UUID            `json:"id"`
+	Reason        string               `json:"reason" enum:"mention,assignment,comment,status,due_date,cycle" doc:"The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle."`
+	At            time.Time            `json:"at" doc:"When it arrived, or came back after a snooze."`
+	Actor         *personBody          `json:"actor,omitempty" doc:"Who did it. Missing when the account is gone, or when the system did it."`
+	Integration   string               `json:"integration,omitempty" enum:"github" doc:"The service that did it, when no person did."`
+	WorkItem      *notifiedItemBody    `json:"work_item,omitempty" doc:"Missing for the reason cycle, and for the reason mention when there is a page."`
+	Cycle         *notifiedCycleBody   `json:"cycle,omitempty" doc:"Only for the reason cycle."`
+	Page          *notifiedPageBody    `json:"page,omitempty" doc:"The page that somebody is mentioned in, for the reason mention."`
+	Comment       *notifiedCommentBody `json:"comment,omitempty" doc:"For the reasons mention and comment. Missing when the comment is deleted, for a page, and with in_description."`
+	InDescription bool                 `json:"in_description,omitempty" doc:"For the reason mention: whether it is in the description of the work item, and not in a comment."`
+	Status        *notifiedStatusBody  `json:"status,omitempty" doc:"For the reason status. Missing when the work item is deleted."`
+	DueDate       *httpapi.Date        `json:"due_date,omitempty" doc:"For the reason due_date: the date that it reminds of. The work item may have another one now. For the reason cycle: the last day of the cycle."`
+	Read          bool                 `json:"read"`
+	Done          bool                 `json:"done"`
+	SnoozedUntil  *time.Time           `json:"snoozed_until,omitempty" doc:"Set while it is not in the inbox because of a snooze."`
 }
 
 type inboxBody struct {
@@ -247,6 +248,7 @@ func toNotifications(ctx context.Context, q *store.Queries, actor authz.Actor, r
 			body.Actor = &personBody{UserID: *row.ActorID, Name: row.ActorName}
 		}
 		if body.WorkItem != nil && body.WorkItem.State != stateDeleted {
+			body.InDescription = row.InDescription
 			if row.CommentID != nil {
 				body.Comment = &notifiedCommentBody{ID: *row.CommentID, Excerpt: excerpt(row.Comment, names)}
 			}

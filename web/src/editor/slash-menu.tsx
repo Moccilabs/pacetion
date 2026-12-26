@@ -1,8 +1,8 @@
 import type { BlockNoteEditor, PartialBlock } from "@blocknote/core";
 import { insertOrUpdateBlockForSlashMenu, SuggestionMenu } from "@blocknote/core/extensions";
 import type { RefObject } from "react";
-import { Suggestions, type SuggestionsHandle, useSuggestionQuery } from "../../editor/suggestions";
-import { type Editor, kinds } from "../../editor/toolbar";
+import { Suggestions, type SuggestionsHandle, useSuggestionQuery } from "./suggestions";
+import { type Editor, kinds } from "./toolbar";
 
 type NewBlock = PartialBlock;
 type Choice = { id: string; name: string; keys?: string | undefined; words: string; block?: NewBlock };

@@ -33,6 +33,7 @@ type UnreadNotification struct {
 	Project     string     // its identifier
 	Open        int        // how many work items the recipient still has in a cycle
 	Comment     string     // how it begins
+	Described   bool       // for a mention that is in the description of the work item
 	DueDate     *time.Time // of the work item, or for a reminder the date that it is about
 	From, To    string     // names of statuses
 	Completed   bool
@@ -148,6 +149,7 @@ func contents(ctx context.Context, q *store.Queries, actor authz.Actor, ids []uu
 		if body.Comment != nil {
 			u.Comment = body.Comment.Excerpt
 		}
+		u.Described = body.InDescription
 		if body.Status != nil {
 			u.From, u.To, u.Completed = body.Status.From, body.Status.To, body.Status.Completed
 		}

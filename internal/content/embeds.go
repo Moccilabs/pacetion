@@ -3,6 +3,7 @@ package content
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -19,19 +20,21 @@ import (
 )
 
 // TextKept looks for what is new in the text of a page: whoever is mentioned for the first time hears of
-// it, and images that were copied from another page belong to this one, too.
+// it, and images that were copied from elsewhere belong to this page, too.
 func (s *Service) TextKept(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID, by []uuid.UUID, embeds editorschema.Embeds) error {
 	row, err := store.New(tx).GetEvenArchived(ctx, store.GetEvenArchivedParams{WorkspaceID: workspaceID, ID: id})
 	if err != nil {
 		return orNotFound(err)
 	}
+	if len(embeds.Files) > 0 {
+		if err := store.New(tx).AddFiles(ctx, store.AddFilesParams{WorkspaceID: workspaceID, PageID: id, FileIds: embeds.Files}); err != nil {
+			return err
+		}
+	}
 	if row.ArchivedAt != nil {
-		return nil // these are the last words before it was archived. What is new in them waits for the next ones
+		return nil // these are the last words before it was archived. Who is mentioned in them hears of it with the next ones
 	}
-	if err := s.keepMentions(ctx, tx, row, by, embeds.Mentions); err != nil {
-		return err
-	}
-	return s.keepFiles(ctx, tx, row, by, embeds.Files)
+	return s.keepMentions(ctx, tx, row, by, embeds.Mentions)
 }
 
 func (s *Service) keepMentions(ctx context.Context, tx pgx.Tx, row store.Page, by []uuid.UUID, mentions []editorschema.Mention) error {
@@ -79,21 +82,7 @@ func (s *Service) keepMentions(ctx context.Context, tx pgx.Tx, row store.Page, b
 	if err := q.AddMentions(ctx, told); err != nil {
 		return err
 	}
-	// Several people may have typed since the last copy, and nobody knows who of them it was. Nobody
-	// mentions themselves, so it was somebody else then.
-	mentioned := map[uuid.UUID][]uuid.UUID{}
-	for _, id := range told.UserIds {
-		actor := uuid.Nil
-		for _, typed := range by {
-			if typed != id || actor == uuid.Nil {
-				actor = typed
-			}
-		}
-		if !slices.Contains(mentioned[actor], id) {
-			mentioned[actor] = append(mentioned[actor], id)
-		}
-	}
-	for actor, ids := range mentioned {
+	for actor, ids := range editorschema.Mentioned(told.UserIds, by) {
 		if err := s.events.Publish(ctx, tx, about(authz.Actor{UserID: actor}, row, event.PageMentioned, map[string]event.Change{"mentioned_ids": {New: ids}})); err != nil {
 			return err
 		}
@@ -118,40 +107,25 @@ func (s *Service) whoSees(ctx context.Context, tx pgx.Tx, row store.Page, people
 	return visible, nil
 }
 
-// keepFiles gives a page the images that somebody has copied there from a page that they see.
-func (s *Service) keepFiles(ctx context.Context, tx pgx.Tx, row store.Page, by []uuid.UUID, files []uuid.UUID) error {
-	if len(files) == 0 || len(by) == 0 {
-		return nil
-	}
-	q := store.New(tx)
-	places, err := q.ListFilePages(ctx, store.ListFilePagesParams{WorkspaceID: row.WorkspaceID, FileIds: files})
+// TextFiles returns those of the images that somebody of these people sees in a page.
+func (s *Service) TextFiles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, people, files []uuid.UUID) ([]uuid.UUID, error) {
+	places, err := store.New(tx).ListFilePages(ctx, store.ListFilePagesParams{WorkspaceID: workspaceID, FileIds: files})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	here := map[uuid.UUID]bool{}
+	seen := map[uuid.UUID]bool{}
 	for _, p := range places {
-		here[p.FileID] = here[p.FileID] || p.PageID == row.ID
-	}
-	var copied []uuid.UUID
-	for _, p := range places {
-		if here[p.FileID] {
+		if seen[p.FileID] {
 			continue
 		}
-		for _, id := range by {
-			visible, err := s.whoSees(ctx, tx, store.Page{WorkspaceID: row.WorkspaceID, ProjectID: p.ProjectID}, []uuid.UUID{id})
-			if err != nil {
-				return err
-			}
-			if visible[id] {
-				here[p.FileID], copied = true, append(copied, p.FileID)
-				break
-			}
+		visible, err := s.whoSees(ctx, tx, store.Page{WorkspaceID: workspaceID, ProjectID: p.ProjectID}, people)
+		if err != nil {
+			return nil, err
 		}
+		seen[p.FileID] = slices.Contains(slices.Collect(maps.Values(visible)), true)
 	}
-	if len(copied) == 0 {
-		return nil
-	}
-	return q.AddFiles(ctx, store.AddFilesParams{WorkspaceID: row.WorkspaceID, PageID: row.ID, FileIds: copied})
+	maps.DeleteFunc(seen, func(_ uuid.UUID, visible bool) bool { return !visible })
+	return slices.Collect(maps.Keys(seen)), nil
 }
 
 // NeededFiles is the storage.Owner of the images in pages.

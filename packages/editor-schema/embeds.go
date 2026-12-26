@@ -1,6 +1,10 @@
 package editorschema
 
-import "github.com/google/uuid"
+import (
+	"slices"
+
+	"github.com/google/uuid"
+)
 
 // Mention is one place in a text that names a person. Its ID stays the same while the text around it changes.
 type Mention struct{ ID, UserID uuid.UUID }
@@ -52,4 +56,23 @@ func EmbedsOf(blocks []any) Embeds {
 	}
 	read(blocks)
 	return found
+}
+
+// Mentioned returns who hears of new mentions, by the person who most likely wrote them. by lists who has
+// typed since the last copy of the text, the latest at the end: nobody knows who of them it was. Nobody
+// mentions themselves, so it was somebody else, if there is one.
+func Mentioned(people, by []uuid.UUID) map[uuid.UUID][]uuid.UUID {
+	mentioned := map[uuid.UUID][]uuid.UUID{}
+	for _, id := range people {
+		actor := uuid.Nil
+		for _, typed := range by {
+			if typed != id || actor == uuid.Nil {
+				actor = typed
+			}
+		}
+		if !slices.Contains(mentioned[actor], id) {
+			mentioned[actor] = append(mentioned[actor], id)
+		}
+	}
+	return mentioned
 }

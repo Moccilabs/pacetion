@@ -13,6 +13,55 @@ export function clean(blocks: EditorBlock[]): Block[] {
   return cleaned;
 }
 
+/**
+ * Returns valid blocks in the one form that every text has which says the same: two texts are the same if
+ * these are equal. What may differ without any difference for people is
+ * - a property that is missing or has its default, such as a style that is false,
+ * - empty lines at the end,
+ * - how a text with the same styles, or a link to the same address, is split into parts, and parts without any text,
+ * - the styles of a line break, and those inside a code block, which nobody ever sees,
+ * - in a table, empty cells at the end of a row that is shorter than the others, widths of columns that are not
+ *   there, and whether it is the first row or the first column that makes a cell a header.
+ */
+export const sameForm = (blocks: Block[]): Block[] => clean(blocks as unknown as EditorBlock[]).map(joined);
+
+const joined = (block: Block): Block => {
+  const children = block.children.map(joined);
+  if (block.type !== "table") return { ...block, content: joinParts(block.content), children } as Block;
+  const rows = filled(block.content.rows).map(({ cells }) => ({ cells: cells.map((cell) => ({ ...cell, content: joinParts(cell.content) })) }));
+  const { starts, widths } = gridOf(rows);
+  const { headerRows, headerCols } = block.content;
+  // One cell can be all of the first row or of the first column.
+  const isRow = starts[0]!.every((column) => column === 0);
+  const isColumn = starts.every((columns, row) => row === 0 || !columns.includes(0));
+  const columnWidths = Array.from({ length: Math.max(...widths) }, (_, column) => block.content.columnWidths[column] ?? null);
+  const content: TableContent = {
+    type: "tableContent",
+    columnWidths,
+    ...((headerRows || (headerCols && isRow)) && { headerRows: 1 }),
+    ...((headerCols || (headerRows && isColumn)) && { headerCols: 1 }),
+    rows,
+  };
+  return { ...block, content, children };
+};
+
+/** Every line break as a part of its own, without styles. */
+const splitLines = (part: Inline): Inline[] =>
+  part.type !== "text" || !part.text.includes("\n") ? [part] : part.text.split(/(\n)/).flatMap((text): StyledText[] => (text === "" ? [] : [{ type: "text", text, styles: text === "\n" ? {} : part.styles }]));
+
+const joinParts = (parts: readonly Inline[]): Inline[] => {
+  const result: Inline[] = [];
+  for (const part of parts.flatMap(splitLines)) {
+    const last = result.at(-1);
+    if (part.type === "text" && last?.type === "text" && styleNames.every((name) => part.styles[name] === last.styles[name])) {
+      result[result.length - 1] = { ...last, text: last.text + part.text };
+    } else if (part.type === "link" && last?.type === "link" && last.href === part.href) {
+      result[result.length - 1] = { ...last, content: joinParts([...last.content, ...part.content]) as StyledText[] };
+    } else result.push(part.type === "link" ? { ...part, content: joinParts(part.content) as StyledText[] } : part);
+  }
+  return result;
+};
+
 const isEmpty = (block: Block) => block.type === "paragraph" && block.content.length === 0 && block.children.length === 0;
 
 function cleanBlock(block: EditorBlock): Block {
@@ -95,25 +144,44 @@ function cleanText({ text, styles = {} }: LooseInline): StyledText[] {
   return [{ type: "text", text: text.replaceAll("\0", ""), styles: kept }];
 }
 
-/** The editor refuses a whole text in which code has another style or is a link. Other programs can write that. */
+/** The same blocks as an editor takes them. */
 export const forEditor = (blocks: Block[]): Block[] =>
   blocks.map((block) => {
     const children = forEditor(block.children);
     if (block.type === "image") return { ...block, content: undefined, children } as unknown as Block;
-    if (block.type === "callout") return { ...block, props: {}, content: block.content.map(inlineForEditor), children } as unknown as Block;
-    if (block.type !== "table") return { ...block, content: block.content.map(inlineForEditor), children } as Block;
-    const { columnWidths, rows } = block.content;
-    const content = {
-      ...block.content,
-      columnWidths: columnWidths.map((width) => width ?? undefined),
-      rows: rows.map(({ cells }) => ({ cells: cells.map((cell) => ({ ...cell, content: cell.content.map(inlineForEditor) })) })),
-    };
+    if (block.type === "callout") return { ...block, props: {}, children } as unknown as Block;
+    if (block.type !== "table") return { ...block, children };
+    const { columnWidths } = block.content;
+    // Somebody's browser would add the cells that are missing, and that would look like a change of theirs.
+    const content = { ...block.content, columnWidths: columnWidths.map((width) => width ?? undefined), rows: filled(block.content.rows) };
     return { ...block, content: content as TableContent, children };
   });
 
-const inlineForEditor = (part: Inline): Inline => (part.type === "link" ? { ...part, content: part.content.map(withoutCode) } : part.type === "text" ? plainCode(part) : part);
-const withoutCode = (text: StyledText): StyledText => ({ ...text, styles: Object.fromEntries(Object.entries(text.styles).filter(([name]) => name !== "code")) });
-const plainCode = (text: StyledText): StyledText => (text.styles.code ? { ...text, styles: { code: true } } : text);
+type Rows = TableContent["rows"];
+
+/** Returns in which column each cell begins, and how many columns every row has. */
+function gridOf(rows: Rows): { starts: number[][]; widths: number[] } {
+  const taken = rows.map(() => new Set<number>());
+  const starts = rows.map(({ cells }, row) => {
+    let column = 0;
+    return cells.map(({ props: { colspan, rowspan } }) => {
+      while (taken[row]!.has(column)) column++;
+      for (const below of taken.slice(row, row + rowspan)) for (let n = 0; n < colspan; n++) below.add(column + n);
+      return column;
+    });
+  });
+  return { starts, widths: taken.map((columns) => columns.size) };
+}
+
+const emptyCell: TableCell = { type: "tableCell", content: [], props: { ...aligned, colspan: 1, rowspan: 1 } };
+
+/** Adds empty cells at the end of rows that are shorter than the others. */
+function filled(rows: Rows): Rows {
+  const { widths } = gridOf(rows);
+  const most = widths.reduce((one, other) => Math.max(one, other), 0);
+  if (widths.every((width) => width === most)) return rows;
+  return rows.map(({ cells }, row) => ({ cells: [...cells, ...Array.from({ length: most - widths[row]! }, () => emptyCell)] }));
+}
 
 /** What to call a person or a work item. The names are not in the text. */
 export type NameOf = (part: Extract<Inline, { type: "mention" | "workItem" }>) => string;

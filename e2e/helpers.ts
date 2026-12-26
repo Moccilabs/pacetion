@@ -127,6 +127,14 @@ export async function drawPicture(page: Page, width: number, height: number, fro
 /** Whether an image has arrived and could be read. */
 export const isShown = (image: Locator) => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0);
 
+/** What a text says, without the names at the cursors of others. */
+export const wordsOf = (text: Locator) =>
+  text.evaluate((element) => {
+    const copy = element.cloneNode(true) as Element;
+    copy.querySelectorAll(".text-cursor").forEach((cursor) => cursor.remove());
+    return copy.textContent;
+  });
+
 /** Opens another browser. */
 export async function secondBrowser(page: Page, baseURL: string, options: { colorScheme?: "dark" | "light" } = {}) {
   const context = await page.context().browser()!.newContext({ baseURL, ...options });

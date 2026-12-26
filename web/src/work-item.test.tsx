@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Activity } from "./api/client";
 import { emptyDraft, mention, moved, partsOf, searchAt, toBody, toDraft } from "./screens/work-item/mentions";
 import { heading, open, press } from "./test/open";
@@ -14,7 +14,6 @@ const maya = { id: "11111111-1111-4111-8111-111111111111", name: "Maya Sari", em
 const mayas = { user_id: maya.id, name: maya.name };
 const me = { user_id: rafi.id, name: rafi.name };
 const base = "/api/v1/workspaces/acme";
-const description = `${base}/documents/work_item/item-WEB-1`;
 
 const items = () => [
   workItem("WEB-1", "Fix the header", { due_date: "2026-01-02", priority: "high", status_id: "working-on", assignee: mayas, label_ids: ["label-Bug"], estimate: 5, created_by: me }),
@@ -56,12 +55,6 @@ const openPopover = async (name: string | RegExp) => {
   await userEvent.click(trigger);
   return within(document.getElementById(trigger.getAttribute("popovertarget")!)!);
 };
-const edit = async () => {
-  await userEvent.click(await screen.findByRole("button", { name: "Edit description" }));
-  return screen.findByRole("textbox", { name: "Description" });
-};
-/** Turns the paragraph into a heading: a change that needs no typing, which jsdom cannot do here. */
-const change = async () => userEvent.click((await openPopover("Style: Text")).getByRole("button", { name: "Heading 2" }));
 const block = (id: string, type: string, content: unknown[], props = {}, children: unknown[] = []) => ({ id, type, props, content, children });
 const words = (value: string, styles = {}) => ({ type: "text", text: value, styles });
 const titleField = async () => {
@@ -126,7 +119,7 @@ describe("the page", () => {
     await screen.findByText("Old plans");
     expect(screen.queryByRole("button", { name: /Edit|Status|Add sub-task|Comment$|Link a work item/ })).toBeNull();
     await press("Restore");
-    await screen.findByRole("button", { name: "Edit description" });
+    await screen.findByRole("button", { name: "Fix the header" });
     expect(server.sent(`POST ${base}/work-items/restore`)).toEqual([{ ids: ["item-WEB-1"] }]);
     expect(screen.queryByText("This work item is archived")).toBeNull();
   });
@@ -238,142 +231,6 @@ describe("the description", () => {
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
     expect(screen.getByText("bad")).toBeTruthy();
     expect(screen.queryByText("later")).toBeNull();
-  });
-
-  // E02-REQ-27
-  test("is saved with its version, and an unchanged one is not", async () => {
-    const { server } = await start(text("Every page has one."));
-    await edit();
-    await press("Save");
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
-    expect(server.sent(`PUT ${description}`)).toEqual([]);
-    // Back where it was opened.
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit description" })));
-    await edit();
-    await change();
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    await heading("Every page has one.");
-    expect(server.sent(`PUT ${description}`)).toMatchObject([{ version: 1, schema_version: 3, content: [{ type: "heading", props: { level: 2 }, content: [{ text: "Every page has one." }] }] }]);
-  });
-
-  test("starts empty, and the Escape key leads out of the text", async () => {
-    await start();
-    await userEvent.click(await screen.findByRole("button", { name: "Add a description…" }));
-    const field = await screen.findByRole("textbox", { name: "Description" });
-    act(() => field.focus());
-    await userEvent.keyboard("{Escape}");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Style: Text" }));
-    await press("Cancel");
-    await screen.findByRole("button", { name: "Add a description…" });
-  });
-
-  // E02-REQ-28
-  test("that someone else saved meanwhile is not overwritten, and no text gets lost", async () => {
-    const { server } = await start(text("Mine"));
-    const clipboard = vi.fn<(text: string) => Promise<void>>(async () => {});
-    vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText: clipboard } }));
-    const field = await edit();
-    await change();
-    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 3, content: [paragraph("Theirs")], updated_by: mayas };
-    await press("Save");
-    await screen.findByText("Maya Sari changed this description while you were editing");
-    expect(field.textContent).toContain("Mine");
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-    await press("Copy my text");
-    await waitFor(() => expect(clipboard).toHaveBeenCalledWith("## Mine"));
-    await press("Load latest");
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Description" }).textContent).toContain("Theirs"));
-    expect(screen.queryByText(/while you were editing/)).toBeNull();
-    await change();
-    await press("Save");
-    await heading("Theirs");
-    expect(server.sent(`PUT ${description}`)).toMatchObject([{ version: 1 }, { version: 2 }]);
-  });
-
-  // INV-5
-  test("cannot be changed while it is being saved, and goes on when that fails", async () => {
-    const { server } = await start(text("Mine"));
-    const answer = later<ReturnType<typeof problem>>();
-    server.on(`PUT ${description}`, () => answer.promise);
-    const field = await edit();
-    await change();
-    await press("Save");
-    expect(field.getAttribute("contenteditable")).toBe("false");
-    for (const name of ["Style: Heading 2", "Bold", "Link"]) expect(screen.getByRole("button", { name }).matches(":disabled")).toBe(true);
-    expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
-    await waitFor(() => expect(server.sent(`PUT ${description}`)).toHaveLength(1));
-    answer.resolve(problem(500, "internal", "Something broke."));
-    await screen.findByText("Couldn't save the description");
-    expect(field.getAttribute("contenteditable")).toBe("true");
-    expect(document.activeElement).toBe(field);
-    expect(field.textContent).toContain("Mine");
-    expect(screen.getByRole("button", { name: "Bold" }).matches(":disabled")).toBe(false);
-  });
-
-  // E02-REQ-28
-  test("after a conflict, Cancel shows what is stored, and the next edit starts there", async () => {
-    const { server } = await start(text("Mine"));
-    await edit();
-    await change();
-    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 3, content: [paragraph("Theirs")], updated_by: mayas };
-    await press("Save");
-    await screen.findByText("Maya Sari changed this description while you were editing");
-    await press("Cancel");
-    await userEvent.click(await screen.findByRole("button", { name: "Discard" }));
-    await screen.findByText("Theirs");
-    await edit();
-    await change();
-    await press("Save");
-    await heading("Theirs");
-    expect(server.sent(`PUT ${description}`)).toMatchObject([{ version: 1 }, { version: 2 }]);
-  });
-
-  test("a signal leaves the text in the editor alone, and says what happened", async () => {
-    const { server } = await start(text("Mine"));
-    await waitFor(() => expect(streams).toHaveLength(1));
-    const field = await edit();
-    server.state.pages["item-WEB-1"]!.description = { version: 2, schema_version: 3, content: [paragraph("Theirs")] };
-    streams[0]!.signal("document.updated");
-    await screen.findByText("Someone changed this description while you were editing");
-    expect(screen.getByRole("textbox", { name: "Description" })).toBe(field);
-    expect(field.textContent).toContain("Mine");
-    expect(server.sent(`PUT ${description}`)).toEqual([]);
-  });
-
-  // E02-REQ-27
-  test("asks to reload a page that is too old for the server", async () => {
-    const { server } = await start(text("Mine"));
-    server.on(`PUT ${description}`, () => problem(409, "editor_outdated", "Reload."));
-    await edit();
-    await change();
-    await press("Save");
-    await screen.findByText("This page is out of date");
-    expect(screen.getByRole("button", { name: "Reload page" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Copy my text" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Description" }).textContent).toContain("Mine");
-  });
-
-  test("of a newer version is only shown", async () => {
-    await start({ description: { version: 1, schema_version: 4, content: [paragraph("From tomorrow")] } });
-    await screen.findByText("From tomorrow");
-    expect(screen.getByRole("button", { name: "Reload page" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
-  });
-
-  test("asks before unsaved text goes away", async () => {
-    const { app } = await start(text("Mine"));
-    await edit();
-    await change();
-    await userEvent.click(screen.getByRole("link", { name: "Work items" }));
-    await screen.findByRole("dialog", { name: "Leave this page?" });
-    await press("Keep editing");
-    expect(app.path()).toBe("/acme/work-items/WEB-1");
-    expect(screen.getByRole("textbox", { name: "Description" }).textContent).toContain("Mine");
-    await press("Cancel");
-    await userEvent.click(await screen.findByRole("button", { name: "Discard" }));
-    await screen.findByRole("button", { name: "Edit description" });
-    await userEvent.click(screen.getByRole("link", { name: "Work items" }));
-    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB/work-items"));
   });
 });
 

@@ -127,7 +127,7 @@ func TestWorkItemDetails(t *testing.T) {
 	}
 	tm.jon.get(documentPath(item)).want(t, http.StatusOK, "")
 	tm.maya.comment(item, "Late").want(t, http.StatusNotFound, "not_found")
-	tm.maya.write(item, 0, block("paragraph", "Late")).want(t, http.StatusNotFound, "not_found")
+	tm.maya.write(item, 0, block("paragraph", "Late")).want(t, http.StatusConflict, "read_only")
 	tm.maya.link(item, item["id"]).want(t, http.StatusNotFound, "not_found")
 	tm.exec(t, "UPDATE work_items SET archived_at = now() - INTERVAL '91 days' WHERE title = 'Fix the header'")
 	tm.maya.get(itemPath(item)+"/details").want(t, http.StatusNotFound, "not_found")
@@ -186,7 +186,7 @@ func TestWorkItemNeighbors(t *testing.T) {
 // E02-REQ-27
 func TestSaveDescription(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	item := tm.rafi.createItem("WEB", "Empty")
 	if got := tm.jon.get(documentPath(item)).want(t, http.StatusOK, "").body; got["version"] != 0.0 || got["schema_version"] != float64(schema) || len(got["content"].([]any)) != 0 {
@@ -210,10 +210,10 @@ func TestSaveDescription(t *testing.T) {
 		t.Errorf("read %v, want %v", read["content"], decoded)
 	}
 	if n := tm.count(t, `SELECT count(*) FROM documents d JOIN work_items w ON w.document_id = d.id WHERE d.plain_text = E'Goal\na & <b>\ndeeper\nhere'
-		AND d.seed = d.content AND d.schema_version = $1 AND w.version = 1`, schema); n != 1 {
+		AND d.seed = '[]' AND d.schema_version = $1 AND w.version = 1`, schema); n != 1 {
 		t.Errorf("stored as %q", tm.text(t, "SELECT plain_text FROM documents"))
 	}
-	// Saving what is there already is no change.
+	// What editing starts from was never touched. Saving what is there already is no change.
 	if again := tm.maya.write(item, 0, blocks...).want(t, http.StatusOK, "").body; again["version"] != 1.0 {
 		t.Errorf("saved again: %v", again)
 	}
@@ -239,7 +239,7 @@ func TestSaveDescription(t *testing.T) {
 // E02-REQ-27
 func TestRefusedDescriptions(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	item := tm.rafi.createItem("WEB", "Text", object{"description": "As it was"})
 	save := func(version int, content any) response {
@@ -277,7 +277,7 @@ func TestRefusedDescriptions(t *testing.T) {
 // E02-REQ-28, INV-5
 func TestDescriptionSavedMeanwhile(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	item := tm.rafi.createItem("WEB", "Text", object{"description": "As it was"})
 	tm.maya.write(item, 1, block("paragraph", "By Maya")).want(t, http.StatusOK, "")
@@ -581,7 +581,7 @@ func TestMentions(t *testing.T) {
 // E02-REQ-33
 func TestHistory(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	bug, docs := tm.rafi.createLabel("type", "Bug"), tm.rafi.createLabel("area", "Docs")
 	review := tm.rafi.post(webProject+"/statuses", object{"name": "Review", "category": "in_progress", "color": "chart-2"}).want(t, http.StatusCreated, "").body

@@ -1,10 +1,6 @@
-/* Both classes, because the order of the two files is not certain. A page has more room than the description of a work item, see ../work-item/editor.css. */
+/* Both classes, because the order of the two files is not certain. A page has more room than the description of a work item, see ../../editor/editor.css. */
 .pacetion-editor.pacetion-page.bn-editor {
-  padding-inline: 0;
   font-size: 15px;
-}
-.pacetion-page:not(.ProseMirror-hideselection) ::selection {
-  background: color-mix(in srgb, var(--info) 22%, transparent);
 }
 .pacetion-editor.pacetion-page .bn-block-outer {
   line-height: 26px;
@@ -15,6 +11,7 @@
 .pacetion-editor.pacetion-page .bn-block-content[data-content-type$="ListItem"] {
   padding: 9px 0;
   color: var(--foreground);
+  line-height: 26px;
 }
 .pacetion-editor.pacetion-page .bn-block-content:is([data-content-type="callout"], [data-content-type="image"]) {
   margin: 8px 0;
@@ -49,65 +46,5 @@
   color: var(--muted-foreground);
 }
 .pacetion-editor.pacetion-page .bn-block-content[data-content-type="checkListItem"] input {
-  position: relative;
-  box-sizing: border-box;
   margin: 5px 10px 5px 0;
-  width: 16px;
-  height: 16px;
-  appearance: none;
-  border: 1px solid var(--input);
-  border-radius: 4px;
-  background: var(--background);
-}
-.pacetion-editor.pacetion-page .bn-block-content[data-content-type="checkListItem"] input:checked {
-  border-color: var(--primary);
-  background: var(--primary);
-}
-.pacetion-editor.pacetion-page .bn-block-content[data-content-type="checkListItem"] input:checked::after {
-  position: absolute;
-  top: 1px;
-  left: 4.5px;
-  rotate: 45deg;
-  border: solid var(--primary-foreground);
-  border-width: 0 1.5px 1.5px 0;
-  width: 5px;
-  height: 9px;
-  content: "";
-}
-.pacetion-editor.pacetion-page .bn-block-content[data-content-type="checkListItem"] input:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.pacetion-editor.pacetion-page .bn-has-placeholder::after,
-.pacetion-editor.pacetion-page .bn-has-placeholder > .bn-block-content::after {
-  color: var(--muted-foreground);
-  font-style: normal;
-  opacity: 0.7;
-}
-
-/* Where somebody else writes. It takes no room, so that the text does not move with them. */
-.page-cursor {
-  position: relative;
-  margin-inline: -1px;
-  border-inline: 1px solid var(--person);
-  pointer-events: none;
-  word-break: normal;
-}
-.page-cursor-label {
-  position: absolute;
-  bottom: 100%;
-  left: -1px;
-  border-radius: 3px;
-  background: var(--person);
-  padding: 1px 5px;
-  color: #ffffff;
-  font-family: var(--font-sans);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 500;
-  letter-spacing: 0;
-  line-height: 13px;
-  text-decoration: none;
-  white-space: nowrap;
-  user-select: none;
 }

@@ -1,28 +1,31 @@
 import { useCallback, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { User } from "../api/client";
+import type { TextOwner } from "../api/queries";
 import type { SharedText, Snapshot } from "./shared-text";
 
-type OpenPageText = typeof import("./open").openPageText;
+type OpenText = typeof import("./open").openText;
 
 const nothing: Snapshot = { status: "connecting", isLoaded: false, canWrite: false, isSaved: true, isKept: true };
 
 /**
- * Opens the text of a page for as long as the component is there. The code for that comes later than
- * the page. `discard` throws away what the server does not have, and starts again.
+ * Opens the text of a page or a work item for as long as the component is there and has an owner for it.
+ * The code for that comes later than the page around it. `discard` throws away what the server does not have, and starts again.
  */
-export function useSharedText(slug: string, page: string, user: User) {
+export function useSharedText(slug: string, owner: TextOwner | undefined, user: User) {
   const [text, setText] = useState<SharedText>();
   const [isMissing, setMissing] = useState(false);
   const [round, setRound] = useState(0);
   // A new name of the user is no reason to start again.
-  const open = useEffectEvent((openPageText: OpenPageText) => openPageText(slug, page, user));
+  const open = useEffectEvent((openText: OpenText) => openText(slug, owner!, user));
+  const { type, id } = owner ?? {};
   useEffect(() => {
+    if (!id) return;
     let opened: SharedText | undefined;
     let isGone = false;
     import("./open").then(
-      ({ openPageText }) => {
+      ({ openText }) => {
         if (isGone) return;
-        opened = open(openPageText);
+        opened = open(openText);
         setText(opened);
       },
       // The server has another version of the web app by now, or no connection.
@@ -35,7 +38,7 @@ export function useSharedText(slug: string, page: string, user: User) {
     };
     // After `discard` it starts again.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies, react-hooks/exhaustive-deps
-  }, [slug, page, user.id, round]);
+  }, [slug, type, id, user.id, round]);
 
   const subscribe = useCallback((listener: () => void) => text?.subscribe(listener) ?? (() => {}), [text]);
   const snapshot = useSyncExternalStore(subscribe, () => text?.snapshot ?? nothing);

@@ -13,7 +13,7 @@ import { useToast } from "../../components/toast";
 import { isDenied } from "../members/table-parts";
 import { Activity } from "../work-item/activity";
 import { ReadableText } from "../work-item/blocks";
-import { Description } from "../work-item/description";
+import { StoredDescription } from "../work-item/description";
 import { ItemLink } from "../work-item/item-link";
 import { Assignee, LabelPills, PriorityIcon, StatusIcon } from "../work-items/fields";
 import { dayOf, plainDate, priorities, shortDate, today } from "../work-items/view";
@@ -226,11 +226,11 @@ function WorkItem({ user, slug, item, about: its }: { user: User; slug: string; 
         <Title>{title}</Title>
         <Fields user={user} slug={slug} details={details} />
         <div className="text-muted-foreground empty:hidden">
-          <Description slug={slug} id={id} readOnly />
+          <StoredDescription slug={slug} id={id} />
         </div>
       </div>
       <hr className="border-border" />
-      {(item.reason === "mention" || item.reason === "comment") && !item.comment && <p className="text-[13px] text-muted-foreground">The comment that this is about has been deleted.</p>}
+      {(item.reason === "mention" || item.reason === "comment") && !item.comment && !item.in_description && <p className="text-[13px] text-muted-foreground">The comment that this is about has been deleted.</p>}
       <Activity
         place={{ slug, project: project.id }}
         id={id}

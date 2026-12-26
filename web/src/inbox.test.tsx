@@ -92,6 +92,19 @@ describe("the inbox", () => {
     expect(list().getByText("2 new")).toBeTruthy();
   });
 
+  // E10: only the text of a comment is in the inbox.
+  test("shows a mention in a description, which is there to read", async () => {
+    const { comment: _, ...others } = notification("n1");
+    start("/acme/inbox", [{ ...others, in_description: true }]);
+    const it = await row("WEB-1");
+    expect(it.textContent).toContain("mentioned youUnread10mWEB-1Fix the headerIn the description");
+    await userEvent.click(it);
+    const item = within(await pane());
+    expect(await item.findByText("It is too tall.")).toBeTruthy();
+    expect(item.queryByText(/has been deleted/)).toBeNull();
+    expect(item.queryByLabelText("Description")).toBeNull();
+  });
+
   // E04-REQ-14
   test("shows a reminder, which nobody sent", async () => {
     const { actor: _, comment: __, ...reminder } = notification("n1", { reason: "due_date", due_date: "2030-11-25", work_item: { id: "item-WEB-1", code: "WEB-1", title: "Fix the header", state: "open", priority: "medium" } });

@@ -302,7 +302,7 @@ func (i *instance) traces(t *testing.T, text any) (found []string) {
 // E02-REQ-35
 func TestDeleteArchivedWorkItems(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	bug := tm.rafi.createLabel("type", "Bug")
 	old := tm.maya.createItem("WEB", "Old secret", object{"description": "Words nobody needs", "label_ids": []string{bug}})

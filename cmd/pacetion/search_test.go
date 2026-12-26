@@ -62,7 +62,7 @@ func (c *client) excerpts(words string) string {
 // E09-REQ-01, 03 and 08
 func TestSearchFindsWords(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	inComment := tm.rafi.createItem("WEB", "Talk")
 	inDescription := tm.rafi.createItem("WEB", "Plan")
@@ -123,7 +123,7 @@ func TestSearchFindsWords(t *testing.T) {
 // E09-REQ-01
 func TestSearchFindsWordsInSeveralPlaces(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	tm.rafi.createItem("WEB", "First")
 	fill := func(from, to int, title, description string) {
@@ -154,7 +154,7 @@ func TestSearchFindsWordsInSeveralPlaces(t *testing.T) {
 // E09-REQ-01
 func TestSearchTakesAnyText(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	tm.rafi.createItem("WEB", `100% "of" a & b <b>bold</b> login/logout don't héllo it's:*`)
 	for _, words := range []string{`"of"`, "a & b", "<b>bold", "b:*", "100%", "logout", "don't", "HÉLLO", "it's:*", `\ of`, "(login | nothing)"[:7], "!bold", "a <-> b", "of:A"[:3]} {
@@ -220,7 +220,7 @@ func TestSearchFindsCodes(t *testing.T) {
 // E09-REQ-04
 func TestSearchHidesWhatThePersonMayNotSee(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	shared := tm.rafi.createProject("API")
 	tm.rafi.createProject("SEC", object{"visibility": "private"})
@@ -317,7 +317,7 @@ func TestSearchHidesWhatThePersonMayNotSee(t *testing.T) {
 // E09-REQ-05: `make load` measures it with 100,000 work items.
 func TestSearchUsesItsIndexes(t *testing.T) {
 	t.Parallel()
-	tm := startTeam(t)
+	tm, _ := startCollab(t)
 	tm.rafi.createProject("WEB")
 	item := tm.rafi.createItem("WEB", "Fix the header")
 	tm.rafi.write(item, 0, block("paragraph", "It is broken")).want(t, http.StatusOK, "")

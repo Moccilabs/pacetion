@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -35,28 +34,25 @@ const (
 	maxDepth = 50
 )
 
-// Owner is a module that has documents. It decides who may read and change them.
+// Owner is a module that has documents. It decides who may see and change them.
 type Owner interface {
-	// ViewText returns the project of the thing with this ID, or a 404 if the actor may not see it.
-	ViewText(ctx context.Context, tx pgx.Tx, actor authz.Actor, id uuid.UUID) (projectID uuid.UUID, err error)
-	// HoldText does the same for a change. Nobody else changes the text of the same thing
-	// until the transaction ends.
-	HoldText(ctx context.Context, tx pgx.Tx, actor authz.Actor, id uuid.UUID) (projectID uuid.UUID, err error)
-	// AttachText stores the ID of the first document.
-	AttachText(ctx context.Context, tx pgx.Tx, workspaceID, id, documentID uuid.UUID) error
-}
-
-// Shared is a module that has documents which people edit together. It decides who may see and
-// change them.
-type Shared interface {
 	// TextAccess returns the project of the thing with this ID and whether the actor may change
 	// its text at this moment, or a 404 if they may not see it.
 	TextAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor, id uuid.UUID) (projectID uuid.UUID, write bool, err error)
 	// TextProject returns the project of the thing with this ID, whoever asks.
 	TextProject(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID) (projectID uuid.UUID, err error)
-	// TextKept is called with every new copy of the text. embeds are the people, work items and files in
-	// it, and by lists who has typed since the last copy, the latest at the end.
+	// TextFiles returns those of the files that somebody of these people sees in a thing of this module.
+	TextFiles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, people, files []uuid.UUID) ([]uuid.UUID, error)
+	// TextKept is called with every new copy of the text. embeds are the people and work items in it, and
+	// the files that are new in it and that one of the writers sees somewhere. by lists who has typed since the last copy, the latest at the
+	// end. It is empty when somebody only opened the text for the first time: then nothing in it is news.
 	TextKept(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID, by []uuid.UUID, embeds editorschema.Embeds) error
+}
+
+// Starter is an Owner whose things have no document until somebody wants to write one.
+type Starter interface {
+	// AttachText stores the ID of the first document.
+	AttachText(ctx context.Context, tx pgx.Tx, workspaceID, id, documentID uuid.UUID) error
 }
 
 // Users is what this module needs to know about accounts.
@@ -64,15 +60,14 @@ type Users interface {
 	Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
-// Parts are what the service works with. The keys of Owners and Shared are the values of owner_type.
+// Parts are what the service works with. The keys of Owners are the values of owner_type.
 type Parts struct {
 	Users  Users
 	Owners map[string]Owner
-	Shared map[string]Shared
 	// Access says what somebody may do at this moment, for connections that outlive a request.
 	Access Access
-	// Collab is where the collab service is, and nil in an installation without it. Then nobody
-	// can change what is edited together.
+	// Collab is where the collab service is, and nil in an installation without it. Then texts can
+	// only be read.
 	Collab *url.URL
 	// Secret is what both services know, and what the tokens of browsers are signed with.
 	Secret string
@@ -85,7 +80,6 @@ type Service struct {
 	events *event.Publisher
 	users  Users
 	owners map[string]Owner
-	shared map[string]Shared
 	access Access
 	collab *collab // nil without the service
 	log    *slog.Logger
@@ -93,7 +87,7 @@ type Service struct {
 
 // New returns the service.
 func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], parts Parts) (*Service, error) {
-	s := &Service{db: db, events: event.NewPublisher(jobs), users: parts.Users, owners: parts.Owners, shared: parts.Shared, access: parts.Access, log: parts.Log}
+	s := &Service{db: db, events: event.NewPublisher(jobs), users: parts.Users, owners: parts.Owners, access: parts.Access, log: parts.Log}
 	if parts.Collab == nil || parts.Secret == "" {
 		return s, nil
 	}
@@ -111,7 +105,8 @@ var (
 	errBlocks  = &huma.ErrorDetail{Location: "body.content", Message: "the text has a block, a style or a link that is not allowed"}
 	errDepth   = &huma.ErrorDetail{Location: "body.content", Message: "the text has too many blocks inside each other"}
 	errSize    = &huma.ErrorDetail{Location: "body.content", Message: "the text is larger than 1 MB"}
-	errHistory = &huma.ErrorDetail{Location: "body.content", Message: "the page with all its earlier changes would be larger than 10 MB"}
+	errShown   = &huma.ErrorDetail{Location: "body.content", Message: "the text cannot be shown in the editor, for example because cells of a table overlap"}
+	errHistory = &huma.ErrorDetail{Location: "body.content", Message: "the text with all its earlier changes would be larger than 10 MB"}
 )
 
 func invalid(problem error) error {
@@ -150,22 +145,13 @@ func empty() row {
 	return row{Content: []byte("[]"), SchemaVersion: int32(editorschema.Version())}
 }
 
-// see returns nothing if the actor may see what the text belongs to, and a 404 otherwise.
-func (s *Service) see(ctx context.Context, tx pgx.Tx, actor authz.Actor, ownerType string, ownerID uuid.UUID) error {
-	if shared, ok := s.shared[ownerType]; ok {
-		_, _, err := shared.TextAccess(ctx, tx, actor, ownerID)
-		return err
-	}
-	owner, err := s.owner(ownerType)
-	if err == nil {
-		_, err = owner.ViewText(ctx, tx, actor, ownerID)
-	}
-	return err
-}
-
 func (s *Service) get(ctx context.Context, actor authz.Actor, ownerType string, ownerID uuid.UUID) (d Document, err error) {
+	owner, err := s.owner(ownerType)
+	if err != nil {
+		return d, err
+	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		if err := s.see(ctx, tx, actor, ownerType, ownerID); err != nil {
+		if _, _, err := owner.TextAccess(ctx, tx, actor, ownerID); err != nil {
 			return err
 		}
 		row, err := store.New(tx).GetDocument(ctx, store.GetDocumentParams{WorkspaceID: actor.WorkspaceID, OwnerType: ownerType, OwnerID: ownerID})
@@ -272,92 +258,9 @@ func writeTexts(line *strings.Builder, inlines []any) {
 	}
 }
 
-// save replaces the whole text. The answer is a 409 when someone else has saved it since the
-// version that the actor started from (INV-5).
-func (s *Service) save(ctx context.Context, actor authz.Actor, ownerType string, ownerID uuid.UUID, in input) (d Document, err error) {
-	if shared, ok := s.shared[ownerType]; ok {
-		return s.replace(ctx, actor, shared, ownerType, ownerID, in)
-	}
-	owner, err := s.owner(ownerType)
-	if err != nil {
-		return d, err
-	}
-	encoded, plain, err := in.check()
-	if err != nil {
-		return d, err
-	}
-	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		projectID, err := owner.HoldText(ctx, tx, actor, ownerID)
-		if err != nil {
-			return err
-		}
-		locked, err := q.LockDocument(ctx, store.LockDocumentParams{WorkspaceID: actor.WorkspaceID, OwnerType: ownerType, OwnerID: ownerID})
-		stored := row(locked)
-		if errors.Is(err, pgx.ErrNoRows) {
-			stored, err = empty(), nil
-		}
-		if err != nil {
-			return err
-		}
-		if same, err := sameBlocks(stored.Content, in.Blocks); err != nil || same {
-			if err == nil {
-				d, err = s.view(ctx, tx, stored)
-			}
-			return err
-		}
-		if stored.Version != in.Version {
-			current, err := s.view(ctx, tx, stored)
-			if err != nil {
-				return err
-			}
-			return conflict(current)
-		}
-		saved, err := s.store(ctx, tx, q, actor, owner, stored, store.CreateDocumentParams{
-			WorkspaceID: actor.WorkspaceID, OwnerType: ownerType, OwnerID: ownerID,
-			Blocks: encoded, PlainText: plain, SchemaVersion: in.SchemaVersion, UpdatedBy: &actor.UserID,
-		})
-		if err != nil {
-			return err
-		}
-		if d, err = s.view(ctx, tx, saved); err != nil {
-			return err
-		}
-		return s.events.Publish(ctx, tx, event.Event{
-			WorkspaceID: actor.WorkspaceID, ProjectID: projectID, Type: event.DocumentUpdated, ActorID: actor.UserID, SubjectType: ownerType, SubjectID: ownerID,
-			Changes: map[string]event.Change{"document_id": {New: saved.ID}, "document_version": {Old: stored.Version, New: saved.Version}},
-		})
-	})
-	return d, err
-}
-
 // conflict says that somebody else has saved the text, and what it is now.
 func conflict(current Document) error {
 	problem := *errConflict
 	problem.Current = toBody(current)
 	return &problem
-}
-
-func (s *Service) store(ctx context.Context, tx pgx.Tx, q *store.Queries, actor authz.Actor, owner Owner, stored row, next store.CreateDocumentParams) (row, error) {
-	if stored.Version > 0 {
-		updated, err := q.UpdateDocument(ctx, store.UpdateDocumentParams{
-			WorkspaceID: actor.WorkspaceID, ID: stored.ID, Blocks: next.Blocks, PlainText: next.PlainText, SchemaVersion: next.SchemaVersion, UpdatedBy: next.UpdatedBy,
-		})
-		return row(updated), err
-	}
-	var err error
-	if next.ID, err = uuid.NewV7(); err != nil {
-		return stored, err
-	}
-	created, err := q.CreateDocument(ctx, next)
-	if err != nil {
-		return stored, err
-	}
-	return row(created), owner.AttachText(ctx, tx, actor.WorkspaceID, next.OwnerID, created.ID)
-}
-
-func sameBlocks(stored []byte, blocks []any) (bool, error) {
-	var decoded []any
-	err := json.Unmarshal(stored, &decoded)
-	return len(decoded) == len(blocks) && (len(blocks) == 0 || reflect.DeepEqual(decoded, blocks)), err
 }

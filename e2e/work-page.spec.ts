@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { capture, heading, runInOrder, schemaVersion, secondBrowser, signIn } from "./helpers";
+import { capture, heading, runInOrder, schemaVersion, secondBrowser, signIn, wordsOf } from "./helpers";
 
 runInOrder();
 
@@ -22,15 +22,18 @@ const choose = async (page: Page, field: string, choice: string) => {
   await page.getByRole("button", { name: field, exact: true }).click();
   await page.locator("section:popover-open").getByRole("button", { name: choice, exact: true }).click();
 };
-const editor = (page: Page) => page.getByRole("textbox", { name: "Description" });
+/** The description, which is no text box while nobody can write. */
+const editor = (page: Page) => page.getByLabel("Description", { exact: true });
+/** Puts the cursor at the end of the description, without a pointer. */
 const beginEditing = async (page: Page) => {
-  await page.getByRole("button", { name: "Edit description" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(editor(page)).toBeFocused();
+  await expect(editor(page)).toHaveAttribute("contenteditable", "true");
+  await editor(page).focus();
+  await page.keyboard.press("Control+End");
 };
+const says = (page: Page, state: string) => expect(page.getByText(state, { exact: true })).toBeVisible();
 
-test("a description is written, and nobody overwrites the text of somebody else", async ({ page, baseURL }) => {
-  test.setTimeout(60_000);
+test("two people write one description, and nobody has to save it", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
   await signIn(page, rafi);
   await send(page, "post", "/projects", { name: "Detail pages", identifier: "DET" });
   const statuses = await ids(page, "/projects/DET/statuses");
@@ -60,18 +63,19 @@ test("a description is written, and nobody overwrites the text of somebody else"
     await send(page, "post", "/work-items/DET-1/links", { item: id }, 204);
   }
 
-  // Nothing of the editor is loaded for reading.
+  // Lists load nothing of the editor.
   const scripts: string[] = [];
   page.on("request", (request) => request.resourceType() === "script" && scripts.push(request.url()));
   await page.goto("/acme-corp/projects/DET/work-items?group=priority");
+  await expect(page.getByRole("link", { name: "Loading state guidelines for empty and error screens" })).toBeVisible();
+  expect(scripts.filter((url) => url.includes("editor") || url.includes("shared"))).toEqual([]);
   await page.getByRole("link", { name: "Loading state guidelines for empty and error screens" }).click();
   await expect(heading(page, "Loading state guidelines for empty and error screens")).toBeVisible();
   await expect(page.getByText("1 of 7")).toBeVisible();
-  expect(scripts.filter((url) => url.includes("editor"))).toEqual([]);
 
-  await page.getByRole("button", { name: "Add a description…" }).click();
-  await expect(editor(page)).toBeFocused();
-  expect(scripts.filter((url) => url.includes("editor"))).toHaveLength(1);
+  await expect(editor(page)).toHaveAttribute("contenteditable", "true");
+  await capture(page, "work-page-empty-description");
+  await editor(page).click();
   await page.keyboard.type(
     "Define one consistent pattern for loading, empty and error states across the dashboard, work items and cycles. Every data-driven card should show a skeleton while fetching, a helpful empty state with a primary action, and a recoverable error message.",
   );
@@ -81,56 +85,49 @@ test("a description is written, and nobody overwrites the text of somebody else"
     await page.keyboard.press("Enter");
     await page.keyboard.type(point);
   }
-  await page.keyboard.press("Control+Enter");
-  await expect(editor(page)).toHaveCount(0);
-  const list = page.getByRole("listitem").filter({ hasText: /^Skeletons match|^Empty states use|^Errors explain/ });
-  await expect(list).toHaveCount(3);
-  await expect(page.getByRole("button", { name: "Edit description" })).toBeFocused();
+  await says(page, "Saved");
 
-  // Two people edit the same text. This page hears nothing of the other, so the server has to refuse it.
+  // Both write at once, and see where the other one is.
   const other = await secondBrowser(page, baseURL!);
   await signIn(other, priya);
   await other.goto(address(1));
-  await expect(other.getByText("Skeletons match the final card layout")).toBeVisible();
-  await page.route("**/events?*", (route) => route.abort());
-  await page.goto(address(1));
+  await expect(editor(other)).toContainText("Errors explain what happened and offer Retry.");
+  await beginEditing(other);
+  await expect(editor(page).getByText("Priya Nair")).toBeVisible();
   await beginEditing(page);
-  await page.keyboard.type(" Mine.");
-  await beginEditing(other);
-  await other.keyboard.type(" Hers.");
-  await other.getByRole("button", { name: "Save" }).click();
-  await expect(other.getByText("offer Retry. Hers.")).toBeVisible();
+  await page.keyboard.press("Control+Home");
+  await Promise.all([page.keyboard.type("Mine. ", { delay: 20 }), other.keyboard.type(" Hers.", { delay: 20 })]);
+  for (const who of [page, other]) {
+    await expect.poll(() => wordsOf(editor(who))).toMatch(/^Mine\. Define one consistent pattern.*offer Retry\. Hers\.$/s);
+  }
+  await capture(page, "work-page-together", 1290);
+  // The name at the cursor of the other person stays inside the text, also at the end of a line.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const name = editor(page).locator(".text-cursor-label");
+  await expect.poll(() => name.evaluate((label) => label.getBoundingClientRect().right <= label.closest(".pacetion-editor")!.getBoundingClientRect().right)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const who of [page, other]) await says(who, "Saved");
 
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Priya Nair changed this description while you were editing")).toBeVisible();
-  await expect(editor(page)).toContainText("offer Retry. Mine.");
-  await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await capture(page, "work-page-conflict", 1290);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.getByRole("button", { name: "Copy my text" }).click();
-  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^Define one.*\n- Skeletons match.*\n- Empty states.*\n- Errors explain what happened and offer Retry\. Mine\.$/s);
-  await page.getByRole("button", { name: "Load latest" }).click();
-  await expect(editor(page)).toContainText("offer Retry. Hers.");
-  await expect(editor(page)).not.toContainText("Mine.");
-  for (const _ of " Hers.") await page.keyboard.press("Backspace");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(editor(page)).toHaveCount(0);
-  await expect(page.getByText("offer Retry.")).toBeVisible();
-  await expect(page.getByText("Hers.")).toHaveCount(0);
-  await expect(other.getByText("Hers.")).toHaveCount(0);
-
-  // The other page hears of it while somebody is writing there, and leaves the text alone.
-  await beginEditing(other);
-  await other.keyboard.type(" Hers again.");
-  type Text = { version: number; content: unknown[] };
+  // A change through the API needs the present version, and everyone who has the text open sees it.
+  type Text = { version: number; content: { type: string }[] };
   const document = `/documents/work_item/${main.id}`;
   const { version, content } = (await (await page.request.get(api + document)).json()) as Text;
-  const changed = await send<Text>(page, "put", document, { version, schema_version: schemaVersion, content: content.slice(0, 3) }, 200);
-  await expect(other.getByText("Rafi Pratama changed this description while you were editing")).toBeVisible();
-  await expect(editor(other)).toContainText("Hers again.");
-  await send(page, "put", document, { version: changed.version, schema_version: schemaVersion, content }, 200);
+  const old = { version: version - 1, schema_version: schemaVersion, content: [] };
+  await send(page, "put", document, old, 409);
+  await send(page, "put", document, { version, schema_version: schemaVersion, content: content.slice(0, 3) }, 200);
+  for (const who of [page, other]) {
+    await expect.poll(() => wordsOf(editor(who))).toMatch(/^Mine\. Define one consistent pattern.*one primary action\.$/s);
+  }
+  // The cursor is where it was, because its line has not changed.
+  for (const _ of "Mine. ") await page.keyboard.press("Backspace");
+  await expect.poll(() => wordsOf(editor(other))).toMatch(/^Define one consistent pattern/);
+  await beginEditing(other);
+  await other.keyboard.press("Enter");
+  await other.keyboard.type("Errors explain what happened and offer Retry.");
+  await says(other, "Saved");
+  await page.reload();
+  const list = page.getByRole("main").getByText(/^Skeletons match|^Empty states use|^Errors explain/);
+  await expect(list).toHaveCount(3);
   await other.context().close();
 });
 
@@ -172,7 +169,7 @@ test("people talk about a work item, and its page looks like the design", async 
   await other.context().close();
 
   await expect(page.getByText("2 / 4")).toBeVisible();
-  await page.getByRole("main").evaluate((main) => [main, ...main.querySelectorAll("*")].forEach((box) => (box.scrollTop = 0)));
+  await page.getByRole("main").evaluate((main) => [main, ...main.querySelectorAll("*")].forEach((box) => box.scrollTo({ top: 0, behavior: "instant" })));
   await capture(page, "work-page", 1290);
   await page.setViewportSize({ width: 390, height: 2300 });
   await page.screenshot({ path: "test-results/screens/work-page-390-whole.png" });
@@ -181,8 +178,8 @@ test("people talk about a work item, and its page looks like the design", async 
   await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(page.getByText("<b>Sharing</b>")).toHaveCount(0);
   await expect(page.getByText("Rafi Pratama assigned Priya Nair")).toBeVisible();
-  // Several saves in a row are one entry for each person.
-  await expect(page.getByText("Priya Nair changed the description")).toHaveCount(1);
+  // Everything that somebody types within ten minutes is one entry.
+  for (const name of ["Priya Nair", "Rafi Pratama"]) await expect(page.getByText(`${name} changed the description`)).toHaveCount(1);
 
   // The counts in the list and on the board.
   await page.goto("/acme-corp/projects/DET/work-items");
@@ -206,29 +203,20 @@ test("people talk about a work item, and its page looks like the design", async 
 });
 
 test("the page works without a pointer, and keeps what is not saved", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   await signIn(page, rafi);
   await page.goto("/acme-corp/projects/DET/work-items?layout=board");
   await page.getByRole("button", { name: "Error state copy and Retry pattern" }).focus();
   await page.keyboard.press("Enter");
   await expect(heading(page, "Error state copy and Retry pattern")).toBeVisible();
-  const next = page.getByRole("link", { name: /^(Next|Previous): / }).first();
-  await next.focus();
 
-  await page.getByRole("button", { name: "Add a description…" }).focus();
+  await beginEditing(page);
+  await page.keyboard.type("/heading 2");
+  const menu = page.getByRole("listbox", { name: "Blocks" });
+  await expect(menu.getByRole("option", { name: "Heading 2" })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
-  await expect(editor(page)).toBeFocused();
-  // The toolbar comes after the text, because the Tab key belongs to its lists.
+  await expect(menu).toHaveCount(0);
   await page.keyboard.type("Steps");
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Style: Text" })).toBeFocused();
-  await page.keyboard.press("Enter");
-  // The menu takes the focus a moment after it appears.
-  await expect(page.getByRole("button", { name: "Text", exact: true })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(editor(page)).toBeFocused();
   await expect(editor(page).locator("h2")).toHaveText("Steps");
   await page.keyboard.press("Enter");
   await page.keyboard.type("[] Write it down");
@@ -241,9 +229,13 @@ test("the page works without a pointer, and keeps what is not saved", async ({ p
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  await page.keyboard.type("1. See ");
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Link", exact: true }).focus();
+  await page.keyboard.type("1. See the guide");
+  for (const _ of "guide") await page.keyboard.press("Shift+ArrowLeft");
+  const tools = page.getByRole("toolbar", { name: "Formatting" });
+  await expect(tools).toBeVisible();
+  await page.keyboard.press("Alt+F10");
+  await expect(tools.locator(":focus")).toHaveCount(1);
+  await tools.getByRole("button", { name: "Link", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("textbox", { name: "Address of the link" })).toBeFocused();
   await page.keyboard.type("javascript:alert(1)");
@@ -251,31 +243,37 @@ test("the page works without a pointer, and keeps what is not saved", async ({ p
   await expect(page.getByText("Use an address that starts with https, http or mailto.")).toBeVisible();
   await page.getByRole("textbox", { name: "Address of the link" }).fill("example.com/guide");
   await page.keyboard.press("Enter");
-  await expect(editor(page).getByRole("link", { name: "example.com/guide" })).toHaveAttribute("href", "https://example.com/guide");
+  await expect(editor(page).getByRole("link", { name: "guide" })).toHaveAttribute("href", "https://example.com/guide");
   await capture(page, "work-page-editor", 1100);
+  // Tab belongs to lists, so another key leads out of the text.
+  await beginEditing(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Type / for blocks, @ to mention" })).toBeFocused();
+  await says(page, "Saved");
 
-  // Neither a link nor the browser takes the text away without a question.
+  // Neither a link nor the browser takes a comment away without a question.
+  await page.getByRole("textbox", { name: "Comment" }).fill("Not sent yet");
   await page.getByRole("link", { name: "Work items" }).first().click();
   const question = page.getByRole("dialog", { name: "Leave this page?" });
   await expect(question).toBeVisible();
   await capture(page, "work-page-leave");
   await question.getByRole("button", { name: "Keep editing" }).click();
-  await expect(editor(page)).toContainText("Write it down");
+  await expect(page.getByRole("textbox", { name: "Comment" })).toHaveValue("Not sent yet");
   const asked = page.waitForEvent("dialog");
   const closing = page.close({ runBeforeUnload: true });
   const dialog = await asked;
   expect(dialog.type()).toBe("beforeunload");
   await dialog.dismiss();
   await closing;
+  await page.getByRole("textbox", { name: "Comment" }).fill("");
 
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(editor(page)).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Steps" })).toBeVisible();
-  await expect(page.getByText("with care")).toBeVisible();
-  await expect(page.locator("strong", { hasText: "care" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "example.com/guide" })).toHaveAttribute("href", "https://example.com/guide");
   await page.reload();
-  await expect(page.getByRole("checkbox", { name: "Write it down" })).toBeVisible();
+  await expect(editor(page)).toHaveAttribute("contenteditable", "true");
+  await expect(editor(page).getByRole("heading", { name: "Steps" })).toBeVisible();
+  await expect(editor(page)).toContainText("with care");
+  await expect(editor(page).locator("strong")).toHaveText("care");
+  await expect(editor(page).getByRole("link", { name: "guide" })).toHaveAttribute("href", "https://example.com/guide");
+  await expect(editor(page).getByRole("checkbox").first()).toBeVisible();
   await capture(page, "work-page-formatted", 1100);
 });
 
@@ -291,7 +289,7 @@ test("a work item is archived and restored on its page", async ({ page }) => {
   await capture(page, "work-page-archived");
   await page.getByRole("button", { name: "Restore" }).click();
   await expect(page.getByText("This work item is archived")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Add a description…" })).toBeVisible();
+  await expect(editor(page)).toHaveAttribute("contenteditable", "true");
   const gone = await page.goto(address(99));
   expect(gone!.status()).toBe(200);
   await expect(heading(page, "This page wandered off")).toBeVisible();

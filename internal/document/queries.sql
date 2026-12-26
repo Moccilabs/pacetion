@@ -9,15 +9,11 @@ RETURNING id, workspace_id, owner_type, owner_id, content, plain_text, version, 
 SELECT id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
 FROM documents WHERE workspace_id = @workspace_id AND owner_type = @owner_type AND owner_id = @owner_id;
 
--- name: LockDocument :one
-SELECT id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
-FROM documents WHERE workspace_id = @workspace_id AND owner_type = @owner_type AND owner_id = @owner_id FOR NO KEY UPDATE;
-
--- name: UpdateDocument :one
-UPDATE documents SET seed = sqlc.arg(blocks)::jsonb, content = sqlc.arg(blocks)::jsonb, plain_text = @plain_text, schema_version = @schema_version,
-    updated_by = @updated_by, version = version + 1, updated_at = now()
-WHERE workspace_id = @workspace_id AND id = @id
-RETURNING id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by;
+-- name: StartDocument :execrows
+-- A text that nobody has written yet, for people who are about to. The first one wins.
+INSERT INTO documents (id, workspace_id, owner_type, owner_id, seed, content, plain_text, schema_version, version)
+VALUES (@id, @workspace_id, @owner_type, @owner_id, '[]', '[]', '', @schema_version, 0)
+ON CONFLICT DO NOTHING;
 
 -- name: DeleteDocuments :exec
 DELETE FROM documents WHERE workspace_id = @workspace_id AND owner_type = @owner_type AND owner_id = ANY (sqlc.arg(owner_ids)::uuid[]);
@@ -32,9 +28,14 @@ SELECT updated_at, updated_by FROM documents WHERE workspace_id = @workspace_id 
 -- name: GetState :one
 SELECT state, seed, version, schema_version FROM documents WHERE workspace_id = @workspace_id AND id = @id;
 
--- name: SetFirstState :execrows
+-- name: GetCopy :one
+-- What people read in this version of a text.
+SELECT content FROM documents WHERE workspace_id = @workspace_id AND id = @id AND version = @version;
+
+-- name: SetFirstState :one
 -- The first one wins (AD-6). Nobody has written anything with it, so the version stays.
-UPDATE documents SET state = sqlc.arg(state)::bytea WHERE workspace_id = @workspace_id AND id = @id AND state IS NULL;
+UPDATE documents SET state = sqlc.arg(state)::bytea WHERE workspace_id = @workspace_id AND id = @id AND state IS NULL
+RETURNING owner_type, owner_id, content, version;
 
 -- name: SetState :one
 -- Returns nothing when somebody has stored another state since that version (INV-5). Without blocks

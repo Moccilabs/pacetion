@@ -147,7 +147,7 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	})
 	a.pages = content.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
 	if a.documents, err = document.New(a.db, a.jobs, document.Parts{
-		Users: identity.Directory{}, Owners: map[string]document.Owner{"work_item": a.workItems}, Shared: map[string]document.Shared{content.Subject: a.pages},
+		Users: identity.Directory{}, Owners: map[string]document.Owner{"work_item": a.workItems, content.Subject: a.pages},
 		Access: a.access, Collab: cfg.CollabURL, Secret: cfg.InternalSecret, Log: log,
 	}); err != nil {
 		return nil, err
@@ -181,14 +181,24 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	return a, nil
 }
 
+// inTexts is the storage.Owner of what work items and pages have. Images are copied from the text of one to
+// that of another, so each of them may need a file that came with the other.
+func inTexts(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) ([]uuid.UUID, error) {
+	items, err := workitem.NeededFiles(ctx, tx, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	pages, err := content.NeededFiles(ctx, tx, workspaceID, ids)
+	return append(items, pages...), err
+}
+
 // newStore returns the files that people upload. Every module that owns things with files is here.
 func (a *app) newStore() (*storage.Store, error) {
 	cfg := storage.Config{
 		DB: a.db, Disk: storage.NewDisk(a.cfg.DataDir), MaxBytes: a.cfg.MaxFileBytes, Jobs: func() *river.Client[pgx.Tx] { return a.jobs },
 		Workspaces: workspace.Directory{}.IDs,
 		Owners: map[string]storage.Owner{
-			storage.Person: identity.NeededFiles, workspace.FileOwner: workspace.NeededFiles, workitem.FileOwner: workitem.NeededFiles,
-			content.Subject: content.NeededFiles,
+			storage.Person: identity.NeededFiles, workspace.FileOwner: workspace.NeededFiles, workitem.FileOwner: inTexts, content.Subject: inTexts,
 		},
 	}
 	if s3 := a.cfg.S3; s3 != nil {

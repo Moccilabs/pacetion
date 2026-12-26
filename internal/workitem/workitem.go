@@ -32,6 +32,8 @@ type Members interface {
 	// The roles stay as they are until the transaction ends. The error is a 404 when the
 	// workspace is gone.
 	HoldRoles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) (map[uuid.UUID]authz.Role, error)
+	// Roles does the same without keeping anything as it is.
+	Roles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) (map[uuid.UUID]authz.Role, error)
 }
 
 // Users is what this module needs to know about accounts.

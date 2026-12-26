@@ -2,9 +2,9 @@ import { type Block, type Inline, isId } from "@pacetion/editor-schema";
 import type { Embed } from "@pacetion/editor-schema/blocknote";
 import type { NameOf } from "@pacetion/editor-schema/convert";
 import { type QueryClient, useQueries } from "@tanstack/react-query";
-import { createContext, type ReactNode, use, useState } from "react";
+import { createContext, type ReactNode, use, useEffect, useState } from "react";
 import type { References } from "../api/client";
-import { pageFileUrl } from "../api/files";
+import { attachmentUrl, pageFileUrl } from "../api/files";
 import { referencesKey, referencesQuery, type TextOwner } from "../api/queries";
 import { Avatar } from "../components/avatar";
 import { colorPill } from "../components/color";
@@ -20,11 +20,13 @@ type Item = References["items"][number];
 /** What the IDs in a text stand for. Undefined until the server has said it, null when the reader may not know it. */
 type Names = {
   slug: string;
+  /** Where the content of an image is. */
+  image: (id: string) => string;
   person: (id: string) => Person | null | undefined;
   item: (id: string) => Item | null | undefined;
 };
 
-const NamesContext = createContext<Names>({ slug: "", person: () => undefined, item: () => undefined });
+const NamesContext = createContext<Names>({ slug: "", image: () => "", person: () => undefined, item: () => undefined });
 
 /** The server answers about so many people and work items at once. */
 const atOnce = 100;
@@ -63,7 +65,7 @@ export function EmbedNames({ place: { slug, owner }, embeds, children }: { place
     if (next.people !== known.people || next.items !== known.items) known = next;
   });
   if (known !== before) setBefore(known);
-  const names: Names = { slug, person: (id) => (isId(id) ? known.people.get(id) : null), item: (id) => (isId(id) ? known.items.get(id) : null) };
+  const names: Names = { slug, image: (id) => (owner.type === "page" ? pageFileUrl : attachmentUrl)(slug, id), person: (id) => (isId(id) ? known.people.get(id) : null), item: (id) => (isId(id) ? known.items.get(id) : null) };
   return <NamesContext value={names}>{children}</NamesContext>;
 }
 
@@ -159,9 +161,23 @@ function Item({ id, isAlone }: { id: string; isAlone: boolean }) {
   );
 }
 
+/** How long to wait before each new try to load an image, in milliseconds. One that was copied here can only be seen once the text is stored. */
+const imagePauses = [1000, 2000, 4000, 8000];
+
 function TextImage({ file, name }: { file: string; name: string }) {
-  const { slug } = use(NamesContext);
-  const [isBroken, setBroken] = useState(false);
-  if (isBroken) return <span className={`${card} bg-sidebar text-muted-foreground!`}>{name ? `The image “${name}” can’t be shown.` : "This image can’t be shown."}</span>;
-  return <img src={pageFileUrl(slug, file)} alt={name} draggable={false} onError={() => setBroken(true)} className="block max-w-full rounded-lg border border-border" />;
+  const { image } = use(NamesContext);
+  const [failures, setFailures] = useState(0);
+  const [isWaiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (!isWaiting) return;
+    const timer = setTimeout(() => setWaiting(false), imagePauses[failures - 1]);
+    return () => clearTimeout(timer);
+  }, [isWaiting, failures]);
+  const fail = () => {
+    setFailures(failures + 1);
+    setWaiting(failures < imagePauses.length);
+  };
+  if (isWaiting) return <span className={`${card} bg-sidebar text-muted-foreground!`}>…</span>;
+  if (failures > imagePauses.length) return <span className={`${card} bg-sidebar text-muted-foreground!`}>{name ? `The image “${name}” can’t be shown.` : "This image can’t be shown."}</span>;
+  return <img src={image(file)} alt={name} draggable={false} onError={fail} className="block max-w-full rounded-lg border border-border" />;
 }

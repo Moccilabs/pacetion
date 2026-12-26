@@ -1,7 +1,8 @@
 // Package document owns the formatted texts of other things: the descriptions of work items, and
-// pages. They are BlockNote blocks (AD-6), of the kinds in packages/editor-schema. People save a
-// description as a whole. They edit a page together: the collab service keeps what they type and
-// reaches this module through the internal API, and never the database.
+// pages. They are BlockNote blocks (AD-6), of the kinds in packages/editor-schema. People edit them
+// together: the collab service keeps what they type and reaches this module through the internal API,
+// and never the database. Every change of a text that is there already goes through that service. This
+// module only writes what editing starts from, once, when the thing is made.
 package document
 
 import (

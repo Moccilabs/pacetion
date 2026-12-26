@@ -88,6 +88,24 @@ func (q *Queries) DeleteDocuments(ctx context.Context, arg DeleteDocumentsParams
 	return err
 }
 
+const getCopy = `-- name: GetCopy :one
+SELECT content FROM documents WHERE workspace_id = $1 AND id = $2 AND version = $3
+`
+
+type GetCopyParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+	Version     int32
+}
+
+// What people read in this version of a text.
+func (q *Queries) GetCopy(ctx context.Context, arg GetCopyParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getCopy, arg.WorkspaceID, arg.ID, arg.Version)
+	var content []byte
+	err := row.Scan(&content)
+	return content, err
+}
+
 const getDocument = `-- name: GetDocument :one
 SELECT id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
 FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3
@@ -217,52 +235,9 @@ func (q *Queries) ListOwners(ctx context.Context, arg ListOwnersParams) ([]ListO
 	return items, nil
 }
 
-const lockDocument = `-- name: LockDocument :one
-SELECT id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
-FROM documents WHERE workspace_id = $1 AND owner_type = $2 AND owner_id = $3 FOR NO KEY UPDATE
-`
-
-type LockDocumentParams struct {
-	WorkspaceID uuid.UUID
-	OwnerType   string
-	OwnerID     uuid.UUID
-}
-
-type LockDocumentRow struct {
-	ID            uuid.UUID
-	WorkspaceID   uuid.UUID
-	OwnerType     string
-	OwnerID       uuid.UUID
-	Content       []byte
-	PlainText     string
-	Version       int32
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	SchemaVersion int32
-	UpdatedBy     *uuid.UUID
-}
-
-func (q *Queries) LockDocument(ctx context.Context, arg LockDocumentParams) (LockDocumentRow, error) {
-	row := q.db.QueryRow(ctx, lockDocument, arg.WorkspaceID, arg.OwnerType, arg.OwnerID)
-	var i LockDocumentRow
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.OwnerType,
-		&i.OwnerID,
-		&i.Content,
-		&i.PlainText,
-		&i.Version,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.SchemaVersion,
-		&i.UpdatedBy,
-	)
-	return i, err
-}
-
-const setFirstState = `-- name: SetFirstState :execrows
+const setFirstState = `-- name: SetFirstState :one
 UPDATE documents SET state = $1::bytea WHERE workspace_id = $2 AND id = $3 AND state IS NULL
+RETURNING owner_type, owner_id, content, version
 `
 
 type SetFirstStateParams struct {
@@ -271,13 +246,24 @@ type SetFirstStateParams struct {
 	ID          uuid.UUID
 }
 
+type SetFirstStateRow struct {
+	OwnerType string
+	OwnerID   uuid.UUID
+	Content   []byte
+	Version   int32
+}
+
 // The first one wins (AD-6). Nobody has written anything with it, so the version stays.
-func (q *Queries) SetFirstState(ctx context.Context, arg SetFirstStateParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setFirstState, arg.State, arg.WorkspaceID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) SetFirstState(ctx context.Context, arg SetFirstStateParams) (SetFirstStateRow, error) {
+	row := q.db.QueryRow(ctx, setFirstState, arg.State, arg.WorkspaceID, arg.ID)
+	var i SetFirstStateRow
+	err := row.Scan(
+		&i.OwnerType,
+		&i.OwnerID,
+		&i.Content,
+		&i.Version,
+	)
+	return i, err
 }
 
 const setState = `-- name: SetState :one
@@ -324,58 +310,31 @@ func (q *Queries) SetState(ctx context.Context, arg SetStateParams) (SetStateRow
 	return i, err
 }
 
-const updateDocument = `-- name: UpdateDocument :one
-UPDATE documents SET seed = $1::jsonb, content = $1::jsonb, plain_text = $2, schema_version = $3,
-    updated_by = $4, version = version + 1, updated_at = now()
-WHERE workspace_id = $5 AND id = $6
-RETURNING id, workspace_id, owner_type, owner_id, content, plain_text, version, created_at, updated_at, schema_version, updated_by
+const startDocument = `-- name: StartDocument :execrows
+INSERT INTO documents (id, workspace_id, owner_type, owner_id, seed, content, plain_text, schema_version, version)
+VALUES ($1, $2, $3, $4, '[]', '[]', '', $5, 0)
+ON CONFLICT DO NOTHING
 `
 
-type UpdateDocumentParams struct {
-	Blocks        []byte
-	PlainText     string
-	SchemaVersion int32
-	UpdatedBy     *uuid.UUID
-	WorkspaceID   uuid.UUID
-	ID            uuid.UUID
-}
-
-type UpdateDocumentRow struct {
+type StartDocumentParams struct {
 	ID            uuid.UUID
 	WorkspaceID   uuid.UUID
 	OwnerType     string
 	OwnerID       uuid.UUID
-	Content       []byte
-	PlainText     string
-	Version       int32
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
 	SchemaVersion int32
-	UpdatedBy     *uuid.UUID
 }
 
-func (q *Queries) UpdateDocument(ctx context.Context, arg UpdateDocumentParams) (UpdateDocumentRow, error) {
-	row := q.db.QueryRow(ctx, updateDocument,
-		arg.Blocks,
-		arg.PlainText,
-		arg.SchemaVersion,
-		arg.UpdatedBy,
-		arg.WorkspaceID,
+// A text that nobody has written yet, for people who are about to. The first one wins.
+func (q *Queries) StartDocument(ctx context.Context, arg StartDocumentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, startDocument,
 		arg.ID,
+		arg.WorkspaceID,
+		arg.OwnerType,
+		arg.OwnerID,
+		arg.SchemaVersion,
 	)
-	var i UpdateDocumentRow
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.OwnerType,
-		&i.OwnerID,
-		&i.Content,
-		&i.PlainText,
-		&i.Version,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.SchemaVersion,
-		&i.UpdatedBy,
-	)
-	return i, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

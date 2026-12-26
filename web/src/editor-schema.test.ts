@@ -4,7 +4,7 @@ import { blockTypes, headingLevels, isLink, schemaVersion, styleNames } from "@p
 import schema from "@pacetion/editor-schema/schema.json";
 import { expect, test } from "vitest";
 import { clean, type EditorBlock, plainText } from "@pacetion/editor-schema/convert";
-import { contentOf, createEditor } from "./screens/work-item/editor";
+import { contentOf, createEditor } from "./editor/create";
 
 const ajv = new Ajv2020({ keywords: ["x-schema-version"], strictTypes: false });
 const accepts = ajv.compile(schema);

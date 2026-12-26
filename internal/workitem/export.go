@@ -24,5 +24,9 @@ func RegisterExport(r *export.Registry) {
 	}, export.Table{
 		Name: "work_item_comment_mentions", About: "Which comment mentions whom.",
 		Columns: "comment_id user_id", Order: "comment_id, user_id",
+	}, export.Table{
+		Name: "work_item_images", About: "The images in descriptions that were copied there from elsewhere. The content is in files/<file_id>/.",
+		Columns: "file_id work_item_id", Order: "work_item_id, file_id",
 	})
+	r.LeaveOut("work_item_mentions", "Which mentions in a description somebody was already notified of. The mentions themselves are in the texts.")
 }

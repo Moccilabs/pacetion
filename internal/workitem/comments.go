@@ -223,10 +223,10 @@ func (s *Service) deleteComment(ctx context.Context, actor authz.Actor, id uuid.
 		if err != nil {
 			return err
 		}
-		if err := s.files.Remove(ctx, c.tx, stored.WorkspaceID, files...); err != nil {
+		if err := c.q.DeleteComment(ctx, store.DeleteCommentParams{WorkspaceID: stored.WorkspaceID, ID: id}); err != nil {
 			return err
 		}
-		if err := c.q.DeleteComment(ctx, store.DeleteCommentParams{WorkspaceID: stored.WorkspaceID, ID: id}); err != nil {
+		if err := s.files.Release(ctx, c.tx, stored.WorkspaceID, files...); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, c.tx, commented(c, event.CommentDeleted, map[string]event.Change{"comment_id": {Old: id}}))
