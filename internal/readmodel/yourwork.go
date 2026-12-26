@@ -134,11 +134,11 @@ type reader struct {
 }
 
 func findReader(ctx context.Context, q *store.Queries, actor authz.Actor, zone string) (r reader, err error) {
-	if err := q.PlanForValues(ctx); err != nil {
-		return r, err
-	}
 	row, err := q.GetReader(ctx, store.GetReaderParams{WorkspaceID: actor.WorkspaceID, UserID: actor.UserID})
 	if err != nil {
+		return r, err
+	}
+	if err := q.PlanOnce(ctx); err != nil {
 		return r, err
 	}
 	r = reader{actor: actor, scope: authz.Scope(actor, authz.ProjectView), joinedAt: row.JoinedAt.UTC(), zone: firstZone(row.OfUser, zone, row.OfWorkspace)}
@@ -205,7 +205,7 @@ func (s *Service) listYourWork(ctx context.Context, actor authz.Actor, in *listY
 	if err != nil {
 		return body, err
 	}
-	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
+	err = s.db.InSnapshot(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		r, err := findReader(ctx, q, actor, in.Timezone)
 		if err != nil {
@@ -226,26 +226,26 @@ func (s *Service) listYourWork(ctx context.Context, actor authz.Actor, in *listY
 				return err
 			}
 		}
-		body.Items = make([]yourWorkItemBody, len(rows))
+		ids, due := make([]uuid.UUID, len(rows)), map[uuid.UUID]string{}
 		for n, row := range rows {
-			body.Items[n] = toYourWorkItem(actor, row)
+			ids[n], due[row.ID] = row.ID, row.Due
 		}
-		return nil
+		found, err := describeItems(ctx, q, actor, ids)
+		body.Items = make([]yourWorkItemBody, len(found))
+		for n, row := range found {
+			body.Items[n] = toYourWorkItem(actor, row, due[row.ID])
+		}
+		return err
 	})
 	return body, err
 }
 
-func toYourWorkItem(actor authz.Actor, row store.ListYourWorkRow) yourWorkItemBody {
+func toYourWorkItem(actor authz.Actor, row store.DescribeWorkItemsRow, due string) yourWorkItemBody {
 	return yourWorkItemBody{
-		ListedWorkItemBody: toWorkItem(actor, store.FindProjectRow{ID: row.ProjectID, Identifier: row.Identifier}, store.ListWorkItemsRow{
-			ID: row.ID, Number: row.Number, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority, AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText,
-			DueDate: row.DueDate, Estimate: row.Estimate, ParentID: row.ParentID, CycleID: row.CycleID, CreatedBy: row.CreatedBy, Version: row.Version,
-			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, AssigneeName: row.AssigneeName, CreatorName: row.CreatorName, LabelIds: row.LabelIds,
-			CommentCount: row.CommentCount, SubTaskCount: row.SubTaskCount, DoneSubTaskCount: row.DoneSubTaskCount,
-		}),
-		Project: itemProjectBody{ID: row.ProjectID, Identifier: row.Identifier, Name: row.ProjectName},
-		Status:  namedStatusBody{ID: row.StatusID, Name: row.StatusName, Category: row.Category, Color: row.Color},
-		Due:     row.Due,
+		ListedWorkItemBody: toWorkItem(actor, row),
+		Project:            itemProjectBody{ID: row.ProjectID, Identifier: row.Identifier, Name: row.ProjectName},
+		Status:             namedStatusBody{ID: row.StatusID, Name: row.StatusName, Category: row.Category, Color: row.Color},
+		Due:                due,
 	}
 }
 

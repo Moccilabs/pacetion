@@ -404,44 +404,33 @@ func (q *Queries) CountWorkItems(ctx context.Context, arg CountWorkItemsParams) 
 
 const countYourWork = `-- name: CountYourWork :many
 WITH mine AS (
-    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.project_id, a.status_id, a.due_date, a.archived_at FROM work_items a
+    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.status_id, a.due_date, a.archived_at FROM work_items a
     WHERE $1::text = 'assigned' AND a.workspace_id = $2 AND a.assignee_id = $3::uuid
     UNION ALL
-    SELECT c.id, c.created_at, c.project_id, c.status_id, c.due_date, c.archived_at FROM work_items c
+    SELECT c.id, c.created_at, c.status_id, c.due_date, c.archived_at FROM work_items c
     WHERE $1::text = 'created' AND c.workspace_id = $2 AND c.created_by = $3::uuid
     UNION ALL
-    SELECT w.id, f.created_at, w.project_id, w.status_id, w.due_date, w.archived_at
-    FROM subscriptions f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
-    WHERE $1::text = 'subscribed' AND f.workspace_id = $2 AND f.user_id = $3::uuid AND f.state = 'followed'
-    UNION ALL
-    SELECT w.id, y.since, w.project_id, w.status_id, w.due_date, w.archived_at FROM (SELECT i.id, min(i.since) AS since FROM (
-        SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since FROM work_items a WHERE a.workspace_id = $2 AND a.assignee_id = $3::uuid
-        UNION ALL
-        SELECT c.id, c.created_at FROM work_items c WHERE c.workspace_id = $2 AND c.created_by = $3::uuid
-        UNION ALL
-        SELECT k.work_item_id, k.created_at FROM work_item_comments k WHERE k.workspace_id = $2 AND k.created_by = $3::uuid) i
-    WHERE $1::text = 'subscribed' AND NOT EXISTS (
-        SELECT FROM subscriptions f WHERE f.workspace_id = $2 AND f.work_item_id = i.id AND f.user_id = $3::uuid)
-      -- Only to be fast: few began lately, and who began before is not looked for among all.
-      AND ($4::timestamptz IS NULL OR i.since >= $4::timestamptz AND NOT EXISTS (
-        SELECT FROM work_items b WHERE b.workspace_id = $2 AND b.id = i.id AND (b.created_by = $3::uuid AND b.created_at < $4::timestamptz
-            OR b.assignee_id = $3::uuid AND COALESCE(b.assigned_at, b.created_at) < $4::timestamptz)) AND NOT EXISTS (
-        SELECT FROM work_item_comments b WHERE b.workspace_id = $2 AND b.work_item_id = i.id AND b.created_by = $3::uuid
-            AND b.created_at < $4::timestamptz))
-    GROUP BY i.id) y JOIN work_items w ON w.workspace_id = $2 AND w.id = y.id
-), found AS (
-    SELECT m.id, m.since, s.category, m.due_date, CASE WHEN s.category = 'done' THEN 'completed' WHEN m.due_date IS NULL THEN 'none'
-        WHEN m.due_date < $5::date THEN 'overdue' WHEN m.due_date = $5::date THEN 'today'
-        WHEN m.due_date <= $6::date THEN 'this_week' ELSE 'later' END AS due
+    SELECT f.id, f.since, f.status_id, f.due_date, NULL FROM followed_work($3::uuid, $4::timestamptz) f
+    WHERE $1::text = 'subscribed'
+), shown AS MATERIALIZED (
+    -- The statuses that count, of all projects that someone sees.
+    SELECT s.id, s.category FROM project_statuses s JOIN projects p ON p.workspace_id = $2 AND p.id = s.project_id
+    WHERE s.workspace_id = $2 AND p.archived_at IS NULL AND ($5::boolean OR p.id = ANY ($6::uuid[]))
+      AND ($7::text = '' OR s.category = $7::text)
+      AND ($8::boolean OR s.category <> 'done')
+), counted AS (
+    -- Counted before anything else is looked up: there are few statuses, and many work items.
+    SELECT m.status_id, CASE WHEN m.due_date IS NULL THEN 'none' WHEN m.due_date < $9::date THEN 'overdue' WHEN m.due_date = $9::date THEN 'today'
+        WHEN m.due_date <= $10::date THEN 'this_week' ELSE 'later' END AS due,
+        count(*) AS items, count(*) FILTER (WHERE $11::timestamptz IS NULL OR m.since >= $11::timestamptz) AS recent, min(m.due_date) AS nearest_due
     FROM mine m
-    JOIN projects p ON p.workspace_id = $2 AND p.id = m.project_id
-    JOIN project_statuses s ON s.workspace_id = $2 AND s.id = m.status_id
-    WHERE m.archived_at IS NULL AND p.archived_at IS NULL AND ($7::boolean OR p.id = ANY ($8::uuid[]))
-      AND ($4::timestamptz IS NULL OR m.since >= $4::timestamptz)
-      AND ($9::text = '' OR s.category = $9::text)
-      AND ($10::boolean OR s.category <> 'done')
+    WHERE m.archived_at IS NULL AND ($4::timestamptz IS NULL OR m.since >= $4::timestamptz)
+    GROUP BY 1, 2
+), found AS (
+    SELECT s.category, CASE WHEN s.category = 'done' THEN 'completed' ELSE c.due END AS due, c.items, c.recent, c.nearest_due
+    FROM counted c JOIN shown s ON s.id = c.status_id
 )
-SELECT f.due::text AS due, f.category, count(*)::int AS items, count(*) FILTER (WHERE $11::timestamptz IS NULL OR f.since >= $11::timestamptz)::int AS recent, min(f.due_date)::date AS nearest_due
+SELECT f.due::text AS due, f.category, sum(f.items)::int AS items, sum(f.recent)::int AS recent, min(f.nearest_due)::date AS nearest_due
 FROM found f
 WHERE $12::text = '' OR f.due = $12::text
 GROUP BY f.due, f.category
@@ -453,12 +442,12 @@ type CountYourWorkParams struct {
 	WorkspaceID uuid.UUID
 	UserID      uuid.UUID
 	Since       *time.Time
-	Today       pgtype.Date
-	WeekEnd     pgtype.Date
 	AllProjects bool
 	Projects    []uuid.UUID
 	Category    string
 	Completed   bool
+	Today       pgtype.Date
+	WeekEnd     pgtype.Date
 	Recent      *time.Time
 	Due         string
 }
@@ -480,12 +469,12 @@ func (q *Queries) CountYourWork(ctx context.Context, arg CountYourWorkParams) ([
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.Since,
-		arg.Today,
-		arg.WeekEnd,
 		arg.AllProjects,
 		arg.Projects,
 		arg.Category,
 		arg.Completed,
+		arg.Today,
+		arg.WeekEnd,
 		arg.Recent,
 		arg.Due,
 	)
@@ -502,6 +491,111 @@ func (q *Queries) CountYourWork(ctx context.Context, arg CountYourWorkParams) ([
 			&i.Items,
 			&i.Recent,
 			&i.NearestDue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const describeWorkItems = `-- name: DescribeWorkItems :many
+SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
+    w.created_at, w.updated_at, COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
+    p.id AS project_id, p.identifier, p.name AS project_name, s.name AS status_name, s.category, s.color,
+    ARRAY(SELECT l.label_id FROM work_item_labels l
+        WHERE l.workspace_id = $1 AND l.work_item_id = w.id ORDER BY l.label_id)::uuid[] AS label_ids,
+    (SELECT count(*) FROM work_item_comments k WHERE k.workspace_id = $1 AND k.work_item_id = w.id)::int AS comment_count,
+    t.items::int AS sub_task_count, t.done::int AS done_sub_task_count
+FROM unnest($2::uuid[]) WITH ORDINALITY AS n (id, place)
+JOIN work_items w ON w.workspace_id = $1 AND w.id = n.id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN users a ON a.id = w.assignee_id LEFT JOIN users c ON c.id = w.created_by
+CROSS JOIN LATERAL (
+    -- The status is looked up for each sub-task, because most work items have none.
+    SELECT count(*) AS items, count(*) FILTER (WHERE (SELECT ts.category FROM project_statuses ts WHERE ts.workspace_id = $1 AND ts.id = i.status_id) = 'done') AS done
+    FROM work_items i
+    WHERE i.workspace_id = $1 AND i.project_id = w.project_id AND i.parent_id = w.id AND i.archived_at IS NULL) t
+ORDER BY n.place
+`
+
+type DescribeWorkItemsParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+type DescribeWorkItemsRow struct {
+	ID               uuid.UUID
+	Number           int32
+	Title            string
+	StatusID         uuid.UUID
+	Priority         string
+	AssigneeID       *uuid.UUID
+	AssigneeText     *string
+	DueDate          *time.Time
+	Estimate         *int32
+	ParentID         *uuid.UUID
+	CycleID          *uuid.UUID
+	CreatedBy        *uuid.UUID
+	Version          int32
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	AssigneeName     string
+	CreatorName      string
+	ProjectID        uuid.UUID
+	Identifier       string
+	ProjectName      string
+	StatusName       string
+	Category         string
+	Color            string
+	LabelIds         []uuid.UUID
+	CommentCount     int32
+	SubTaskCount     int32
+	DoneSubTaskCount int32
+}
+
+// What the lists show of these work items, in the order of the IDs.
+func (q *Queries) DescribeWorkItems(ctx context.Context, arg DescribeWorkItemsParams) ([]DescribeWorkItemsRow, error) {
+	rows, err := q.db.Query(ctx, describeWorkItems, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DescribeWorkItemsRow
+	for rows.Next() {
+		var i DescribeWorkItemsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.StatusID,
+			&i.Priority,
+			&i.AssigneeID,
+			&i.AssigneeText,
+			&i.DueDate,
+			&i.Estimate,
+			&i.ParentID,
+			&i.CycleID,
+			&i.CreatedBy,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AssigneeName,
+			&i.CreatorName,
+			&i.ProjectID,
+			&i.Identifier,
+			&i.ProjectName,
+			&i.StatusName,
+			&i.Category,
+			&i.Color,
+			&i.LabelIds,
+			&i.CommentCount,
+			&i.SubTaskCount,
+			&i.DoneSubTaskCount,
 		); err != nil {
 			return nil, err
 		}
@@ -967,48 +1061,54 @@ func (q *Queries) GetTimezones(ctx context.Context, arg GetTimezonesParams) (Get
 }
 
 const groupWorkItems = `-- name: GroupWorkItems :many
-WITH counted AS (
-    SELECT CASE $1::text WHEN 'status' THEN w.status_id WHEN 'label' THEN wl.label_id WHEN 'assignee' THEN w.assignee_id WHEN 'cycle' THEN w.cycle_id END AS id,
-        CASE $1::text WHEN 'priority' THEN w.priority END AS priority, count(*)::int AS items, COALESCE(sum(w.estimate), 0)::int AS points
-    FROM work_items w
-    JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-    LEFT JOIN work_item_labels wl ON $1::text = 'label' AND wl.workspace_id = w.workspace_id AND wl.work_item_id = w.id
-    WHERE w.workspace_id = $2 AND w.project_id = $3 AND w.archived_at IS NULL
-      AND (cardinality($4::uuid[]) = 0 OR w.status_id = ANY ($4::uuid[]))
-      AND (cardinality($5::text[]) = 0 OR w.priority = ANY ($5::text[]))
-      AND (cardinality($6::uuid[]) = 0 AND NOT $7::boolean
-        OR w.assignee_id = ANY ($6::uuid[]) OR $7::boolean AND w.assignee_id IS NULL)
-      AND (cardinality($8::uuid[]) = 0 AND NOT $9::boolean
-        OR w.cycle_id = ANY ($8::uuid[]) OR $9::boolean AND w.cycle_id IS NULL)
-      AND ($10::uuid[] IS NULL OR w.id = ANY ($10::uuid[]))
-      AND (cardinality($11::uuid[]) = 0 OR EXISTS (
-        SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($11::uuid[])))
-      AND (cardinality($12::text[]) = 0
-        OR 'overdue' = ANY ($12::text[]) AND w.due_date < $13::date AND s.category <> 'done'
-        OR 'this_week' = ANY ($12::text[]) AND w.due_date >= $14::date AND w.due_date < $14::date + 7
-        OR 'none' = ANY ($12::text[]) AND w.due_date IS NULL)
-      AND ($15::boolean OR s.category <> 'done')
-      AND ($16::text = '' OR strpos(lower(w.title), lower($16::text)) > 0)
-      AND ($1::text <> 'label' OR wl.label_id IS NOT NULL)
+WITH found AS NOT MATERIALIZED (
+    SELECT w.id, w.status_id, w.priority, w.assignee_id, w.cycle_id, w.estimate
+    -- LEFT, so that PostgreSQL leaves the statuses out when no filter needs them.
+    FROM work_items w LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    WHERE w.workspace_id = $1 AND w.project_id = $2 AND w.archived_at IS NULL
+      AND (cardinality($3::uuid[]) = 0 OR w.status_id = ANY ($3::uuid[]))
+      AND (cardinality($4::text[]) = 0 OR w.priority = ANY ($4::text[]))
+      AND (cardinality($5::uuid[]) = 0 AND NOT $6::boolean
+        OR w.assignee_id = ANY ($5::uuid[]) OR $6::boolean AND w.assignee_id IS NULL)
+      AND (cardinality($7::uuid[]) = 0 AND NOT $8::boolean
+        OR w.cycle_id = ANY ($7::uuid[]) OR $8::boolean AND w.cycle_id IS NULL)
+      AND ($9::uuid[] IS NULL OR w.id = ANY ($9::uuid[]))
+      AND (cardinality($10::uuid[]) = 0 OR EXISTS (
+        SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($10::uuid[])))
+      AND (cardinality($11::text[]) = 0
+        OR 'overdue' = ANY ($11::text[]) AND w.due_date < $12::date AND s.category <> 'done'
+        OR 'this_week' = ANY ($11::text[]) AND w.due_date >= $13::date AND w.due_date < $13::date + 7
+        OR 'none' = ANY ($11::text[]) AND w.due_date IS NULL)
+      AND ($14::boolean OR s.category <> 'done')
+      AND ($15::text = '' OR strpos(lower(w.title), lower($15::text)) > 0)
+), counted AS (
+    SELECT CASE $16::text WHEN 'status' THEN f.status_id WHEN 'assignee' THEN f.assignee_id WHEN 'cycle' THEN f.cycle_id END AS id,
+        CASE $16::text WHEN 'priority' THEN f.priority END AS priority, count(*)::int AS items, COALESCE(sum(f.estimate), 0)::int AS points
+    FROM found f
+    WHERE $16::text <> 'label'
     GROUP BY 1, 2
+    UNION ALL
+    SELECT wl.label_id, NULL, count(*)::int, COALESCE(sum(f.estimate), 0)::int
+    FROM found f JOIN work_item_labels wl ON wl.workspace_id = $1 AND wl.work_item_id = f.id
+    WHERE $16::text = 'label'
+    GROUP BY 1
 )
 SELECT COALESCE(c.priority, c.id::text, 'none')::text AS key, COALESCE(c.priority, s.name, l.name, u.name, y.name, '')::text AS name,
-    CASE $1::text WHEN 'status' THEN s.position WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], c.priority)
+    CASE $16::text WHEN 'status' THEN s.position WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], c.priority)
         WHEN 'assignee' THEN (c.id IS NULL)::int
         WHEN 'cycle' THEN CASE WHEN y.id IS NULL THEN 90000000 WHEN y.completed_at IS NOT NULL THEN 60000000 - (y.starts_on - DATE '2000-01-01')
-            WHEN y.starts_on <= $13::date THEN y.starts_on - DATE '2000-01-01' ELSE 30000000 + (y.starts_on - DATE '2000-01-01') END
+            WHEN y.starts_on <= $12::date THEN y.starts_on - DATE '2000-01-01' ELSE 30000000 + (y.starts_on - DATE '2000-01-01') END
         ELSE 0 END::int AS place,
     c.items, c.points
 FROM counted c
-LEFT JOIN project_statuses s ON $1::text = 'status' AND s.workspace_id = $2 AND s.id = c.id
-LEFT JOIN labels l ON $1::text = 'label' AND l.workspace_id = $2 AND l.id = c.id
-LEFT JOIN users u ON $1::text = 'assignee' AND u.id = c.id
-LEFT JOIN cycles y ON $1::text = 'cycle' AND y.workspace_id = $2 AND y.id = c.id
+LEFT JOIN project_statuses s ON $16::text = 'status' AND s.workspace_id = $1 AND s.id = c.id
+LEFT JOIN labels l ON $16::text = 'label' AND l.workspace_id = $1 AND l.id = c.id
+LEFT JOIN users u ON $16::text = 'assignee' AND u.id = c.id
+LEFT JOIN cycles y ON $16::text = 'cycle' AND y.workspace_id = $1 AND y.id = c.id
 ORDER BY 3, 2, 1
 `
 
 type GroupWorkItemsParams struct {
-	GroupBy     string
 	WorkspaceID uuid.UUID
 	ProjectID   uuid.UUID
 	Statuses    []uuid.UUID
@@ -1024,6 +1124,7 @@ type GroupWorkItemsParams struct {
 	WeekStart   pgtype.Date
 	Completed   bool
 	Title       string
+	GroupBy     string
 }
 
 type GroupWorkItemsRow struct {
@@ -1039,7 +1140,6 @@ type GroupWorkItemsRow struct {
 // next ones, the completed ones and no cycle. Names are looked up after counting.
 func (q *Queries) GroupWorkItems(ctx context.Context, arg GroupWorkItemsParams) ([]GroupWorkItemsRow, error) {
 	rows, err := q.db.Query(ctx, groupWorkItems,
-		arg.GroupBy,
 		arg.WorkspaceID,
 		arg.ProjectID,
 		arg.Statuses,
@@ -1055,6 +1155,7 @@ func (q *Queries) GroupWorkItems(ctx context.Context, arg GroupWorkItemsParams) 
 		arg.WeekStart,
 		arg.Completed,
 		arg.Title,
+		arg.GroupBy,
 	)
 	if err != nil {
 		return nil, err
@@ -4127,8 +4228,7 @@ func (q *Queries) ListWorkItemRefs(ctx context.Context, arg ListWorkItemRefsPara
 
 const listWorkItems = `-- name: ListWorkItems :many
 WITH sorted AS (
-    SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
-        w.created_at, w.updated_at, COALESCE((CASE WHEN $1::boolean THEN -1 ELSE 1 END * CASE $2::text
+    SELECT w.id, w.due_date, w.rank, COALESCE((CASE WHEN $1::boolean THEN -1 ELSE 1 END * CASE $2::text
             WHEN 'due_date' THEN w.due_date - DATE '2000-01-01'
             WHEN 'priority' THEN array_position(ARRAY['low', 'medium', 'high', 'urgent'], w.priority)
             WHEN 'created' THEN extract(epoch FROM w.created_at) * 1000000
@@ -4142,7 +4242,8 @@ WITH sorted AS (
         COALESCE(CASE WHEN $2::text NOT IN ('manual', 'title', 'assignee') THEN '' WHEN NOT $1::boolean THEN t.key
             -- The same text in digits that count down, with an end that comes after all of them.
             ELSE translate(encode(convert_to(t.key, 'UTF8'), 'hex'), '0123456789abcdef', 'fedcba9876543210') || 'g' END, '') COLLATE "C" AS text_key
-    FROM work_items w JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    -- LEFT, so that PostgreSQL leaves the statuses out when neither the filters nor the order need them.
+    FROM work_items w LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
     CROSS JOIN LATERAL (SELECT CASE $2::text WHEN 'manual' THEN w.rank WHEN 'title' THEN left(lower(w.title), 100)
         WHEN 'assignee' THEN left(lower(COALESCE((SELECT u.name FROM users u WHERE u.id = w.assignee_id), w.assignee_text)), 100) END AS key) t
     WHERE w.workspace_id = $3 AND w.project_id = $4 AND w.archived_at IS NULL
@@ -4169,21 +4270,14 @@ WITH sorted AS (
       AND ($23::boolean OR s.category <> 'done')
       AND ($24::text = '' OR strpos(lower(w.title), lower($24::text)) > 0)
 )
-SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
-    w.created_at, w.updated_at, w.number_key::bigint AS number_key, w.text_key::text AS text_key,
-    COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
-    ARRAY(SELECT l.label_id FROM work_item_labels l
-        WHERE l.workspace_id = $3 AND l.work_item_id = w.id ORDER BY l.label_id)::uuid[] AS label_ids,
-    (SELECT count(*) FROM work_item_comments k WHERE k.workspace_id = $3 AND k.work_item_id = w.id)::int AS comment_count,
-    (SELECT count(*) FROM work_items t WHERE t.workspace_id = $3 AND t.project_id = $4 AND t.parent_id = w.id
-        AND t.archived_at IS NULL)::int AS sub_task_count,
-    (SELECT count(*) FROM work_items t JOIN project_statuses ts ON ts.workspace_id = t.workspace_id AND ts.id = t.status_id
-        WHERE t.workspace_id = $3 AND t.project_id = $4 AND t.parent_id = w.id
-        AND t.archived_at IS NULL AND ts.category = 'done')::int AS done_sub_task_count
-FROM sorted w LEFT JOIN users a ON a.id = w.assignee_id LEFT JOIN users c ON c.id = w.created_by
+SELECT w.id, w.number_key::bigint AS number_key, w.text_key::text AS text_key
+FROM sorted w
 WHERE NOT $25::boolean
    OR (w.number_key, w.text_key, w.id) > ($26::bigint, $27::text COLLATE "C", $28::uuid)
-ORDER BY w.number_key, w.text_key, w.id
+ORDER BY CASE WHEN $2::text = 'due_date' AND NOT $1::boolean THEN w.due_date END,
+    CASE WHEN $2::text = 'manual' AND NOT $1::boolean THEN w.rank END,
+    CASE WHEN $2::text = 'due_date' AND NOT $1::boolean THEN 0 ELSE w.number_key END,
+    CASE WHEN $2::text = 'manual' AND NOT $1::boolean THEN '' ELSE w.text_key END, w.id
 LIMIT $29::int
 `
 
@@ -4220,33 +4314,16 @@ type ListWorkItemsParams struct {
 }
 
 type ListWorkItemsRow struct {
-	ID               uuid.UUID
-	Number           int32
-	Title            string
-	StatusID         uuid.UUID
-	Priority         string
-	AssigneeID       *uuid.UUID
-	AssigneeText     *string
-	DueDate          *time.Time
-	Estimate         *int32
-	ParentID         *uuid.UUID
-	CycleID          *uuid.UUID
-	CreatedBy        *uuid.UUID
-	Version          int32
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	NumberKey        int64
-	TextKey          string
-	AssigneeName     string
-	CreatorName      string
-	LabelIds         []uuid.UUID
-	CommentCount     int32
-	SubTaskCount     int32
-	DoneSubTaskCount int32
+	ID        uuid.UUID
+	NumberKey int64
+	TextKey   string
 }
 
 // One page of a list, a group of it, or only the rows after a cursor. Every order becomes two
 // keys, a number and a text; the ID breaks ties. The filters are the same as in GroupWorkItems.
+// It only finds the rows, and DescribeWorkItems says what is in them: a group can have thousands.
+// The same order as that of the keys. But due dates and ranks are written like in the indexes on them, so
+// that these can give the first rows of a group without reading the others.
 func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([]ListWorkItemsRow, error) {
 	rows, err := q.db.Query(ctx, listWorkItems,
 		arg.Descending,
@@ -4286,31 +4363,7 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 	var items []ListWorkItemsRow
 	for rows.Next() {
 		var i ListWorkItemsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Number,
-			&i.Title,
-			&i.StatusID,
-			&i.Priority,
-			&i.AssigneeID,
-			&i.AssigneeText,
-			&i.DueDate,
-			&i.Estimate,
-			&i.ParentID,
-			&i.CycleID,
-			&i.CreatedBy,
-			&i.Version,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.NumberKey,
-			&i.TextKey,
-			&i.AssigneeName,
-			&i.CreatorName,
-			&i.LabelIds,
-			&i.CommentCount,
-			&i.SubTaskCount,
-			&i.DoneSubTaskCount,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.NumberKey, &i.TextKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -4597,71 +4650,39 @@ func (q *Queries) ListYourCycles(ctx context.Context, arg ListYourCyclesParams) 
 
 const listYourWork = `-- name: ListYourWork :many
 WITH mine AS (
-    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.project_id, a.status_id, a.due_date, a.archived_at FROM work_items a
+    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.status_id, a.due_date, a.priority, a.archived_at FROM work_items a
     WHERE $1::text = 'assigned' AND a.workspace_id = $2 AND a.assignee_id = $3::uuid
     UNION ALL
-    SELECT c.id, c.created_at, c.project_id, c.status_id, c.due_date, c.archived_at FROM work_items c
+    SELECT c.id, c.created_at, c.status_id, c.due_date, c.priority, c.archived_at FROM work_items c
     WHERE $1::text = 'created' AND c.workspace_id = $2 AND c.created_by = $3::uuid
     UNION ALL
-    SELECT w.id, f.created_at, w.project_id, w.status_id, w.due_date, w.archived_at
-    FROM subscriptions f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
-    WHERE $1::text = 'subscribed' AND f.workspace_id = $2 AND f.user_id = $3::uuid AND f.state = 'followed'
-    UNION ALL
-    SELECT w.id, y.since, w.project_id, w.status_id, w.due_date, w.archived_at FROM (SELECT i.id, min(i.since) AS since FROM (
-        SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since FROM work_items a WHERE a.workspace_id = $2 AND a.assignee_id = $3::uuid
-        UNION ALL
-        SELECT c.id, c.created_at FROM work_items c WHERE c.workspace_id = $2 AND c.created_by = $3::uuid
-        UNION ALL
-        SELECT k.work_item_id, k.created_at FROM work_item_comments k WHERE k.workspace_id = $2 AND k.created_by = $3::uuid) i
-    WHERE $1::text = 'subscribed' AND NOT EXISTS (
-        SELECT FROM subscriptions f WHERE f.workspace_id = $2 AND f.work_item_id = i.id AND f.user_id = $3::uuid)
-      -- Only to be fast: few began lately, and who began before is not looked for among all.
-      AND ($4::timestamptz IS NULL OR i.since >= $4::timestamptz AND NOT EXISTS (
-        SELECT FROM work_items b WHERE b.workspace_id = $2 AND b.id = i.id AND (b.created_by = $3::uuid AND b.created_at < $4::timestamptz
-            OR b.assignee_id = $3::uuid AND COALESCE(b.assigned_at, b.created_at) < $4::timestamptz)) AND NOT EXISTS (
-        SELECT FROM work_item_comments b WHERE b.workspace_id = $2 AND b.work_item_id = i.id AND b.created_by = $3::uuid
-            AND b.created_at < $4::timestamptz))
-    GROUP BY i.id) y JOIN work_items w ON w.workspace_id = $2 AND w.id = y.id
+    SELECT f.id, f.since, f.status_id, f.due_date, f.priority, NULL FROM followed_work($3::uuid, $4::timestamptz) f
+    WHERE $1::text = 'subscribed'
+), shown AS MATERIALIZED (
+    -- The statuses that count, of all projects that someone sees.
+    SELECT s.id, s.category FROM project_statuses s JOIN projects p ON p.workspace_id = $2 AND p.id = s.project_id
+    WHERE s.workspace_id = $2 AND p.archived_at IS NULL AND ($5::boolean OR p.id = ANY ($6::uuid[]))
+      AND ($7::text = '' OR s.category = $7::text)
+      AND ($8::boolean OR s.category <> 'done')
 ), found AS (
-    SELECT m.id, m.since, s.category, m.due_date, CASE WHEN s.category = 'done' THEN 'completed' WHEN m.due_date IS NULL THEN 'none'
-        WHEN m.due_date < $5::date THEN 'overdue' WHEN m.due_date = $5::date THEN 'today'
-        WHEN m.due_date <= $6::date THEN 'this_week' ELSE 'later' END AS due
-    FROM mine m
-    JOIN projects p ON p.workspace_id = $2 AND p.id = m.project_id
-    JOIN project_statuses s ON s.workspace_id = $2 AND s.id = m.status_id
-    WHERE m.archived_at IS NULL AND p.archived_at IS NULL AND ($7::boolean OR p.id = ANY ($8::uuid[]))
-      AND ($4::timestamptz IS NULL OR m.since >= $4::timestamptz)
-      AND ($9::text = '' OR s.category = $9::text)
-      AND ($10::boolean OR s.category <> 'done')
+    SELECT m.id, m.due_date, m.priority, CASE WHEN s.category = 'done' THEN 'completed' WHEN m.due_date IS NULL THEN 'none'
+        WHEN m.due_date < $9::date THEN 'overdue' WHEN m.due_date = $9::date THEN 'today'
+        WHEN m.due_date <= $10::date THEN 'this_week' ELSE 'later' END AS due
+    FROM mine m JOIN shown s ON s.id = m.status_id
+    WHERE m.archived_at IS NULL AND ($4::timestamptz IS NULL OR m.since >= $4::timestamptz)
 ), placed AS (
-    SELECT f.id, f.due, (CASE f.due WHEN 'completed' THEN 2000000000000000000 - extract(epoch FROM w.updated_at) * 1000000
-            WHEN 'none' THEN 1000000000000000000 ELSE (w.due_date - DATE '2000-01-01')::bigint * 10 END
-        + CASE f.due WHEN 'completed' THEN 0 ELSE array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority) END)::bigint AS number_key
-    FROM found f JOIN work_items w ON w.workspace_id = $2 AND w.id = f.id
+    -- Only the completed ones have to be looked up, for their last change.
+    SELECT f.id, f.due, (CASE f.due WHEN 'completed' THEN 2000000000000000000 - extract(epoch FROM (SELECT w.updated_at FROM work_items w WHERE w.workspace_id = $2 AND w.id = f.id)) * 1000000
+            WHEN 'none' THEN 1000000000000000000 ELSE (f.due_date - DATE '2000-01-01')::bigint * 10 END
+        + CASE f.due WHEN 'completed' THEN 0 ELSE array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], f.priority) END)::bigint AS number_key
+    FROM found f
     WHERE $11::text = '' OR f.due = $11::text
-), page AS (
-    SELECT n.id, n.due, n.number_key FROM placed n
-    WHERE NOT $12::boolean OR (n.number_key, n.id) > ($13::bigint, $14::uuid)
-    ORDER BY n.number_key, n.id
-    LIMIT $15::int
 )
-SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
-    w.created_at, w.updated_at, n.number_key, n.due::text AS due, COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
-    p.id AS project_id, p.identifier, p.name AS project_name, s.name AS status_name, s.category, s.color,
-    ARRAY(SELECT l.label_id FROM work_item_labels l
-        WHERE l.workspace_id = $2 AND l.work_item_id = w.id ORDER BY l.label_id)::uuid[] AS label_ids,
-    (SELECT count(*) FROM work_item_comments k WHERE k.workspace_id = $2 AND k.work_item_id = w.id)::int AS comment_count,
-    (SELECT count(*) FROM work_items t WHERE t.workspace_id = $2 AND t.project_id = w.project_id AND t.parent_id = w.id
-        AND t.archived_at IS NULL)::int AS sub_task_count,
-    (SELECT count(*) FROM work_items t JOIN project_statuses ts ON ts.workspace_id = t.workspace_id AND ts.id = t.status_id
-        WHERE t.workspace_id = $2 AND t.project_id = w.project_id AND t.parent_id = w.id
-        AND t.archived_at IS NULL AND ts.category = 'done')::int AS done_sub_task_count
-FROM page n
-JOIN work_items w ON w.workspace_id = $2 AND w.id = n.id
-JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
-JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
-LEFT JOIN users a ON a.id = w.assignee_id LEFT JOIN users c ON c.id = w.created_by
+SELECT n.id, n.due::text AS due, n.number_key
+FROM placed n
+WHERE NOT $12::boolean OR (n.number_key, n.id) > ($13::bigint, $14::uuid)
 ORDER BY n.number_key, n.id
+LIMIT $15::int
 `
 
 type ListYourWorkParams struct {
@@ -4669,12 +4690,12 @@ type ListYourWorkParams struct {
 	WorkspaceID uuid.UUID
 	UserID      uuid.UUID
 	Since       *time.Time
-	Today       pgtype.Date
-	WeekEnd     pgtype.Date
 	AllProjects bool
 	Projects    []uuid.UUID
 	Category    string
 	Completed   bool
+	Today       pgtype.Date
+	WeekEnd     pgtype.Date
 	Due         string
 	HasCursor   bool
 	AfterNumber int64
@@ -4683,53 +4704,27 @@ type ListYourWorkParams struct {
 }
 
 type ListYourWorkRow struct {
-	ID               uuid.UUID
-	Number           int32
-	Title            string
-	StatusID         uuid.UUID
-	Priority         string
-	AssigneeID       *uuid.UUID
-	AssigneeText     *string
-	DueDate          *time.Time
-	Estimate         *int32
-	ParentID         *uuid.UUID
-	CycleID          *uuid.UUID
-	CreatedBy        *uuid.UUID
-	Version          int32
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	NumberKey        int64
-	Due              string
-	AssigneeName     string
-	CreatorName      string
-	ProjectID        uuid.UUID
-	Identifier       string
-	ProjectName      string
-	StatusName       string
-	Category         string
-	Color            string
-	LabelIds         []uuid.UUID
-	CommentCount     int32
-	SubTaskCount     int32
-	DoneSubTaskCount int32
+	ID        uuid.UUID
+	Due       string
+	NumberKey int64
 }
 
 // One page of the work items of one person in all projects that they see: those they have, those
-// they created, or those they follow. A row in subscriptions says who follows one; without a
-// row it is everyone involved, as in the module notify. The groups come one after the other. In
+// they created, or those they follow. The groups come one after the other. In
 // each the most urgent ones are first, and of the completed ones those that changed last.
+// DescribeWorkItems says what is in the rows.
 func (q *Queries) ListYourWork(ctx context.Context, arg ListYourWorkParams) ([]ListYourWorkRow, error) {
 	rows, err := q.db.Query(ctx, listYourWork,
 		arg.List,
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.Since,
-		arg.Today,
-		arg.WeekEnd,
 		arg.AllProjects,
 		arg.Projects,
 		arg.Category,
 		arg.Completed,
+		arg.Today,
+		arg.WeekEnd,
 		arg.Due,
 		arg.HasCursor,
 		arg.AfterNumber,
@@ -4743,37 +4738,7 @@ func (q *Queries) ListYourWork(ctx context.Context, arg ListYourWorkParams) ([]L
 	var items []ListYourWorkRow
 	for rows.Next() {
 		var i ListYourWorkRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Number,
-			&i.Title,
-			&i.StatusID,
-			&i.Priority,
-			&i.AssigneeID,
-			&i.AssigneeText,
-			&i.DueDate,
-			&i.Estimate,
-			&i.ParentID,
-			&i.CycleID,
-			&i.CreatedBy,
-			&i.Version,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.NumberKey,
-			&i.Due,
-			&i.AssigneeName,
-			&i.CreatorName,
-			&i.ProjectID,
-			&i.Identifier,
-			&i.ProjectName,
-			&i.StatusName,
-			&i.Category,
-			&i.Color,
-			&i.LabelIds,
-			&i.CommentCount,
-			&i.SubTaskCount,
-			&i.DoneSubTaskCount,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Due, &i.NumberKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -4785,33 +4750,17 @@ func (q *Queries) ListYourWork(ctx context.Context, arg ListYourWorkParams) ([]L
 }
 
 const placeWorkItem = `-- name: PlaceWorkItem :one
-WITH listed AS (
-    SELECT w.id, w.number, (
-          (cardinality($1::uuid[]) = 0 OR w.status_id = ANY ($1::uuid[]))
-          AND (cardinality($2::text[]) = 0 OR w.priority = ANY ($2::text[]))
-          AND (cardinality($3::uuid[]) = 0 AND NOT $4::boolean
-            OR COALESCE(w.assignee_id = ANY ($3::uuid[]), false) OR $4::boolean AND w.assignee_id IS NULL)
-          AND (cardinality($5::uuid[]) = 0 AND NOT $6::boolean
-            OR COALESCE(w.cycle_id = ANY ($5::uuid[]), false) OR $6::boolean AND w.cycle_id IS NULL)
-          AND ($7::uuid[] IS NULL OR w.id = ANY ($7::uuid[]))
-          AND (cardinality($8::uuid[]) = 0 OR EXISTS (
-            SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($8::uuid[])))
-          AND (cardinality($9::text[]) = 0
-            OR 'overdue' = ANY ($9::text[]) AND COALESCE(w.due_date < $10::date, false) AND s.category <> 'done'
-            OR 'this_week' = ANY ($9::text[]) AND COALESCE(w.due_date >= $11::date AND w.due_date < $11::date + 7, false)
-            OR 'none' = ANY ($9::text[]) AND w.due_date IS NULL)
-          AND ($12::boolean OR s.category <> 'done')
-          AND ($13::text = '' OR strpos(lower(w.title), lower($13::text)) > 0)
-        ) AS matches,
-        CASE $14::text WHEN 'status' THEN s.position
+WITH keyed AS NOT MATERIALIZED (
+    SELECT w.id, w.status_id, w.priority, w.assignee_id, w.cycle_id, w.due_date, w.title, s.category,
+        CASE $1::text WHEN 'status' THEN s.position
             WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
             WHEN 'assignee' THEN (w.assignee_id IS NULL)::int
             WHEN 'cycle' THEN CASE WHEN y.id IS NULL THEN 90000000 WHEN y.completed_at IS NOT NULL THEN 60000000 - (y.starts_on - DATE '2000-01-01')
-                WHEN y.starts_on <= $10::date THEN y.starts_on - DATE '2000-01-01' ELSE 30000000 + (y.starts_on - DATE '2000-01-01') END
+                WHEN y.starts_on <= $2::date THEN y.starts_on - DATE '2000-01-01' ELSE 30000000 + (y.starts_on - DATE '2000-01-01') END
             ELSE 0 END AS group_place,
-        CASE $14::text WHEN 'assignee' THEN COALESCE(u.name, '') WHEN 'status' THEN s.name WHEN 'cycle' THEN COALESCE(y.name, '') ELSE '' END AS group_name,
-        CASE $14::text WHEN 'assignee' THEN COALESCE(w.assignee_id::text, 'none') WHEN 'cycle' THEN COALESCE(w.cycle_id::text, 'none') ELSE '' END AS group_key,
-        COALESCE((CASE WHEN $15::boolean THEN -1 ELSE 1 END * CASE $16::text
+        CASE $1::text WHEN 'assignee' THEN COALESCE(u.name, '') WHEN 'status' THEN s.name WHEN 'cycle' THEN COALESCE(y.name, '') ELSE '' END AS group_name,
+        CASE $1::text WHEN 'assignee' THEN COALESCE(w.assignee_id::text, 'none') WHEN 'cycle' THEN COALESCE(w.cycle_id::text, 'none') ELSE '' END AS group_key,
+        COALESCE((CASE WHEN $3::boolean THEN -1 ELSE 1 END * CASE $4::text
             WHEN 'due_date' THEN w.due_date - DATE '2000-01-01'
             WHEN 'priority' THEN array_position(ARRAY['low', 'medium', 'high', 'urgent'], w.priority)
             WHEN 'created' THEN extract(epoch FROM w.created_at) * 1000000
@@ -4822,30 +4771,55 @@ WITH listed AS (
             WHEN 'cycle' THEN y.starts_on - DATE '2000-01-01'
             WHEN 'assignee' THEN CASE WHEN COALESCE(w.assignee_id::text, w.assignee_text) IS NOT NULL THEN 0 END
             ELSE 0 END)::bigint, 9223372036854775807) AS number_key, -- those without a value come last
-        COALESCE(CASE WHEN $16::text NOT IN ('manual', 'title', 'assignee') THEN '' WHEN NOT $15::boolean THEN t.key
+        COALESCE(CASE WHEN $4::text NOT IN ('manual', 'title', 'assignee') THEN '' WHEN NOT $3::boolean THEN t.key
             -- The same text in digits that count down, with an end that comes after all of them.
             ELSE translate(encode(convert_to(t.key, 'UTF8'), 'hex'), '0123456789abcdef', 'fedcba9876543210') || 'g' END, '') COLLATE "C" AS text_key
     FROM work_items w
-    JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    LEFT JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
     LEFT JOIN users u ON u.id = w.assignee_id
     LEFT JOIN cycles y ON y.workspace_id = w.workspace_id AND y.id = w.cycle_id
-    CROSS JOIN LATERAL (SELECT CASE $16::text WHEN 'manual' THEN w.rank WHEN 'title' THEN left(lower(w.title), 100)
+    CROSS JOIN LATERAL (SELECT CASE $4::text WHEN 'manual' THEN w.rank WHEN 'title' THEN left(lower(w.title), 100)
         WHEN 'assignee' THEN left(lower(COALESCE(u.name, w.assignee_text)), 100) END AS key) t
-    WHERE w.workspace_id = $17 AND w.project_id = $18 AND w.archived_at IS NULL
-), me AS (
-    SELECT id, number, matches, group_place, group_name, group_key, number_key, text_key FROM listed WHERE id = $19::uuid
+    WHERE w.workspace_id = $5 AND w.project_id = $6 AND w.archived_at IS NULL
+), me AS MATERIALIZED (
+    SELECT k.group_place, k.group_name, k.group_key, k.number_key, k.text_key, k.id FROM keyed k WHERE k.id = $7::uuid
+), listed AS NOT MATERIALIZED (
+    SELECT w.group_place, w.group_name, w.group_key, w.number_key, w.text_key, w.id FROM keyed w
+    WHERE (cardinality($8::uuid[]) = 0 OR w.status_id = ANY ($8::uuid[]))
+      AND (cardinality($9::text[]) = 0 OR w.priority = ANY ($9::text[]))
+      AND (cardinality($10::uuid[]) = 0 AND NOT $11::boolean
+        OR w.assignee_id = ANY ($10::uuid[]) OR $11::boolean AND w.assignee_id IS NULL)
+      AND (cardinality($12::uuid[]) = 0 AND NOT $13::boolean
+        OR w.cycle_id = ANY ($12::uuid[]) OR $13::boolean AND w.cycle_id IS NULL)
+      AND ($14::uuid[] IS NULL OR w.id = ANY ($14::uuid[]))
+      AND (cardinality($15::uuid[]) = 0 OR EXISTS (
+        SELECT FROM work_item_labels f WHERE f.workspace_id = $5 AND f.work_item_id = w.id AND f.label_id = ANY ($15::uuid[])))
+      AND (cardinality($16::text[]) = 0
+        OR 'overdue' = ANY ($16::text[]) AND w.due_date < $2::date AND w.category <> 'done'
+        OR 'this_week' = ANY ($16::text[]) AND w.due_date >= $17::date AND w.due_date < $17::date + 7
+        OR 'none' = ANY ($16::text[]) AND w.due_date IS NULL)
+      AND ($18::boolean OR w.category <> 'done')
+      AND ($19::text = '' OR strpos(lower(w.title), lower($19::text)) > 0)
+    OFFSET 0 -- so that the keys are made once for each row
 )
-SELECT m.matches::boolean AS matches,
-    (SELECT count(*) FROM listed l WHERE l.matches AND (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) <= (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id))::int AS place,
-    COALESCE((SELECT l.number FROM listed l WHERE l.matches AND (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) < (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id)
-        ORDER BY l.group_place DESC, l.group_name DESC, l.group_key DESC, l.number_key DESC, l.text_key DESC, l.id DESC LIMIT 1), 0)::int AS previous,
-    COALESCE((SELECT l.number FROM listed l WHERE l.matches AND (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) > (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id)
-        ORDER BY l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id LIMIT 1), 0)::int AS next,
-    (SELECT count(*) FROM listed l WHERE l.matches)::int AS total
-FROM me m
+SELECT c.matches::boolean AS matches, c.place::int AS place, c.total::int AS total,
+    COALESCE((SELECT w.number FROM work_items w WHERE w.workspace_id = $5 AND w.id = (SELECT (to_jsonb(c.previous) ->> 'f6')::uuid)), 0)::int AS previous,
+    COALESCE((SELECT w.number FROM work_items w WHERE w.workspace_id = $5 AND w.id = (SELECT (to_jsonb(c.next) ->> 'f6')::uuid)), 0)::int AS next
+FROM me m CROSS JOIN LATERAL (
+    SELECT count(*) AS total, count(*) FILTER (WHERE (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) <= (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id)) AS place, COALESCE(bool_or(l.id = m.id), false) AS matches,
+        max(ROW(l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id)) FILTER (WHERE (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) < (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id)) AS previous,
+        min(ROW(l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id)) FILTER (WHERE (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) > (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id)) AS next
+    FROM listed l) c
 `
 
 type PlaceWorkItemParams struct {
+	GroupBy     string
+	Today       pgtype.Date
+	Descending  bool
+	Sort        string
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	WorkItemID  uuid.UUID
 	Statuses    []uuid.UUID
 	Priorities  []string
 	Assignees   []uuid.UUID
@@ -4855,32 +4829,34 @@ type PlaceWorkItemParams struct {
 	OnlyIds     []uuid.UUID
 	Labels      []uuid.UUID
 	Due         []string
-	Today       pgtype.Date
 	WeekStart   pgtype.Date
 	Completed   bool
 	Title       string
-	GroupBy     string
-	Descending  bool
-	Sort        string
-	WorkspaceID uuid.UUID
-	ProjectID   uuid.UUID
-	WorkItemID  uuid.UUID
 }
 
 type PlaceWorkItemRow struct {
 	Matches  bool
 	Place    int32
+	Total    int32
 	Previous int32
 	Next     int32
-	Total    int32
 }
 
 // Where a work item is in a list with groups, and which ones are next to it. The filters are the
 // same as in ListWorkItems, the groups have the order of GroupWorkItems. The work item itself
 // counts as one of the list even if the filters leave it out, so that the others keep their place.
-// Comparing every row with one is much less work than sorting them all.
+// Comparing every row with one is much less work than sorting them all, or than keeping them: like
+// this, an index has all that most lists need. f6 is the ID in the nearest row. It stands in a SELECT
+// because Row-Level Security lets no index be used for the expression itself.
 func (q *Queries) PlaceWorkItem(ctx context.Context, arg PlaceWorkItemParams) (PlaceWorkItemRow, error) {
 	row := q.db.QueryRow(ctx, placeWorkItem,
+		arg.GroupBy,
+		arg.Today,
+		arg.Descending,
+		arg.Sort,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.WorkItemID,
 		arg.Statuses,
 		arg.Priorities,
 		arg.Assignees,
@@ -4890,24 +4866,17 @@ func (q *Queries) PlaceWorkItem(ctx context.Context, arg PlaceWorkItemParams) (P
 		arg.OnlyIds,
 		arg.Labels,
 		arg.Due,
-		arg.Today,
 		arg.WeekStart,
 		arg.Completed,
 		arg.Title,
-		arg.GroupBy,
-		arg.Descending,
-		arg.Sort,
-		arg.WorkspaceID,
-		arg.ProjectID,
-		arg.WorkItemID,
 	)
 	var i PlaceWorkItemRow
 	err := row.Scan(
 		&i.Matches,
 		&i.Place,
+		&i.Total,
 		&i.Previous,
 		&i.Next,
-		&i.Total,
 	)
 	return i, err
 }
@@ -4917,9 +4886,21 @@ SELECT set_config('plan_cache_mode', 'force_custom_plan', true), set_config('max
 `
 
 // For the rest of the transaction, PostgreSQL plans each query for its values. A plan for any values
-// cannot know which list someone wants, or how few projects they see, and reads whole tables. It also
+// cannot know how someone filters and sorts, or how few projects they see, and reads whole tables. It also
 // uses one process for each query: the queries are short, and many people send them at the same time.
 func (q *Queries) PlanForValues(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, planForValues)
+	return err
+}
+
+const planOnce = `-- name: PlanOnce :exec
+SELECT set_config('plan_cache_mode', 'force_generic_plan', true), set_config('max_parallel_workers_per_gather', '0', true)
+`
+
+// For the rest of the transaction, PostgreSQL uses one plan for all values and does not make it again.
+// Only for queries that begin with what one person has or with a few IDs: whatever the values are, they
+// look everything up in the same way, and making the plan would cost more than running it.
+func (q *Queries) PlanOnce(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, planOnce)
 	return err
 }
