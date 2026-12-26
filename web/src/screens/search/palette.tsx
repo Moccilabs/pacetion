@@ -1,4 +1,4 @@
-import { Add01Icon, Archive01Icon, CubeIcon, Folder01Icon, Home01Icon, CommandIcon, InboxIcon, RefreshIcon, Search01Icon, Settings01Icon, Tag01Icon, UserMultipleIcon, ViewIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Archive01Icon, CubeIcon, Folder01Icon, Home01Icon, CommandIcon, InboxIcon, RefreshIcon, Search01Icon, Settings01Icon, Tag01Icon, UserCircleIcon, UserMultipleIcon, ViewIcon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, linkOptions, type LinkProps } from "@tanstack/react-router";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -334,6 +334,7 @@ function useActions(workspace: Workspace, current: Project | undefined, search: 
   actions.push(
     go("Home", Home01Icon, linkOptions({ to: "/$slug", params: { slug } }), { always: true }),
     go("Projects", Folder01Icon, linkOptions({ to: "/$slug/projects", params: { slug } }), { always: true, usual: true }),
+    go("Your work", UserCircleIcon, linkOptions({ to: "/$slug/your-work", params: { slug } })),
     go("Inbox", InboxIcon, linkOptions({ to: "/$slug/inbox", params: { slug } })),
     go("Archive", Archive01Icon, linkOptions({ to: "/$slug/archive", params: { slug } })),
     go("Settings", Settings01Icon, linkOptions({ to: can(workspace, "workspace.manage") ? "/$slug/settings/general" : "/$slug/settings/profile", params: { slug } }), { always: true }),

@@ -107,6 +107,7 @@ docker compose exec -T app sh -c 'cd /var/lib/pacetion && mkdir -p files/01 file
   head -c 3000000 /dev/urandom >files/01/large && printf "" >files/01/empty && printf "a\0b" >files/02/small'
 
 step "E05-REQ-01, E05-REQ-02: back up while workspaces are created"
+: >"$work/writes" # the loop below may read it before the writer has started
 (
   n=0
   while [ ! -e "$work/stop" ]; do

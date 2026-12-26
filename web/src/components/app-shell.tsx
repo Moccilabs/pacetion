@@ -18,6 +18,7 @@ import {
   SecurityCheckIcon,
   Settings01Icon,
   Tag01Icon,
+  UserCircleIcon,
   UserIcon,
   UserMultipleIcon,
   ViewIcon,
@@ -26,7 +27,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
-import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
+import { inboxCountsQuery, instanceQuery, openWork, projectsQuery, yourWorkGroupsQuery } from "../api/queries";
 import { useDemo } from "../demo";
 import { modifierKey } from "../device";
 import { installationParts, type PaidParts, type WorkspacePages, workspacePages } from "../paid";
@@ -42,7 +43,7 @@ import { usePicture } from "./pictures";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "projects" | "inbox" | "archive" | "settings";
+type Section = "home" | "your-work" | "projects" | "inbox" | "archive" | "settings";
 
 type ShellProps = {
   user: User;
@@ -103,7 +104,7 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         activeOptions={{ exact: true }}
         params={{ slug: workspace.slug }}
         aria-label={workspace.name}
-        className={railItem(section === "home" || section === "projects")}
+        className={railItem(section === "home" || section === "your-work" || section === "projects")}
       >
         <Icon icon={Folder01Icon} size={18} />
       </Link>
@@ -273,6 +274,7 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
           <SidebarLink to="/$slug" workspace={workspace} icon={Home01Icon}>
             Home
           </SidebarLink>
+          <YourWorkLink workspace={workspace} />
           {withRail && (
             <SidebarLink to="/$slug/inbox" workspace={workspace} icon={InboxIcon}>
               Inbox
@@ -298,6 +300,24 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
         </>
       )}
     </nav>
+  );
+}
+
+/** With how much the user still has to do. */
+function YourWorkLink({ workspace }: { workspace: Workspace }) {
+  const open = useQuery({ ...yourWorkGroupsQuery(workspace.slug, openWork), staleTime: 60_000 }).data?.total;
+  return (
+    <SidebarLink to="/$slug/your-work" workspace={workspace} icon={UserCircleIcon}>
+      <span className="flex-1">Your work</span>
+      {open !== undefined && open > 0 && (
+        <>
+          <span aria-hidden className="text-[12px] font-normal text-muted-foreground">
+            {open}
+          </span>
+          <span className="sr-only">, {open} open</span>
+        </>
+      )}
+    </SidebarLink>
   );
 }
 
@@ -415,7 +435,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
+  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */
@@ -482,7 +502,7 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
         <Icon icon={Home01Icon} size={22} />
         Home
       </Link>
-      <Link to="/$slug/projects" params={{ slug: workspace.slug }} className={`${item} ${section === "projects" ? "" : "text-muted-foreground"}`}>
+      <Link to="/$slug/your-work" params={{ slug: workspace.slug }} activeOptions={{ includeSearch: false }} className={`${item} ${section === "your-work" || section === "projects" ? "" : "text-muted-foreground"}`}>
         <Icon icon={CheckmarkCircle02Icon} size={22} />
         Work
       </Link>

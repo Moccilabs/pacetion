@@ -31,6 +31,7 @@ type WorkItem struct {
 	AssigneeText *string
 	ParentID     *uuid.UUID
 	CycleID      *uuid.UUID
+	AssignedAt   *time.Time
 }
 
 type WorkItemAttachment struct {

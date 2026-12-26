@@ -610,7 +610,7 @@ describe("cycles of work items", () => {
 });
 
 test("an event about a cycle also outdates the work items of its project, and the other way round", () => {
-  expect(keys("cycle.deleted")).toEqual(["cycles acme p1", "work-items acme p1", "work-item acme", "inbox acme"]);
+  expect(keys("cycle.deleted")).toEqual(["cycles acme p1", "work-items acme p1", "work-item acme", "inbox acme", "home acme", "your-work acme"]);
   for (const type of ["work_item.updated", "project_status.updated", "project.updated", "project_member.removed"]) expect(keys(type)).toContain("cycles acme p1");
   expect(keys("member.updated")).toContain("cycles acme");
 });

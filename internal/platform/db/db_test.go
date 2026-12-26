@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -18,6 +19,22 @@ import (
 )
 
 func TestMain(m *testing.M) { dbtest.Main(m) }
+
+// A restore right after a migration must not be told that the migration still runs.
+func TestUnlockedSchemaIsFreeAtOnce(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t, dbtest.NewEmpty(t).OwnerURL())
+	for range 200 {
+		unlock, err := db.TryLockSchema(t.Context(), pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.TryLockSchema(t.Context(), pool); !errors.Is(err, db.ErrSchemaLocked) {
+			t.Fatalf("a second lock: %v", err)
+		}
+		unlock()
+	}
+}
 
 // CI gate for AD-2: a new table needs a policy or a place on the list.
 func TestEveryTableHasAPolicyOrIsListedAsGlobal(t *testing.T) {

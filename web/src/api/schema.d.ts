@@ -613,6 +613,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the numbers of the home page
+         * @description All of them are from one moment, and only about projects that the user sees.
+         */
+        get: operations["get-home"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/home/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the latest activity in all projects
+         * @description Comments on work items and changes of them, the latest first. What an import created is not in it.
+         */
+        get: operations["list-latest-activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/home/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare what the people in a project completed
+         * @description Of the work items that they got in a period.
+         */
+        get: operations["get-team-performance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/imports": {
         parameters: {
             query?: never;
@@ -1947,6 +2007,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/your-work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your work items in all projects
+         * @description The group that is due first comes first. In a group, the most urgent work items are at the top.
+         */
+        get: operations["list-your-work"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/your-work/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count your work items in all projects
+         * @description By when they are due, with the same filters as the list.
+         */
+        get: operations["list-your-work-groups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2060,6 +2160,18 @@ export interface components {
             title: string;
             /** @enum {string} */
             type: "project" | "work_item";
+        };
+        AssignedNumberBody: {
+            /**
+             * Format: int64
+             * @description What list-your-work finds with list=assigned and the same within.
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description The same with due=today.
+             */
+            due_today: number;
         };
         AttachmentBody: {
             /** @description Whether the signed-in user may delete it. */
@@ -2203,6 +2315,18 @@ export interface components {
         CreatedInvitesBody: {
             /** @description In the order of the request. */
             items: components["schemas"]["InviteBody"][];
+        };
+        CreatedNumberBody: {
+            /**
+             * Format: int64
+             * @description What list-your-work finds with list=created and the same within.
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description The same with within=this_week.
+             */
+            this_week: number;
         };
         CycleBody: {
             /** Format: date-time */
@@ -2414,6 +2538,8 @@ export interface components {
             from: string[];
             /** @description The value after. */
             to: string[];
+            /** @description Only for assignee: the ID of the person in to. Missing for none. */
+            to_user_id?: string;
         };
         FieldProblem: {
             /** @example body.email */
@@ -2449,6 +2575,21 @@ export interface components {
             items: components["schemas"]["FoundWorkItemBody"][];
         };
         HeartbeatBody: Record<string, never>;
+        HomeBody: {
+            assigned: components["schemas"]["AssignedNumberBody"];
+            created: components["schemas"]["CreatedNumberBody"];
+            /** @description The active cycles in which the user has work items, those that end first at the top. At most 20. */
+            cycles: components["schemas"]["YourCycleBody"][];
+            /** @description Whether the user never had anything to do with a work item that they see. */
+            empty: boolean;
+            /**
+             * Format: date-time
+             * @description When the user came into the workspace.
+             */
+            joined_at: string;
+            subscribed: components["schemas"]["SubscribedNumberBody"];
+            workload: components["schemas"]["WorkloadBody"];
+        };
         ImportAssigneeBody: {
             /** @description Everyone with this name, if there are several. */
             candidates: components["schemas"]["ImportCandidateBody"][];
@@ -2823,6 +2964,35 @@ export interface components {
              */
             total: number;
         };
+        LatestActivityBody: {
+            /** @description Missing when the account is gone, or when the system did it. */
+            actor?: components["schemas"]["PersonBody"];
+            /** Format: date-time */
+            at: string;
+            /** @description Only for work_item.updated. */
+            changes?: components["schemas"]["FieldChangeBody"][];
+            /** @description Whether the change gave the work item a status that means done. */
+            completed?: boolean;
+            /** @description The beginning of the comment. Only for the type comment. */
+            excerpt?: string;
+            /** @description Only for attachment.added and attachment.removed: what the file is or was called. */
+            file_name?: string;
+            id: string;
+            /** @description The sub-task or the linked work item that it is about. */
+            other?: components["schemas"]["NamedWorkItemBody"];
+            project: components["schemas"]["ItemProjectBody"];
+            /**
+             * @description comment, or the type of an event. Clients leave out types they do not know.
+             * @example work_item.updated
+             */
+            type: string;
+            work_item: components["schemas"]["NamedWorkItemBody"];
+        };
+        LatestActivityListBody: {
+            items: components["schemas"]["LatestActivityBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
         LeadBody: {
             name: string;
             user_id: string;
@@ -3110,6 +3280,14 @@ export interface components {
              */
             version: number;
         };
+        NamedStatusBody: {
+            /** @enum {string} */
+            category: "open" | "in_progress" | "done";
+            /** @enum {string} */
+            color: "chart-1" | "chart-2" | "chart-3" | "chart-5" | "destructive" | "muted-foreground";
+            id: string;
+            name: string;
+        };
         NamedWorkItemBody: {
             /** @example API-3 */
             code: string;
@@ -3379,6 +3557,16 @@ export interface components {
         PersonBody: {
             name: string;
             user_id: string;
+        };
+        PersonPerformanceBody: {
+            /**
+             * Format: int64
+             * @description How many work items the person got in these days and still has.
+             */
+            assigned: number;
+            /** @description How many of them have a status that means done. */
+            completed: components["schemas"]["ShareBody"];
+            person: components["schemas"]["PersonBody"];
         };
         PictureBody: {
             picture_id: string;
@@ -3697,11 +3885,11 @@ export interface components {
             percent: number;
         };
         SignalBody: {
-            /** @description The ID of the event. inbox.changed has one of its own. */
+            /** @description The ID of the event. inbox.changed and subscription.changed have one of their own. */
             id: string;
             /** @description Missing for what belongs to no project. */
             project_id?: string;
-            /** @description The work item, project, person and so on that it is about. inbox.changed is only sent to the person it is about. */
+            /** @description The work item, project, person and so on that it is about. inbox.changed and subscription.changed are only sent to the person they are about. */
             subject_id: string;
             /**
              * @description What happened. Clients ignore names they do not know.
@@ -3776,6 +3964,18 @@ export interface components {
             /** @description All statuses of the project in their new order. */
             status_ids: string[];
         };
+        SubscribedNumberBody: {
+            /**
+             * Format: int64
+             * @description What list-your-work finds with list=subscribed and the same within.
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description The same with within=today.
+             */
+            today: number;
+        };
         SubscriberBody: {
             /** @description Who gets the emails. */
             email: string;
@@ -3798,6 +3998,17 @@ export interface components {
             /** @description A job title, or empty. Guests do not get it. */
             title: string;
             user_id: string;
+        };
+        TeamPerformanceBody: {
+            /** @description Those with the most work items first. At most 100. */
+            people: components["schemas"]["PersonPerformanceBody"][];
+            /** @description Missing when the user sees no project. */
+            project?: components["schemas"]["ItemProjectBody"];
+            /**
+             * Format: int64
+             * @description How many people there are.
+             */
+            total: number;
         };
         TransferBody: {
             /** @description The member who becomes the owner. */
@@ -4115,6 +4326,32 @@ export interface components {
             /** @description A status of the project. */
             status_id?: string;
         };
+        WorkloadBody: {
+            /**
+             * Format: int64
+             * @description How many work items the user has that are not completed.
+             */
+            open: number;
+            /** @description One for each category, in the order of the work, also without work items. */
+            parts: components["schemas"]["WorkloadPartBody"][];
+        };
+        WorkloadPartBody: {
+            /** @enum {string} */
+            category: "open" | "in_progress" | "done";
+            /**
+             * Format: int64
+             * @description What list-your-work finds with list=assigned and this category.
+             */
+            count: number;
+            /** @description The two people who created most of them. */
+            creators: components["schemas"]["PersonBody"][];
+            /**
+             * Format: date
+             * @description The earliest due date, which may have passed. Missing for completed ones, and when none has one.
+             * @example 2026-11-12
+             */
+            next_due?: string;
+        };
         WorkspaceBody: {
             /** Format: date-time */
             created_at: string;
@@ -4148,6 +4385,102 @@ export interface components {
         };
         WorkspaceListBody: {
             items: components["schemas"]["WorkspaceBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        YourCycleBody: {
+            completed: components["schemas"]["ShareBody"];
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            id: string;
+            name: string;
+            project: components["schemas"]["ItemProjectBody"];
+            /**
+             * Format: int64
+             * @description How many work items the cycle has, of everyone.
+             */
+            total: number;
+        };
+        YourWorkGroupBody: {
+            /** Format: int64 */
+            count: number;
+            /**
+             * @description When they are due. Completed ones are in a group of their own, whatever their due date.
+             * @enum {string}
+             */
+            due: "overdue" | "today" | "this_week" | "later" | "none" | "completed";
+        };
+        YourWorkGroupsBody: {
+            /** @description Only those with work items, in the order in which to show them. */
+            groups: components["schemas"]["YourWorkGroupBody"][];
+            /**
+             * Format: int64
+             * @description How many work items match the filters.
+             */
+            total: number;
+        };
+        YourWorkItemBody: {
+            /** @description Missing when it is nobody's. */
+            assignee?: components["schemas"]["PersonBody"];
+            /** @description The name of someone without an account, from an import. Changing the assignee removes it. */
+            assignee_text?: string;
+            /** @description Whether the signed-in user may archive it. */
+            can_archive: boolean;
+            /** @example WEB-12 */
+            code: string;
+            /** Format: int32 */
+            comment_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Missing when the account is gone. */
+            created_by?: components["schemas"]["PersonBody"];
+            /** @description The cycle that it belongs to. Missing when it is in none. */
+            cycle_id?: string;
+            /**
+             * Format: int32
+             * @description How many of the sub-tasks have a status that means done.
+             */
+            done_sub_task_count: number;
+            /**
+             * @description The group that it is in.
+             * @enum {string}
+             */
+            due: "overdue" | "today" | "this_week" | "later" | "none" | "completed";
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            /**
+             * Format: int32
+             * @description In points.
+             */
+            estimate?: number;
+            id: string;
+            label_ids: string[];
+            /** @description The work item that this one is a sub-task of. That one may be archived. */
+            parent_id?: string;
+            /** @enum {string} */
+            priority: "none" | "low" | "medium" | "high" | "urgent";
+            project: components["schemas"]["ItemProjectBody"];
+            status: components["schemas"]["NamedStatusBody"];
+            status_id: string;
+            /** Format: int32 */
+            sub_task_count: number;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * Format: int32
+             * @description Send it along when you change the work item.
+             */
+            version: number;
+        };
+        YourWorkListBody: {
+            items: components["schemas"]["YourWorkItemBody"][];
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
@@ -6188,6 +6521,165 @@ export interface operations {
             };
             /** @description Gone */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-home": {
+        parameters: {
+            query?: {
+                /** @description Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies. */
+                timezone?: string;
+                /** @description The days that the numbers are about. They end today, where the reader is. */
+                within?: "last_7_days" | "last_30_days" | "last_90_days" | "all_time";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-latest-activity": {
+        parameters: {
+            query?: {
+                /** @description mentions are the comments that mention the signed-in user. */
+                show?: "all" | "mentions" | "comments";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestActivityListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-team-performance": {
+        parameters: {
+            query?: {
+                /** @description Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies. */
+                timezone?: string;
+                /** @description The days that the numbers are about. They end today, where the reader is. */
+                within?: "last_7_days" | "last_30_days" | "last_90_days" | "all_time";
+                /** @description The ID of the project, or any identifier that it has or had. Without it, it is the one in which the user has the most work items. */
+                project?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamPerformanceBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11035,6 +11527,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubscriptionBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-your-work": {
+        parameters: {
+            query?: {
+                /** @description Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies. */
+                timezone?: string;
+                /** @description The work items that the signed-in user has, created, or follows. */
+                list?: "assigned" | "created" | "subscribed";
+                /** @description Only those that the user has got, created or followed since the first of these days. They end today, where the reader is. */
+                within?: "today" | "this_week" | "last_7_days" | "last_30_days" | "last_90_days" | "all_time";
+                /** @description Only one group of the list. */
+                due?: "overdue" | "today" | "this_week" | "later" | "none" | "completed";
+                /** @description Only those with a status of this category. */
+                category?: "open" | "in_progress" | "done";
+                /** @description Whether work items in a status that means done are listed too. */
+                completed?: boolean;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YourWorkListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-your-work-groups": {
+        parameters: {
+            query?: {
+                /** @description Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies. */
+                timezone?: string;
+                /** @description The work items that the signed-in user has, created, or follows. */
+                list?: "assigned" | "created" | "subscribed";
+                /** @description Only those that the user has got, created or followed since the first of these days. They end today, where the reader is. */
+                within?: "today" | "this_week" | "last_7_days" | "last_30_days" | "last_90_days" | "all_time";
+                /** @description Only one group of the list. */
+                due?: "overdue" | "today" | "this_week" | "later" | "none" | "completed";
+                /** @description Only those with a status of this category. */
+                category?: "open" | "in_progress" | "done";
+                /** @description Whether work items in a status that means done are listed too. */
+                completed?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YourWorkGroupsBody"];
                 };
             };
             /** @description Unprocessable Entity */

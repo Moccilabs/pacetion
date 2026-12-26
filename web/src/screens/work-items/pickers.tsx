@@ -135,7 +135,10 @@ function AnyOf({ choices, values, empty = "Loading…", onChange }: { choices: C
   );
 }
 
-const statusChoices = (statuses: Status[]): Choice[] => statuses.map((status) => ({ value: status.id, name: status.name, icon: <StatusIcon status={status} /> }));
+/** What the choice among statuses needs to know about each. */
+export type ShownStatus = Pick<Status, "id" | "name" | "color" | "category">;
+
+const statusChoices = (statuses: ShownStatus[]): Choice[] => statuses.map((status) => ({ value: status.id, name: status.name, icon: <StatusIcon status={status} /> }));
 
 const priorityChoices: Choice[] = (Object.keys(priorities) as Priority[]).map((value) => ({ value, name: priorities[value], icon: <PriorityIcon priority={value} /> }));
 
@@ -143,7 +146,7 @@ const labelIcon = (label: Label) => <ColorDot color={label.color} size="medium" 
 
 type FindProps = { find?: Find | undefined };
 
-export const StatusPicker = ({ statuses, value, find, onPick }: FindProps & { statuses: Status[]; value?: string | undefined; onPick: (id: string) => void }) => (
+export const StatusPicker = ({ statuses, value, find, onPick }: FindProps & { statuses: ShownStatus[]; value?: string | undefined; onPick: (id: string) => void }) => (
   <OneOf choices={statusChoices(statuses)} value={value} find={find} onPick={onPick} />
 );
 

@@ -143,6 +143,12 @@ var Operations = map[string]bool{
 	"get-document":            true,
 	"save-document":           true,
 
+	"get-home":              true,
+	"get-team-performance":  true,
+	"list-latest-activity":  true,
+	"list-your-work":        true,
+	"list-your-work-groups": true,
+
 	"list-inbox":          true,
 	"count-inbox":         true,
 	"read-inbox":          true,

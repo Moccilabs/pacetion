@@ -47,6 +47,13 @@ export type NotificationSettings = components["schemas"]["NotificationSettingsBo
 /** Who a link to stop emails is for, and what those are about. */
 export type Subscriber = components["schemas"]["SubscriberBody"];
 export type InboxCounts = components["schemas"]["InboxCountsBody"];
+export type Home = components["schemas"]["HomeBody"];
+export type TeamPerformance = components["schemas"]["TeamPerformanceBody"];
+/** Something that happened to a work item in any project. */
+export type LatestActivity = components["schemas"]["LatestActivityBody"];
+/** A work item in a list that covers all projects. */
+export type YourWorkItem = components["schemas"]["YourWorkItemBody"];
+export type YourWorkGroup = components["schemas"]["YourWorkGroupBody"];
 export type Import = components["schemas"]["ImportBody"];
 export type ImportMapping = components["schemas"]["ImportMappingBody"];
 export type ListedImport = components["schemas"]["ListedImportBody"];

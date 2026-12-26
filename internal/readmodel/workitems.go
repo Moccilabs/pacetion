@@ -108,9 +108,9 @@ type listWorkItemsInput struct {
 	Limit   int    `query:"limit" minimum:"1" maximum:"100" default:"50"`
 }
 
-// listedWorkItemBody has the same fields as the answers of the module workitem, and counts what
+// ListedWorkItemBody has the same fields as the answers of the module workitem, and counts what
 // belongs to it.
-type listedWorkItemBody struct {
+type ListedWorkItemBody struct {
 	ID           uuid.UUID     `json:"id"`
 	Code         string        `json:"code" example:"WEB-12"`
 	Title        string        `json:"title"`
@@ -139,7 +139,7 @@ type WorkItemCounts struct {
 }
 
 type workItemListBody struct {
-	Items      []listedWorkItemBody `json:"items" nullable:"false"`
+	Items      []ListedWorkItemBody `json:"items" nullable:"false"`
 	NextCursor string               `json:"next_cursor,omitempty" doc:"Missing on the last page."`
 }
 
@@ -343,7 +343,7 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 				return err
 			}
 		}
-		body.Items = make([]listedWorkItemBody, len(rows))
+		body.Items = make([]ListedWorkItemBody, len(rows))
 		for n, row := range rows {
 			body.Items[n] = toWorkItem(actor, p, row)
 		}
@@ -352,9 +352,9 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 	return body, err
 }
 
-func toWorkItem(actor authz.Actor, p store.FindProjectRow, row store.ListWorkItemsRow) listedWorkItemBody {
+func toWorkItem(actor authz.Actor, p store.FindProjectRow, row store.ListWorkItemsRow) ListedWorkItemBody {
 	resource := authz.Resource{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID}
-	body := listedWorkItemBody{
+	body := ListedWorkItemBody{
 		ID: row.ID, Code: fmt.Sprintf("%s-%d", p.Identifier, row.Number), Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
 		AssigneeText: row.AssigneeText, LabelIDs: filled(row.LabelIds), DueDate: httpapi.NewDate(row.DueDate), Estimate: row.Estimate, ParentID: row.ParentID, CycleID: row.CycleID, Version: row.Version,
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),

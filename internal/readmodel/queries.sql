@@ -46,7 +46,7 @@ ORDER BY u.name, u.id;
 
 -- name: FindProject :one
 -- ref is an ID, or any identifier that the project has or had.
-SELECT p.id, p.identifier FROM projects p
+SELECT p.id, p.identifier, p.name FROM projects p
 WHERE p.workspace_id = @workspace_id AND p.archived_at IS NULL
   AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
   AND (p.id::text = lower(sqlc.arg(ref)::text) OR EXISTS (
@@ -835,3 +835,248 @@ WHERE p.workspace_id = @workspace_id AND p.id = @project_id AND m.user_id = ANY 
   AND (m.role = ANY (sqlc.arg(all_roles)::text[]) OR p.visibility = 'workspace' AND m.role = ANY (sqlc.arg(open_roles)::text[])
     OR p.lead_id = m.user_id OR EXISTS (
       SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = m.user_id));
+
+-- name: PlanForValues :exec
+-- For the rest of the transaction, PostgreSQL plans each query for its values. A plan for any values
+-- cannot know which list someone wants, or how few projects they see, and reads whole tables. It also
+-- uses one process for each query: the queries are short, and many people send them at the same time.
+SELECT set_config('plan_cache_mode', 'force_custom_plan', true), set_config('max_parallel_workers_per_gather', '0', true);
+
+-- name: GetReader :one
+-- What the home page needs to know about the person who reads it.
+SELECT u.timezone AS of_user, w.timezone AS of_workspace, w.week_start, m.created_at AS joined_at
+FROM memberships m JOIN users u ON u.id = m.user_id JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id;
+
+-- name: ListYourWork :many
+-- One page of the work items of one person in all projects that they see: those they have, those
+-- they created, or those they follow. A row in subscriptions says who follows one; without a
+-- row it is everyone involved, as in the module notify. The groups come one after the other. In
+-- each the most urgent ones are first, and of the completed ones those that changed last.
+WITH mine AS (
+    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.project_id, a.status_id, a.due_date, a.archived_at FROM work_items a
+    WHERE sqlc.arg(list)::text = 'assigned' AND a.workspace_id = @workspace_id AND a.assignee_id = sqlc.arg(user_id)::uuid
+    UNION ALL
+    SELECT c.id, c.created_at, c.project_id, c.status_id, c.due_date, c.archived_at FROM work_items c
+    WHERE sqlc.arg(list)::text = 'created' AND c.workspace_id = @workspace_id AND c.created_by = sqlc.arg(user_id)::uuid
+    UNION ALL
+    SELECT w.id, f.created_at, w.project_id, w.status_id, w.due_date, w.archived_at
+    FROM subscriptions f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
+    WHERE sqlc.arg(list)::text = 'subscribed' AND f.workspace_id = @workspace_id AND f.user_id = sqlc.arg(user_id)::uuid AND f.state = 'followed'
+    UNION ALL
+    SELECT w.id, y.since, w.project_id, w.status_id, w.due_date, w.archived_at FROM (SELECT i.id, min(i.since) AS since FROM (
+        SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since FROM work_items a WHERE a.workspace_id = @workspace_id AND a.assignee_id = sqlc.arg(user_id)::uuid
+        UNION ALL
+        SELECT c.id, c.created_at FROM work_items c WHERE c.workspace_id = @workspace_id AND c.created_by = sqlc.arg(user_id)::uuid
+        UNION ALL
+        SELECT k.work_item_id, k.created_at FROM work_item_comments k WHERE k.workspace_id = @workspace_id AND k.created_by = sqlc.arg(user_id)::uuid) i
+    WHERE sqlc.arg(list)::text = 'subscribed' AND NOT EXISTS (
+        SELECT FROM subscriptions f WHERE f.workspace_id = @workspace_id AND f.work_item_id = i.id AND f.user_id = sqlc.arg(user_id)::uuid)
+      -- Only to be fast: few began lately, and who began before is not looked for among all.
+      AND (sqlc.narg(since)::timestamptz IS NULL OR i.since >= sqlc.narg(since)::timestamptz AND NOT EXISTS (
+        SELECT FROM work_items b WHERE b.workspace_id = @workspace_id AND b.id = i.id AND (b.created_by = sqlc.arg(user_id)::uuid AND b.created_at < sqlc.narg(since)::timestamptz
+            OR b.assignee_id = sqlc.arg(user_id)::uuid AND COALESCE(b.assigned_at, b.created_at) < sqlc.narg(since)::timestamptz)) AND NOT EXISTS (
+        SELECT FROM work_item_comments b WHERE b.workspace_id = @workspace_id AND b.work_item_id = i.id AND b.created_by = sqlc.arg(user_id)::uuid
+            AND b.created_at < sqlc.narg(since)::timestamptz))
+    GROUP BY i.id) y JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = y.id
+), found AS (
+    SELECT m.id, m.since, s.category, m.due_date, CASE WHEN s.category = 'done' THEN 'completed' WHEN m.due_date IS NULL THEN 'none'
+        WHEN m.due_date < sqlc.arg(today)::date THEN 'overdue' WHEN m.due_date = sqlc.arg(today)::date THEN 'today'
+        WHEN m.due_date <= sqlc.arg(week_end)::date THEN 'this_week' ELSE 'later' END AS due
+    FROM mine m
+    JOIN projects p ON p.workspace_id = @workspace_id AND p.id = m.project_id
+    JOIN project_statuses s ON s.workspace_id = @workspace_id AND s.id = m.status_id
+    WHERE m.archived_at IS NULL AND p.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+      AND (sqlc.narg(since)::timestamptz IS NULL OR m.since >= sqlc.narg(since)::timestamptz)
+      AND (sqlc.arg(category)::text = '' OR s.category = sqlc.arg(category)::text)
+      AND (sqlc.arg(completed)::boolean OR s.category <> 'done')
+), placed AS (
+    SELECT f.id, f.due, (CASE f.due WHEN 'completed' THEN 2000000000000000000 - extract(epoch FROM w.updated_at) * 1000000
+            WHEN 'none' THEN 1000000000000000000 ELSE (w.due_date - DATE '2000-01-01')::bigint * 10 END
+        + CASE f.due WHEN 'completed' THEN 0 ELSE array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority) END)::bigint AS number_key
+    FROM found f JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = f.id
+    WHERE sqlc.arg(due)::text = '' OR f.due = sqlc.arg(due)::text
+), page AS (
+    SELECT n.* FROM placed n
+    WHERE NOT sqlc.arg(has_cursor)::boolean OR (n.number_key, n.id) > (sqlc.arg(after_number)::bigint, sqlc.arg(after_id)::uuid)
+    ORDER BY n.number_key, n.id
+    LIMIT sqlc.arg(max_rows)::int
+)
+SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
+    w.created_at, w.updated_at, n.number_key, n.due::text AS due, COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
+    p.id AS project_id, p.identifier, p.name AS project_name, s.name AS status_name, s.category, s.color,
+    ARRAY(SELECT l.label_id FROM work_item_labels l
+        WHERE l.workspace_id = @workspace_id AND l.work_item_id = w.id ORDER BY l.label_id)::uuid[] AS label_ids,
+    (SELECT count(*) FROM work_item_comments k WHERE k.workspace_id = @workspace_id AND k.work_item_id = w.id)::int AS comment_count,
+    (SELECT count(*) FROM work_items t WHERE t.workspace_id = @workspace_id AND t.project_id = w.project_id AND t.parent_id = w.id
+        AND t.archived_at IS NULL)::int AS sub_task_count,
+    (SELECT count(*) FROM work_items t JOIN project_statuses ts ON ts.workspace_id = t.workspace_id AND ts.id = t.status_id
+        WHERE t.workspace_id = @workspace_id AND t.project_id = w.project_id AND t.parent_id = w.id
+        AND t.archived_at IS NULL AND ts.category = 'done')::int AS done_sub_task_count
+FROM page n
+JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = n.id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+LEFT JOIN users a ON a.id = w.assignee_id LEFT JOIN users c ON c.id = w.created_by
+ORDER BY n.number_key, n.id;
+
+-- name: CountYourWork :many
+-- How many work items ListYourWork finds, with the same filters, and their nearest due date.
+-- Every number of the home page comes from here, so that each agrees with the list behind it.
+-- recent are those since a later moment, or all without one. It spares the home page a second look.
+WITH mine AS (
+    SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since, a.project_id, a.status_id, a.due_date, a.archived_at FROM work_items a
+    WHERE sqlc.arg(list)::text = 'assigned' AND a.workspace_id = @workspace_id AND a.assignee_id = sqlc.arg(user_id)::uuid
+    UNION ALL
+    SELECT c.id, c.created_at, c.project_id, c.status_id, c.due_date, c.archived_at FROM work_items c
+    WHERE sqlc.arg(list)::text = 'created' AND c.workspace_id = @workspace_id AND c.created_by = sqlc.arg(user_id)::uuid
+    UNION ALL
+    SELECT w.id, f.created_at, w.project_id, w.status_id, w.due_date, w.archived_at
+    FROM subscriptions f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
+    WHERE sqlc.arg(list)::text = 'subscribed' AND f.workspace_id = @workspace_id AND f.user_id = sqlc.arg(user_id)::uuid AND f.state = 'followed'
+    UNION ALL
+    SELECT w.id, y.since, w.project_id, w.status_id, w.due_date, w.archived_at FROM (SELECT i.id, min(i.since) AS since FROM (
+        SELECT a.id, COALESCE(a.assigned_at, a.created_at) AS since FROM work_items a WHERE a.workspace_id = @workspace_id AND a.assignee_id = sqlc.arg(user_id)::uuid
+        UNION ALL
+        SELECT c.id, c.created_at FROM work_items c WHERE c.workspace_id = @workspace_id AND c.created_by = sqlc.arg(user_id)::uuid
+        UNION ALL
+        SELECT k.work_item_id, k.created_at FROM work_item_comments k WHERE k.workspace_id = @workspace_id AND k.created_by = sqlc.arg(user_id)::uuid) i
+    WHERE sqlc.arg(list)::text = 'subscribed' AND NOT EXISTS (
+        SELECT FROM subscriptions f WHERE f.workspace_id = @workspace_id AND f.work_item_id = i.id AND f.user_id = sqlc.arg(user_id)::uuid)
+      -- Only to be fast: few began lately, and who began before is not looked for among all.
+      AND (sqlc.narg(since)::timestamptz IS NULL OR i.since >= sqlc.narg(since)::timestamptz AND NOT EXISTS (
+        SELECT FROM work_items b WHERE b.workspace_id = @workspace_id AND b.id = i.id AND (b.created_by = sqlc.arg(user_id)::uuid AND b.created_at < sqlc.narg(since)::timestamptz
+            OR b.assignee_id = sqlc.arg(user_id)::uuid AND COALESCE(b.assigned_at, b.created_at) < sqlc.narg(since)::timestamptz)) AND NOT EXISTS (
+        SELECT FROM work_item_comments b WHERE b.workspace_id = @workspace_id AND b.work_item_id = i.id AND b.created_by = sqlc.arg(user_id)::uuid
+            AND b.created_at < sqlc.narg(since)::timestamptz))
+    GROUP BY i.id) y JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = y.id
+), found AS (
+    SELECT m.id, m.since, s.category, m.due_date, CASE WHEN s.category = 'done' THEN 'completed' WHEN m.due_date IS NULL THEN 'none'
+        WHEN m.due_date < sqlc.arg(today)::date THEN 'overdue' WHEN m.due_date = sqlc.arg(today)::date THEN 'today'
+        WHEN m.due_date <= sqlc.arg(week_end)::date THEN 'this_week' ELSE 'later' END AS due
+    FROM mine m
+    JOIN projects p ON p.workspace_id = @workspace_id AND p.id = m.project_id
+    JOIN project_statuses s ON s.workspace_id = @workspace_id AND s.id = m.status_id
+    WHERE m.archived_at IS NULL AND p.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+      AND (sqlc.narg(since)::timestamptz IS NULL OR m.since >= sqlc.narg(since)::timestamptz)
+      AND (sqlc.arg(category)::text = '' OR s.category = sqlc.arg(category)::text)
+      AND (sqlc.arg(completed)::boolean OR s.category <> 'done')
+)
+SELECT f.due::text AS due, f.category, count(*)::int AS items, count(*) FILTER (WHERE sqlc.narg(recent)::timestamptz IS NULL OR f.since >= sqlc.narg(recent)::timestamptz)::int AS recent, min(f.due_date)::date AS nearest_due
+FROM found f
+WHERE sqlc.arg(due)::text = '' OR f.due = sqlc.arg(due)::text
+GROUP BY f.due, f.category
+ORDER BY array_position(ARRAY['overdue', 'today', 'this_week', 'later', 'none', 'completed'], f.due), f.category;
+
+-- name: ListWorkloadPeople :many
+-- For each kind of status, the two people who created most of the work items that someone has.
+SELECT r.category, r.id AS user_id, r.name FROM (
+    SELECT s.category, u.id, u.name, row_number() OVER (PARTITION BY s.category ORDER BY count(*) DESC, u.id) AS place
+    FROM work_items w
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    JOIN users u ON u.id = w.created_by
+    WHERE w.workspace_id = @workspace_id AND w.assignee_id = sqlc.arg(user_id)::uuid AND w.archived_at IS NULL AND p.archived_at IS NULL
+      AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+    GROUP BY s.category, u.id, u.name) r
+WHERE r.place <= 2
+ORDER BY r.category, r.place;
+
+-- name: ListYourCycles :many
+-- The active cycles in which someone has work items, those that end first at the top, with
+-- the progress of the whole cycle.
+SELECT c.id, c.name, c.ends_on, p.id AS project_id, p.identifier, p.name AS project_name, i.total, i.completed
+FROM cycles c
+JOIN projects p ON p.workspace_id = c.workspace_id AND p.id = c.project_id
+CROSS JOIN LATERAL (
+    SELECT count(*)::int AS total, count(*) FILTER (WHERE s.category = 'done')::int AS completed,
+        COALESCE(bool_or(w.assignee_id = sqlc.arg(user_id)::uuid), false) AS mine
+    FROM work_items w JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    WHERE w.workspace_id = c.workspace_id AND w.project_id = c.project_id AND w.cycle_id = c.id AND w.archived_at IS NULL) i
+WHERE c.workspace_id = @workspace_id AND c.completed_at IS NULL AND c.starts_on <= sqlc.arg(today)::date AND p.archived_at IS NULL
+  AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[])) AND i.mine
+ORDER BY c.ends_on, c.id
+LIMIT 20;
+
+-- name: FindMainProject :one
+-- The project in which someone has the most work items, or the oldest one that they see.
+SELECT p.id, p.identifier, p.name
+FROM projects p LEFT JOIN work_items w ON w.workspace_id = p.workspace_id AND w.project_id = p.id AND w.assignee_id = sqlc.arg(user_id)::uuid AND w.archived_at IS NULL
+WHERE p.workspace_id = @workspace_id AND p.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+GROUP BY p.id, p.identifier, p.name
+ORDER BY count(w.id) DESC, p.id
+LIMIT 1;
+
+-- name: CountTeamWork :many
+-- For everyone in a project, how many of the work items they got since a moment and still have
+-- are completed. People without any are missing.
+SELECT u.id AS user_id, u.name, count(*)::int AS assigned, count(*) FILTER (WHERE s.category = 'done')::int AS completed, (count(*) OVER ())::int AS people
+FROM work_items w
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+JOIN users u ON u.id = w.assignee_id
+WHERE w.workspace_id = @workspace_id AND w.project_id = @project_id AND w.archived_at IS NULL
+  AND (sqlc.narg(since)::timestamptz IS NULL OR COALESCE(w.assigned_at, w.created_at) >= sqlc.narg(since)::timestamptz)
+GROUP BY u.id, u.name
+ORDER BY assigned DESC, u.name, u.id
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListLatestActivity :many
+-- Comments and events of all work items that someone may see, the latest first, with the same rules
+-- as ListActivity. What an import created is missing: one file would hide everything else.
+WITH entries AS (
+    (SELECT c.id, 'comment' AS type, c.created_at, c.created_by AS actor_id, '{}'::jsonb AS changes, c.body, c.work_item_id
+    FROM work_item_comments c
+    JOIN work_items w ON w.workspace_id = c.workspace_id AND w.id = c.work_item_id
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    WHERE c.workspace_id = @workspace_id AND p.archived_at IS NULL AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
+      AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+      AND sqlc.narg(mentioned)::uuid IS NULL
+      AND (NOT sqlc.arg(has_cursor)::boolean OR (c.created_at, c.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid))
+    ORDER BY c.created_at DESC, c.id DESC
+    LIMIT sqlc.arg(max_rows)::int)
+    UNION ALL
+    (SELECT c.id, 'comment', c.created_at, c.created_by, '{}'::jsonb, c.body, c.work_item_id
+    FROM work_item_comment_mentions m
+    JOIN work_item_comments c ON c.workspace_id = m.workspace_id AND c.id = m.comment_id
+    JOIN work_items w ON w.workspace_id = c.workspace_id AND w.id = c.work_item_id
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    WHERE m.workspace_id = @workspace_id AND m.user_id = sqlc.narg(mentioned)::uuid
+      AND p.archived_at IS NULL AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
+      AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+      AND (NOT sqlc.arg(has_cursor)::boolean OR (c.created_at, c.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid))
+    ORDER BY c.created_at DESC, c.id DESC
+    LIMIT sqlc.arg(max_rows)::int)
+    UNION ALL
+    (SELECT e.id, e.type, e.created_at, e.actor_id, e.changes, '', e.subject_id
+    FROM events e
+    JOIN work_items w ON w.workspace_id = e.workspace_id AND w.id = e.subject_id
+    JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+    -- The other work item that the event is about, if there is one. OFFSET 0 keeps the ID apart: Row-Level
+    -- Security lets no index be used for an expression that could give a row away.
+    CROSS JOIN LATERAL (SELECT COALESCE(e.changes -> 'work_item_id' ->> 'new', e.changes -> 'work_item_id' ->> 'old')::uuid AS id OFFSET 0) x
+    LEFT JOIN work_items o ON o.workspace_id = e.workspace_id AND o.id = x.id
+    LEFT JOIN projects op ON op.workspace_id = o.workspace_id AND op.id = o.project_id
+    WHERE sqlc.arg(history)::boolean AND e.workspace_id = @workspace_id AND e.type = ANY (sqlc.arg(types)::text[]) AND e.import_id IS NULL
+      AND p.archived_at IS NULL AND (w.archived_at IS NULL OR w.archived_at > now() - INTERVAL '90 days')
+      AND (sqlc.arg(all_projects)::boolean OR p.id = ANY (sqlc.arg(projects)::uuid[]))
+      AND (e.other_project_id IS NULL OR sqlc.arg(all_projects)::boolean OR e.other_project_id = ANY (sqlc.arg(projects)::uuid[]))
+      AND (e.type <> 'work_item.updated' OR e.changes - 'rank' <> '{}'::jsonb)
+      AND (NOT e.changes ? 'work_item_id' OR (o.archived_at IS NULL OR o.archived_at > now() - INTERVAL '90 days')
+        AND op.id IS NOT NULL AND op.archived_at IS NULL AND (sqlc.arg(all_projects)::boolean OR op.id = ANY (sqlc.arg(projects)::uuid[])))
+      AND (e.type <> 'document.updated' OR NOT EXISTS (
+        SELECT FROM events later
+        WHERE later.workspace_id = e.workspace_id AND later.subject_id = e.subject_id AND later.type = e.type AND later.actor_id = e.actor_id
+          AND later.id > e.id AND later.created_at < e.created_at + INTERVAL '10 minutes'))
+      AND (NOT sqlc.arg(has_cursor)::boolean OR (e.created_at, e.id) < (sqlc.arg(before_time)::timestamptz, sqlc.arg(before_id)::uuid))
+    ORDER BY e.created_at DESC, e.id DESC
+    LIMIT sqlc.arg(max_rows)::int)
+)
+SELECT n.id, n.type::text AS type, n.created_at, n.actor_id, COALESCE(u.name, '') AS actor_name, n.changes, n.body::text AS body,
+    w.id AS work_item_id, w.number, w.title, p.id AS project_id, p.identifier, p.name AS project_name, COALESCE(s.category = 'done', false)::boolean AS completed
+FROM entries n
+JOIN work_items w ON w.workspace_id = @workspace_id AND w.id = n.work_item_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+LEFT JOIN users u ON u.id = n.actor_id
+LEFT JOIN project_statuses s ON n.type = 'work_item.updated' AND s.workspace_id = @workspace_id AND s.id = (n.changes -> 'status_id' ->> 'new')::uuid
+ORDER BY n.created_at DESC, n.id DESC
+LIMIT sqlc.arg(max_rows)::int;

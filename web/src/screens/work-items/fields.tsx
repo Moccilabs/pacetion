@@ -122,4 +122,6 @@ export const roomFor = {
   select: "@max-[400px]:w-0! @max-[400px]:p-0! @max-[400px]:*:hidden",
   due: "@max-[560px]:w-0! @max-[560px]:p-0! @max-[560px]:*:hidden",
   labels: "@max-[760px]:w-0! @max-[760px]:p-0! @max-[760px]:*:hidden",
+  /** What a row says below the title instead, or in its menu. */
+  stacked: "@max-[560px]:w-0! @max-[560px]:p-0! @max-[560px]:*:hidden",
 };

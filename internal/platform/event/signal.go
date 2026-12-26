@@ -22,9 +22,13 @@ const SessionEnded Type = "session.ended"
 // license of the installation again.
 const LicenseChanged Type = "license.changed"
 
-// InboxChanged is no event of a workspace either: what somebody reads, finishes or follows is
-// nobody else's business, so it is only announced, and only to them.
+// InboxChanged is no event of a workspace either: what somebody reads or finishes is nobody
+// else's business, so it is only announced, and only to them.
 const InboxChanged Type = "inbox.changed"
+
+// SubscriptionChanged is as private as InboxChanged: somebody follows a work item, or no longer
+// does. It has a name of its own because it changes more than the inbox.
+const SubscriptionChanged Type = "subscription.changed"
 
 // Signal says that something happened, with names and IDs but never with content. Whoever
 // passes it on has to check first who may learn of it (INV-1).
@@ -36,8 +40,8 @@ type Signal struct {
 	OtherProjectID uuid.UUID `json:"other_project_id,omitzero"`
 	Type           Type      `json:"type"`
 	SubjectID      uuid.UUID `json:"subject_id,omitzero"`
-	// UserID is set when only this person may learn of it: SessionEnded, InboxChanged and events with
-	// Event.PrivateTo.
+	// UserID is set when only this person may learn of it: SessionEnded, InboxChanged,
+	// SubscriptionChanged and events with Event.PrivateTo.
 	UserID uuid.UUID `json:"user_id,omitzero"`
 }
 
@@ -74,15 +78,25 @@ func AnnounceLicenseChanged(ctx context.Context, tx pgx.Tx) error {
 	return announce(ctx, tx, Signal{Type: LicenseChanged})
 }
 
-// AnnounceInboxChanged tells the open pages of these people that something in their inbox, or what
-// they follow, is different after this transaction.
+// AnnounceInboxChanged tells the open pages of these people that something in their inbox is
+// different after this transaction.
 func AnnounceInboxChanged(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) error {
+	return announceTo(ctx, tx, InboxChanged, workspaceID, userIDs...)
+}
+
+// AnnounceSubscriptionChanged tells the open pages of this person that they follow something else
+// after this transaction.
+func AnnounceSubscriptionChanged(ctx context.Context, tx pgx.Tx, workspaceID, userID uuid.UUID) error {
+	return announceTo(ctx, tx, SubscriptionChanged, workspaceID, userID)
+}
+
+func announceTo(ctx context.Context, tx pgx.Tx, what Type, workspaceID uuid.UUID, userIDs ...uuid.UUID) error {
 	for _, userID := range userIDs {
 		id, err := uuid.NewV7()
 		if err != nil {
 			return err
 		}
-		if err := announce(ctx, tx, Signal{ID: id, WorkspaceID: workspaceID, Type: InboxChanged, SubjectID: userID, UserID: userID}); err != nil {
+		if err := announce(ctx, tx, Signal{ID: id, WorkspaceID: workspaceID, Type: what, SubjectID: userID, UserID: userID}); err != nil {
 			return err
 		}
 	}

@@ -13,11 +13,12 @@ import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
 import { CompletedCycleScreen } from "./screens/cycles/completed-cycle";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
-import { DashboardScreen } from "./screens/dashboard";
 import { DemoScreen } from "./screens/demo";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
+import { HomeScreen } from "./screens/home/home";
+import { parseHomeSearch } from "./screens/home/period";
 import { ChooseFileScreen } from "./screens/imports/choose-file";
 import { ImportScreen } from "./screens/imports/import";
 import { ImportExportScreen } from "./screens/imports/import-export";
@@ -44,6 +45,8 @@ import { ViewsScreen } from "./screens/views/views";
 import { WorkItemsScreen } from "./screens/work-items/list";
 import { type ListSearch, parseSearch } from "./screens/work-items/view";
 import { UnsubscribeScreen } from "./screens/unsubscribe";
+import { parseWorkSearch } from "./screens/your-work/view";
+import { YourWorkScreen } from "./screens/your-work/your-work";
 import { safeNext } from "./session";
 import { applyTheme } from "./theme";
 
@@ -251,9 +254,21 @@ const workspaceRoute = createRoute({
 const dashboardRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/",
-  component: function Dashboard() {
+  validateSearch: parseHomeSearch,
+  component: function Home() {
     const { user, workspace } = dashboardRoute.useRouteContext();
-    return <DashboardScreen user={user} workspace={workspace} />;
+    // The router keeps rejected parameters.
+    return <HomeScreen key={workspace.id} user={user} workspace={workspace} search={parseHomeSearch(dashboardRoute.useSearch())} />;
+  },
+});
+
+const yourWorkRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/your-work",
+  validateSearch: parseWorkSearch,
+  component: function YourWork() {
+    const { user, workspace } = yourWorkRoute.useRouteContext();
+    return <YourWorkScreen key={workspace.id} user={user} workspace={workspace} search={parseWorkSearch(yourWorkRoute.useSearch())} />;
   },
 });
 
@@ -619,6 +634,7 @@ const routeTree = rootRoute.addChildren([
   unsubscribeRoute,
   workspaceRoute.addChildren([
     dashboardRoute,
+    yourWorkRoute,
     projectsRoute,
     projectRoute,
     workItemsRoute,
