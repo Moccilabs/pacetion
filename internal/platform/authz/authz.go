@@ -43,7 +43,7 @@ const (
 	CycleManage Permission = "cycle.manage"
 	// PageCreate allows adding pages to a project.
 	PageCreate Permission = "page.create"
-	// PageEdit allows changing the titles and the texts of pages.
+	// PageEdit allows changing the titles and the texts of pages, and moving, archiving and restoring them.
 	PageEdit Permission = "page.edit"
 	// ViewShare allows sharing a saved view with everyone who sees the project. A personal view needs only ProjectView.
 	ViewShare Permission = "view.share"

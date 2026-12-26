@@ -31,6 +31,9 @@ func resetPassword(ctx context.Context, email string, stdout, stderr io.Writer) 
 		return err
 	}
 	defer a.close()
+	if a.cloud != nil {
+		return errors.New("there are no passwords in the cloud: people reset theirs at Clerk")
+	}
 	link, err := a.identity.IssueResetLink(ctx, email)
 	if err != nil {
 		return err

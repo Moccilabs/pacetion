@@ -142,3 +142,17 @@ func RequireInstanceAdmin(authed huma.API) huma.API {
 	})
 	return group
 }
+
+// Restrict returns a group for a mode in which some operations are turned off. Those that are not true in
+// allowed answer with refusal, before anything else looks at the request.
+func Restrict(api huma.API, allowed map[string]bool, refusal *Problem) huma.API {
+	group := huma.NewGroup(api)
+	group.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
+		if !allowed[ctx.Operation().OperationID] {
+			refusal.Answer(ctx)
+			return
+		}
+		next(ctx)
+	})
+	return group
+}

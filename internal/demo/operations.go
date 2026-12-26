@@ -93,6 +93,13 @@ var Operations = map[string]bool{
 	"list-github-deliveries":        false,
 	"process-github-delivery":       false,
 	"receive-github-webhook":        false,
+	// Slack is another server, too.
+	"get-slack":          false,
+	"save-slack-token":   false,
+	"disconnect-slack":   false,
+	"list-slack-people":  false,
+	"match-slack-people": false,
+	"send-slack-test":    false,
 
 	"create-attachment":   false,
 	"list-attachments":    true,
@@ -135,11 +142,21 @@ var Operations = map[string]bool{
 	"update-view": true,
 	"delete-view": true,
 
-	"list-pages":    true,
-	"create-page":   true,
-	"get-page":      true,
-	"update-page":   true,
-	"open-document": true,
+	"list-pages":           true,
+	"create-page":          true,
+	"get-page":             true,
+	"update-page":          true,
+	"move-page":            true,
+	"archive-page":         true,
+	"restore-page":         true,
+	"add-page-favorite":    true,
+	"remove-page-favorite": true,
+	"visit-page":           true,
+	"create-page-file":     false,
+	"download-page-file":   true,
+	"list-docs":            true,
+	"list-references":      true,
+	"open-document":        true,
 
 	"list-work-items":              true,
 	"list-work-item-groups":        true,
@@ -199,6 +216,8 @@ var Operations = map[string]bool{
 	"list-audit-log-people":  false,
 	"export-audit-log":       false,
 	"receive-payment-report": false,
+	"sign-in-with-clerk":     false, // only in the cloud
+	"receive-clerk-report":   false,
 	"probe-paid-feature":     false, // only in builds for tests
 	"probe-paid-settings":    false,
 }
@@ -208,14 +227,4 @@ var errDisabled = httpapi.NewProblem(http.StatusForbidden, "demo_disabled",
 
 // Restrict returns a group that refuses everything which Operations turns off, before anything else
 // looks at the request.
-func Restrict(api huma.API) huma.API {
-	group := huma.NewGroup(api)
-	group.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
-		if !Operations[ctx.Operation().OperationID] {
-			errDisabled.Answer(ctx)
-			return
-		}
-		next(ctx)
-	})
-	return group
-}
+func Restrict(api huma.API) huma.API { return httpapi.Restrict(api, Operations, errDisabled) }

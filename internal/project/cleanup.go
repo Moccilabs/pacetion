@@ -85,6 +85,7 @@ func (w *cleanupWorker) Work(ctx context.Context, job *river.Job[cleanupArgs]) e
 	s, id := w.service(), job.Args.WorkspaceID
 	return errors.Join(
 		s.repeat(ctx, id, s.items.DeleteExpired),
+		s.repeat(ctx, id, s.pages.DeleteExpired),
 		s.repeat(ctx, id, s.deleteExpired),
 	)
 }

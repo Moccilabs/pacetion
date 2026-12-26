@@ -12,7 +12,7 @@ import (
 )
 
 // signals are types that no event has: they only tell the pages that are open.
-var signals = []string{string(SessionEnded), string(LicenseChanged), string(InboxChanged), string(SubscriptionChanged)}
+var signals = []string{string(SessionEnded), string(LicenseChanged), string(InboxChanged), string(SubscriptionChanged), string(FavoritesChanged)}
 
 // declared returns the value of every constant of the three types for kinds of events.
 func declared(t *testing.T) (types []string) {

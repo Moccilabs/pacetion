@@ -58,7 +58,7 @@ func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file, with
 	line("")
 	line("")
 	for _, f := range r.files {
-		line("%s/ - WHAT PEOPLE HAVE UPLOADED", f.Folder)
+		line("%s/ - %s", f.Folder, f.Title)
 		line("")
 		line("%s", f.About)
 		line("")

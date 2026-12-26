@@ -103,6 +103,12 @@ func (s *Service) Ended(ctx context.Context) (*time.Time, error) {
 	return &at, nil
 }
 
+// HasLicense tells whether somebody has installed a key, whatever it is worth now.
+func (s *Service) HasLicense(ctx context.Context) (bool, error) {
+	i, err := s.current(ctx)
+	return err == nil && i.key != "", err
+}
+
 // Forget makes the next question read the license again.
 func (s *Service) Forget() {
 	s.mu.Lock()

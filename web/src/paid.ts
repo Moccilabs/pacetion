@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ComponentType } from "react";
 import type { Instance, User, Workspace } from "./api/client";
+import { isCloud } from "./cloud";
 import type { IconSvgElement } from "./components/icon";
 import { can, type Permission } from "./roles";
 
@@ -57,15 +58,18 @@ export function installationParts(instance: Instance | undefined, user: User): P
 
 export type WorkspacePages = [name: string, WorkspacePage][];
 
+/** None in the cloud, which has no licenses. */
+const pagesOf = (instance: Instance | undefined) => (instance?.edition === "enterprise" && !isCloud(instance) ? found["./ee/index.ts"]?.workspacePages : undefined);
+
 /** The pages about the workspace that the menu offers. Without a license, only an admin of the installation can do something about that. */
 export function workspacePages(instance: Instance | undefined, user: User, workspace: Workspace): WorkspacePages {
-  const pages = instance?.edition === "enterprise" ? found["./ee/index.ts"]?.workspacePages : undefined;
+  const pages = pagesOf(instance);
   return Object.entries(pages ?? {}).filter(([, page]) => can(workspace, page.permission) && (user.is_instance_admin || instance!.features.includes(page.feature)));
 }
 
 /** One of them by its address, for everyone who may open it. The page itself explains that it needs a license. */
 export function workspacePage(instance: Instance, workspace: Workspace, name: string): WorkspacePage | undefined {
-  const pages = instance.edition === "enterprise" ? found["./ee/index.ts"]?.workspacePages : undefined;
+  const pages = pagesOf(instance);
   const page = pages && Object.hasOwn(pages, name) ? pages[name] : undefined;
   return page && can(workspace, page.permission) ? page : undefined;
 }

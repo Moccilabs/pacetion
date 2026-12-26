@@ -8,6 +8,7 @@ import { Brand } from "../components/brand";
 import { Button, buttonClass } from "../components/button";
 import { DemoNotice } from "../components/demo-notice";
 import { Icon } from "../components/icon";
+import { useCloud } from "../cloud";
 import { useDemo } from "../demo";
 
 function ErrorLayout({ title, children }: { title: string; children: ReactNode }) {
@@ -56,6 +57,7 @@ export function NotFoundScreen() {
 export function ServerErrorScreen({ error, retry }: { error: Error; retry: () => void }) {
   const api = error instanceof ApiError ? error : undefined;
   const offline = api?.status === 0;
+  const cloud = useCloud();
   const label = offline ? "NO CONNECTION" : api ? `${api.status} · ${api.status === 500 ? "INTERNAL ERROR" : "SERVER ERROR"}` : "APP ERROR";
   return (
     <ErrorLayout title="Something went wrong">
@@ -69,8 +71,8 @@ export function ServerErrorScreen({ error, retry }: { error: Error; retry: () =>
         </h1>
         <p className="max-w-[480px] text-[15px] leading-[23px] text-muted-foreground">
           {offline
-            ? "Check your connection and that Pacetion is running, then try again."
-            : "Try again in a minute. If it keeps happening, send the details below to the admin of this installation."}
+            ? `Check your connection${cloud ? "" : " and that Pacetion is running"}, then try again.`
+            : `Try again in a minute. If it keeps happening, send the details below to ${cloud ? "our support" : "the admin of this installation"}.`}
         </p>
       </div>
       <Button size="large" icon={RefreshIcon} onClick={retry} className="mt-1.5">

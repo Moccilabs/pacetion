@@ -2,14 +2,16 @@ import "@blocknote/core/style.css";
 import "./editor.css";
 import { BlockNoteEditor } from "@blocknote/core";
 import { type Block, isLink } from "@pacetion/editor-schema";
-import { blockNoteSchema } from "@pacetion/editor-schema/blocknote";
+import { createSchema } from "@pacetion/editor-schema/blocknote";
 import { clean, type EditorBlock, forEditor } from "@pacetion/editor-schema/convert";
 import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import type { TextPlace } from "../../editor/embeds";
+import { calloutIcon, HostedEmbeds, Hosts } from "../../editor/hosts";
 import { type Editor, Toolbar } from "../../editor/toolbar";
 
 /** What every editor of this app has. */
-export const editorOptions = (label: string) => ({
-  schema: blockNoteSchema,
+export const editorOptions = (label: string, hosts: Hosts) => ({
+  schema: createSchema(hosts.show, calloutIcon),
   animations: false,
   links: { isValidLink: isLink },
   domAttributes: { editor: { "aria-label": label } },
@@ -17,9 +19,9 @@ export const editorOptions = (label: string) => ({
   _tiptapOptions: { injectCSS: false },
 });
 
-export const createEditor = (label: string, content: Block[]) =>
+export const createEditor = (label: string, content: Block[], hosts = new Hosts()) =>
   BlockNoteEditor.create({
-    ...editorOptions(label),
+    ...editorOptions(label, hosts),
     // An empty list is no text for the editor.
     ...(content.length > 0 && { initialContent: forEditor(content) as never }),
   });
@@ -32,6 +34,7 @@ export const contentOf = (editor: Editor) => clean(editor.document as unknown as
 
 type Props = {
   label: string;
+  place: TextPlace;
   initial: Block[];
   /** Gets a function that returns the text as it is now, and nothing when the editor goes away. */
   onReady: (read: (() => Block[]) | undefined) => void;
@@ -47,8 +50,9 @@ type Props = {
 };
 
 /** Edits a formatted text. It is loaded only when somebody does that. */
-export default function RichTextEditor({ label, initial, onReady, onEdit, onSave, saving, notice, children }: Props) {
-  const [editor] = useState(() => createEditor(label, initial));
+export default function RichTextEditor({ label, place, initial, onReady, onEdit, onSave, saving, notice, children }: Props) {
+  const [hosts] = useState(() => new Hosts());
+  const [editor] = useState(() => createEditor(label, initial, hosts));
   const text = useRef<HTMLDivElement>(null);
   const footer = useRef<HTMLDivElement>(null);
   const help = useId();
@@ -93,6 +97,7 @@ export default function RichTextEditor({ label, initial, onReady, onEdit, onSave
   return (
     <div onKeyDownCapture={onKeyDown} className="control flex flex-col rounded-lg!">
       <div ref={text} className="bn-root pacetion-editor max-h-[70dvh] min-h-28 overflow-y-auto py-2" />
+      <HostedEmbeds editor={editor} hosts={hosts} place={place} />
       <p id={help} hidden>
         Tab moves a list item further in. Press Escape to get to the buttons below, and Control or Command with Enter to save.
       </p>

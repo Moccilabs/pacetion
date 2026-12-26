@@ -2,6 +2,7 @@ import {
   Add01Icon,
   Archive01Icon,
   ArrowLeft01Icon,
+  BookOpen01Icon,
   CheckmarkCircle02Icon,
   CubeIcon,
   DashboardSquare01Icon,
@@ -45,7 +46,7 @@ import { useSignOut } from "./sign-out";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "your-work" | "projects" | "inbox" | "archive" | "settings";
+type Section = "home" | "your-work" | "projects" | "inbox" | "archive" | "docs" | "settings";
 
 type ShellProps = {
   user: User;
@@ -133,6 +134,9 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
       </Link>
       <Link to="/$slug/archive" params={{ slug: workspace.slug }} aria-label="Archive" className={railItem(section === "archive")}>
         <Icon icon={Archive01Icon} size={18} />
+      </Link>
+      <Link to="/$slug/docs" params={{ slug: workspace.slug }} aria-label="Docs" className={railItem(section === "docs")}>
+        <Icon icon={BookOpen01Icon} size={18} />
       </Link>
       <Link to={firstSettingsPage(workspace)} params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
         <Icon icon={Settings01Icon} size={18} />
@@ -289,6 +293,11 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
           {withRail && (
             <SidebarLink to="/$slug/archive" workspace={workspace} icon={Archive01Icon}>
               Archive
+            </SidebarLink>
+          )}
+          {withRail && (
+            <SidebarLink to="/$slug/docs" workspace={workspace} icon={BookOpen01Icon}>
+              Docs
             </SidebarLink>
           )}
           {withRail && (
@@ -456,7 +465,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "integrations" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
+  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | "/$slug/docs" | `/$slug/settings/${"general" | "members" | "labels" | "integrations" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */
@@ -519,7 +528,7 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
   const unread = useUnread(workspace);
   return (
     <nav aria-label="Main" className="flex h-[84px] shrink-0 border-t border-border bg-background px-2 pt-2 pb-7 md:hidden">
-      <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" ? "" : "text-muted-foreground"}`}>
+      <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" || section === "docs" ? "" : "text-muted-foreground"}`}>
         <Icon icon={Home01Icon} size={22} />
         Home
       </Link>

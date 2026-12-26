@@ -162,6 +162,10 @@ components:
         next_cursor:
           description: Missing on the last page.
           type: string
+        page_total:
+          description: The same for pages. Those that were archived with another page do not count.
+          format: int64
+          type: integer
         project_total:
           description: How many archived projects the signed-in user sees, whatever the type.
           format: int64
@@ -174,6 +178,7 @@ components:
         - items
         - project_total
         - work_item_total
+        - page_total
       type: object
     ArchivedItemBody:
       additionalProperties: false
@@ -188,7 +193,7 @@ components:
           description: Whether the signed-in user may restore it.
           type: boolean
         code:
-          description: The code of a work item, or the identifier of a project.
+          description: The code of a work item, or the identifier of a project. For a page, it is the identifier of its project.
           examples:
             - WEB-12
           type: string
@@ -199,12 +204,13 @@ components:
         id:
           type: string
         title:
-          description: The title of a work item, or the name of a project.
+          description: The title of a work item or a page, or the name of a project. That of a page can be empty.
           type: string
         type:
           enum:
             - project
             - work_item
+            - page
           type: string
       required:
         - type
@@ -214,6 +220,16 @@ components:
         - archived_at
         - deleted_at
         - can_restore
+      type: object
+    ArchivedPagesOutputBody:
+      additionalProperties: false
+      properties:
+        count:
+          description: "How many pages are archived now: this one and those below it."
+          format: int64
+          type: integer
+      required:
+        - count
       type: object
     AssignedNumberBody:
       additionalProperties: false
@@ -371,6 +387,9 @@ components:
             $ref: "#/components/schemas/KindChangeBody"
           maxItems: 20
           type: array
+        slack_enabled:
+          description: The same for direct messages in Slack.
+          type: boolean
       type: object
     ChangeViewInputBody:
       additionalProperties: false
@@ -396,6 +415,35 @@ components:
           type: string
       required:
         - version
+      type: object
+    ClerkBody:
+      additionalProperties: false
+      properties:
+        publishable_key:
+          description: Names the application at Clerk. It is not a secret.
+          type: string
+      required:
+        - publishable_key
+      type: object
+    ClerkSignInBody:
+      additionalProperties: false
+      properties:
+        token:
+          description: The session token of Clerk, which is valid for a minute.
+          maxLength: 16384
+          minLength: 1
+          type: string
+      required:
+        - token
+      type: object
+    ClerkSignedInBody:
+      additionalProperties: false
+      properties:
+        created:
+          description: Whether the account is new.
+          type: boolean
+      required:
+        - created
       type: object
     CommentBody:
       additionalProperties: false
@@ -487,6 +535,9 @@ components:
         connected_by:
           description: A name. Empty until it is connected, and when the account is gone.
           type: string
+        connection_id:
+          description: Another one after somebody has disconnected and connected again. Send it along when you save the app.
+          type: string
         installation_url:
           description: The page at GitHub to share more repositories or fewer. Empty until it is connected.
           type: string
@@ -526,6 +577,7 @@ components:
       required:
         - state
         - version
+        - connection_id
         - webhook_url
         - setup_url
         - app_id
@@ -558,6 +610,9 @@ components:
     CreatePageInputBody:
       additionalProperties: false
       properties:
+        parent_id:
+          description: The page that the new one is below. It comes after those that are there already.
+          type: string
         title:
           maxLength: 255
           pattern: ^[^\p{Cc}]*$
@@ -893,6 +948,68 @@ components:
           type: string
       required:
         - expires_at
+      type: object
+    DocBody:
+      additionalProperties: false
+      properties:
+        author:
+          $ref: "#/components/schemas/PersonBody"
+          description: Who created it. Missing when the account is gone.
+        edited_at:
+          description: The last change of the title or the text.
+          format: date-time
+          type: string
+        id:
+          type: string
+        project:
+          $ref: "#/components/schemas/DocProjectBody"
+        title:
+          description: Empty until somebody writes one.
+          type: string
+      required:
+        - id
+        - title
+        - project
+        - edited_at
+      type: object
+    DocListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/DocBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+        recent:
+          description: What you opened last, the latest first. Nobody else sees that. Empty on all pages but the first.
+          items:
+            $ref: "#/components/schemas/RecentDocBody"
+          type: array
+        total:
+          format: int64
+          type: integer
+      required:
+        - recent
+        - items
+        - total
+      type: object
+    DocProjectBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        identifier:
+          examples:
+            - WEB
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+        - identifier
       type: object
     DocumentBody:
       additionalProperties: false
@@ -1630,6 +1747,9 @@ components:
     InstanceBody:
       additionalProperties: false
       properties:
+        clerk:
+          $ref: "#/components/schemas/ClerkBody"
+          description: Only in the cloud, where people sign up and sign in with Clerk.
         edition:
           enum:
             - core
@@ -1664,8 +1784,10 @@ components:
       additionalProperties: false
       properties:
         provider:
+          description: Clients ignore services that they do not know.
           enum:
             - github
+            - slack
           type: string
         state:
           description: "draft: not connected. reconnect: it no longer works, and somebody has to connect it again."
@@ -1869,6 +1991,8 @@ components:
             - due_date
             - cycle
           type: string
+        slack:
+          type: boolean
       required:
         - kind
       type: object
@@ -1891,6 +2015,9 @@ components:
             - due_date
             - cycle
           type: string
+        slack:
+          description: Whether these arrive as a direct message in Slack. Missing when the workspace has not connected Slack.
+          type: boolean
       required:
         - kind
         - in_app
@@ -2312,7 +2439,18 @@ components:
         created_at:
           format: date-time
           type: string
+        favorite:
+          description: Whether you keep it at hand. Nobody else sees that.
+          type: boolean
         id:
+          type: string
+        parent_id:
+          description: The page that this one is below. Missing at the top of the project.
+          type: string
+        position:
+          description: The order among the pages below the same one. Compare it byte by byte, and then the IDs.
+          examples:
+            - a0
           type: string
         title:
           description: Empty until somebody writes one.
@@ -2321,6 +2459,8 @@ components:
         - id
         - title
         - created_at
+        - position
+        - favorite
       type: object
     ListedViewBody:
       additionalProperties: false
@@ -2496,6 +2636,7 @@ components:
       additionalProperties: false
       properties:
         email:
+          description: Empty when the account is closed. That only happens in the cloud.
           type: string
         joined_at:
           format: date-time
@@ -2609,6 +2750,25 @@ components:
       required:
         - version
         - status_id
+      type: object
+    MovePageInputBody:
+      additionalProperties: false
+      properties:
+        after_id:
+          description: The page below the same one that it comes after. Without it, it goes to the end.
+          type: string
+        first:
+          description: Puts it before all others there.
+          type: boolean
+        parent_id:
+          description: The page that this one goes below. Without it, it goes to the top of the project.
+          type: string
+        tree_version:
+          description: The one of list-pages that the move is based on.
+          format: int64
+          type: integer
+      required:
+        - tree_version
       type: object
     NamedStatusBody:
       additionalProperties: false
@@ -2971,7 +3131,7 @@ components:
           type: string
         comment:
           $ref: "#/components/schemas/NotifiedCommentBody"
-          description: For the reasons mention and comment. Missing when the comment is deleted.
+          description: For the reasons mention and comment. Missing when the comment is deleted, and for a page.
         cycle:
           $ref: "#/components/schemas/NotifiedCycleBody"
           description: Only for the reason cycle.
@@ -2990,6 +3150,9 @@ components:
           enum:
             - github
           type: string
+        page:
+          $ref: "#/components/schemas/NotifiedPageBody"
+          description: The page that somebody is mentioned in, for the reason mention.
         read:
           type: boolean
         reason:
@@ -3011,7 +3174,7 @@ components:
           description: For the reason status. Missing when the work item is deleted.
         work_item:
           $ref: "#/components/schemas/NotifiedItemBody"
-          description: Missing only for the reason cycle.
+          description: Missing for the reason cycle, and for the reason mention when there is a page.
       required:
         - id
         - reason
@@ -3030,6 +3193,9 @@ components:
           items:
             $ref: "#/components/schemas/KindSettingsBody"
           type: array
+        slack:
+          $ref: "#/components/schemas/SlackSettingsBody"
+          description: Missing when the workspace has not connected Slack.
       required:
         - kinds
       type: object
@@ -3113,6 +3279,32 @@ components:
         - code
         - title
         - state
+      type: object
+    NotifiedPageBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        project:
+          description: The identifier of its project.
+          examples:
+            - WEB
+          type: string
+        state:
+          description: An archived page can be restored, a deleted one is gone for good.
+          enum:
+            - open
+            - archived
+            - deleted
+          type: string
+        title:
+          description: Empty when it has none, or when it is not known any more.
+          type: string
+      required:
+        - id
+        - title
+        - state
+        - project
       type: object
     NotifiedStatusBody:
       additionalProperties: false
@@ -3212,7 +3404,13 @@ components:
         edited_by:
           $ref: "#/components/schemas/AuthorBody"
           description: Missing when the account is gone.
+        favorite:
+          description: Whether you keep it at hand. Nobody else sees that.
+          type: boolean
         id:
+          type: string
+        parent_id:
+          description: The page that this one is below. Missing at the top of the project.
           type: string
         project:
           $ref: "#/components/schemas/PageProjectBody"
@@ -3231,15 +3429,39 @@ components:
         - version
         - created_at
         - edited_at
+        - favorite
+      type: object
+    PageFileBody:
+      additionalProperties: false
+      properties:
+        id:
+          description: What the block of the image in the text has as its file.
+          type: string
+        name:
+          examples:
+            - empty-state.png
+          type: string
+        size:
+          description: In bytes.
+          format: int64
+          type: integer
+      required:
+        - id
+        - name
+        - size
       type: object
     PageListBody:
       additionalProperties: false
       properties:
+        archived:
+          description: How many pages can be restored, each with what is below it.
+          format: int64
+          type: integer
         can_create:
           description: Whether you may add pages.
           type: boolean
         items:
-          description: In the order in which they were made.
+          description: In the order in which they were made. parent_id and position say where they are, so load all of them for the tree.
           items:
             $ref: "#/components/schemas/ListedPageBody"
           type: array
@@ -3248,10 +3470,16 @@ components:
           type: string
         project:
           $ref: "#/components/schemas/PageProjectBody"
+        tree_version:
+          description: Grows with every move. Send the one of the first page along when you move something.
+          format: int64
+          type: integer
       required:
         - project
         - can_create
         - items
+        - tree_version
+        - archived
       type: object
     PageProjectBody:
       additionalProperties: false
@@ -3613,6 +3841,7 @@ components:
       additionalProperties: false
       properties:
         email:
+          description: Empty when the account is closed. That only happens in the cloud.
           type: string
         is_lead:
           type: boolean
@@ -3752,6 +3981,99 @@ components:
           type: string
       required:
         - until
+      type: object
+    RecentDocBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        opened_at:
+          description: To the minute.
+          format: date-time
+          type: string
+        project:
+          $ref: "#/components/schemas/DocProjectBody"
+        title:
+          description: Empty until somebody writes one.
+          type: string
+      required:
+        - id
+        - title
+        - project
+        - opened_at
+      type: object
+    ReferencesBody:
+      additionalProperties: false
+      properties:
+        items:
+          description: "Those that you may not see are missing, and so are deleted ones: nobody can tell which it is."
+          items:
+            $ref: "#/components/schemas/ReferredItemBody"
+          type: array
+        people:
+          description: Those who are not in the workspace are missing, unless they were mentioned here before they left.
+          items:
+            $ref: "#/components/schemas/ReferredPersonBody"
+          type: array
+      required:
+        - people
+        - items
+      type: object
+    ReferredItemBody:
+      additionalProperties: false
+      properties:
+        archived:
+          type: boolean
+        assignee:
+          $ref: "#/components/schemas/PersonBody"
+        code:
+          examples:
+            - API-3
+          type: string
+        id:
+          type: string
+        status_category:
+          enum:
+            - open
+            - in_progress
+            - done
+          type: string
+        status_color:
+          enum:
+            - chart-1
+            - chart-2
+            - chart-3
+            - chart-5
+            - destructive
+            - muted-foreground
+          type: string
+        status_name:
+          type: string
+        title:
+          type: string
+      required:
+        - archived
+        - id
+        - code
+        - title
+        - status_name
+        - status_color
+        - status_category
+      type: object
+    ReferredPersonBody:
+      additionalProperties: false
+      properties:
+        has_access:
+          description: Whether they see the text now. If not, a mention of them is only words.
+          type: boolean
+        name:
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - name
+        - has_access
       type: object
     RegisterBody:
       additionalProperties: false
@@ -3916,6 +4238,9 @@ components:
           pattern: ^\s*[0-9]{1,18}\s*$
           patternDescription: the number on the page of the app
           type: string
+        connection_id:
+          description: The connection that you have seen. With it, one that somebody has made since then is not changed.
+          type: string
         private_key:
           description: The content of the .pem file that GitHub makes.
           maxLength: 20000
@@ -3956,6 +4281,27 @@ components:
         - version
         - schema_version
         - content
+      type: object
+    SaveTokenInputBody:
+      additionalProperties: false
+      properties:
+        bot_token:
+          description: The Bot User OAuth Token of the app.
+          examples:
+            - xoxb-…
+          maxLength: 1000
+          minLength: 1
+          type: string
+        connection_id:
+          description: The connection that you have seen. With it, one that somebody has made since then is not changed.
+          type: string
+        version:
+          description: The version of the connection that you have seen.
+          format: int32
+          type: integer
+      required:
+        - bot_token
+        - version
       type: object
     SavedAppOutputBody:
       additionalProperties: false
@@ -4156,13 +4502,13 @@ components:
       additionalProperties: false
       properties:
         id:
-          description: The ID of the event. inbox.changed and subscription.changed have one of their own.
+          description: The ID of the event. inbox.changed, subscription.changed and favorites.changed have one of their own.
           type: string
         project_id:
           description: Missing for what belongs to no project.
           type: string
         subject_id:
-          description: The work item, project, person and so on that it is about. inbox.changed and subscription.changed are only sent to the person they are about.
+          description: The work item, project, person and so on that it is about. inbox.changed, subscription.changed and favorites.changed are only sent to the person they are about.
           type: string
         type:
           description: What happened. Clients ignore names they do not know.
@@ -4173,6 +4519,109 @@ components:
         - id
         - type
         - subject_id
+      type: object
+    SlackBody:
+      additionalProperties: false
+      properties:
+        account:
+          description: Empty until it is connected.
+          examples:
+            - acme.slack.com
+          type: string
+        connected_at:
+          format: date-time
+          type: string
+        connected_by:
+          description: A name. Empty until it is connected, and when the account is gone.
+          type: string
+        connection_id:
+          description: Another one after somebody has disconnected and connected again. Send it along when you save a token. Missing until the first one.
+          type: string
+        is_matched:
+          description: False while the members are looked up at Slack.
+          type: boolean
+        problem:
+          description: "secrets_unreadable: this server has another PACETION_SECRET_KEY than when the token was saved. token_refused: Slack no longer accepts the token. permission_missing: the app has lost a permission."
+          enum:
+            - secrets_unreadable
+            - token_refused
+            - permission_missing
+          type: string
+        problem_since:
+          description: Since when nobody gets a message. Missing when nobody knows.
+          format: date-time
+          type: string
+        state:
+          description: "draft: not connected. reconnect: it no longer works, and problem says why."
+          enum:
+            - draft
+            - connected
+            - reconnect
+          type: string
+        version:
+          description: Send it along when you save a token. 0 until the first one.
+          format: int32
+          type: integer
+      required:
+        - state
+        - version
+        - account
+        - connected_by
+        - is_matched
+      type: object
+    SlackPeopleOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/SlackPersonBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    SlackPersonBody:
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        state:
+          description: "waiting: not looked up yet. missing: Slack knows nobody with this address, so they get nothing there."
+          enum:
+            - waiting
+            - matched
+            - missing
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - name
+        - email
+        - state
+      type: object
+    SlackSettingsBody:
+      additionalProperties: false
+      properties:
+        account:
+          description: The Slack workspace that the messages come from.
+          examples:
+            - acme.slack.com
+          type: string
+        enabled:
+          description: Without it, no message is sent, whatever the choices for each kind are.
+          type: boolean
+        paused:
+          description: Slack no longer accepts the connection. No message is sent until an admin connects it again.
+          type: boolean
+      required:
+        - account
+        - enabled
+        - paused
       type: object
     SlugAvailabilityBody:
       additionalProperties: false
@@ -5397,6 +5846,66 @@ info:
   version: 0.1.0
 openapi: 3.1.0
 paths:
+  /api/v1/auth/clerk:
+    post:
+      description: "Only in the cloud: other installations answer 404. Sets the session cookie, and creates the account when there is none for this person yet. A token that is not valid gets 401 with the code `clerk_token_invalid`, and one of a session that was ended here `session_ended`. 403 means `email_not_verified` or `account_closed`. An address that belongs to another account gets 409 with the code `email_in_use`: accounts are never connected by address. While Clerk does not answer, this is 503 with the code `clerk_unavailable`."
+      operationId: sign-in-with-clerk
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClerkSignInBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClerkSignedInBody"
+          description: OK
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      summary: Sign up or sign in with Clerk
+      tags:
+        - Account
   /api/v1/auth/forgot-password:
     post:
       description: The answer is the same whether the address has an account or not, and when it already got 3 emails within 15 minutes. The link works once, for 1 hour, and replaces earlier ones. If the installation does not list the feature `email`, the answer is 409 with the code `email_disabled`. Somebody who has to sign in with SSO and has a password already gets an email that says so, without a link.
@@ -6438,7 +6947,7 @@ paths:
         - Workspaces
   /api/v1/workspaces/{slug}/archive:
     get:
-      description: "The latest first, for 90 days. These are the work items of projects that the signed-in user may see, and the projects that they may restore. Work items of an archived project are missing: they come back together with it."
+      description: "The latest first, for 90 days. These are the work items and pages of projects that the signed-in user may see, and the projects that they may restore. Work items and pages of an archived project are missing: they come back together with it. So are pages that were archived with the one above them."
       operationId: list-archive
       parameters:
         - description: The workspace's part of the URL.
@@ -6458,6 +6967,7 @@ paths:
             enum:
               - project
               - work_item
+              - page
             type: string
         - description: next_cursor of the previous page.
           explode: false
@@ -6753,6 +7263,66 @@ paths:
       summary: Change a comment
       tags:
         - Comments
+  /api/v1/workspaces/{slug}/docs:
+    get:
+      description: Of all projects that you may see, the latest change first. Archived pages and projects are missing.
+      operationId: list-docs
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 200
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the pages of all projects
+      tags:
+        - Pages
   /api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}:
     get:
       description: For everyone who sees what it belongs to.
@@ -6960,6 +7530,84 @@ paths:
       security:
         - session: []
       summary: Open a text for editing it together
+      tags:
+        - Documents
+  /api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}/references:
+    get:
+      description: A text only has the IDs of the people and work items in it. This says what they are called now, as far as you may know. For everyone who sees what the text belongs to.
+      operationId: list-references
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: What the text belongs to.
+          in: path
+          name: owner_type
+          required: true
+          schema:
+            description: What the text belongs to.
+            enum:
+              - work_item
+              - page
+            type: string
+        - description: The ID of the work item or the page.
+          in: path
+          name: owner_id
+          required: true
+          schema:
+            description: The ID of the work item or the page.
+            type: string
+        - description: The people that the text mentions.
+          explode: false
+          in: query
+          name: user
+          schema:
+            description: The people that the text mentions.
+            items:
+              type: string
+            maxItems: 100
+            type:
+              - array
+              - "null"
+        - description: The work items that it has links to.
+          explode: false
+          in: query
+          name: item
+          schema:
+            description: The work items that it has links to.
+            items:
+              type: string
+            maxItems: 100
+            type:
+              - array
+              - "null"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReferencesBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Name the people and work items in a text
       tags:
         - Documents
   /api/v1/workspaces/{slug}/events:
@@ -8703,6 +9351,319 @@ paths:
       summary: Choose what pull requests do to work items
       tags:
         - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack:
+    delete:
+      description: For admins and owners. Deletes the token, and who the members are in Slack. Messages that wait are not sent.
+      operationId: disconnect-slack
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Disconnect Slack
+      tags:
+        - Integrations
+    get:
+      description: For admins and owners. Without a connection, the state is `draft`. The answer never has the token in it.
+      operationId: get-slack
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the connection with Slack
+      tags:
+        - Integrations
+    put:
+      description: For admins and owners. The token and its permissions are checked at Slack first. If Slack doesn't answer, nothing is saved, and the answer is 503 with the code `slack_unreachable`. The token is stored encrypted. It also replaces the token of a connection. Members are then looked up in the background.
+      operationId: save-slack-token
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveTokenInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Connect Slack
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack/match:
+    post:
+      description: For admins and owners. It happens in the background, once a day by itself, and at once for new members. When Slack accepts a token again that it had refused, this connects it again. `is_matched` is true again when it is done.
+      operationId: match-slack-people
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBody"
+          description: Accepted
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Look all members up at Slack again
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack/people:
+    get:
+      description: For admins and owners. All members in the order of their names. People are found by their email address.
+      operationId: list-slack-people
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackPeopleOutputBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List who is in Slack
+      tags:
+        - Integrations
+  /api/v1/workspaces/{slug}/integrations/slack/test:
+    post:
+      description: For admins and owners. When Slack knows nobody with your address, the answer is 409 with the code `slack_not_matched`.
+      operationId: send-slack-test
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Send a test message to yourself
+      tags:
+        - Integrations
   /api/v1/workspaces/{slug}/invites:
     get:
       description: The newest first. Expired invites stay until they are renewed or revoked.
@@ -9731,6 +10692,62 @@ paths:
       summary: Choose what you are notified of
       tags:
         - Inbox
+  /api/v1/workspaces/{slug}/page-files/{file}:
+    get:
+      description: For everyone who sees a page that has it.
+      operationId: download-page-file
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: file
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            "*/*":
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The content of the file
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Get an image of a page
+      tags:
+        - Pages
   /api/v1/workspaces/{slug}/pages/{page}:
     get:
       description: Its text is the document with the owner type `page` and the ID of the page.
@@ -9830,6 +10847,385 @@ paths:
       security:
         - session: []
       summary: Change the title of a page
+      tags:
+        - Pages
+  /api/v1/workspaces/{slug}/pages/{page}/archive:
+    post:
+      description: For everyone who sees the project. All these pages are out of reach at once, also for people who have one open. For 90 days, restore-page brings them back together. After that they are deleted for good. In an archived project the answer is 409 with the code `project_archived`.
+      operationId: archive-page
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: page
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchivedPagesOutputBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Archive a page and everything below it
+      tags:
+        - Pages
+  /api/v1/workspaces/{slug}/pages/{page}/favorite:
+    delete:
+      description: It stays where it is in the project.
+      operationId: remove-page-favorite
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: page
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Stop keeping a page at hand
+      tags:
+        - Pages
+    put:
+      description: It stands on top of your own list. Nobody else sees that.
+      operationId: add-page-favorite
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: page
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Keep a page at hand
+      tags:
+        - Pages
+  /api/v1/workspaces/{slug}/pages/{page}/files:
+    post:
+      description: For everyone who sees the project. The body is the PNG, JPEG, GIF or WebP image itself; for anything else the answer is 422. Nobody sees it before the text has a block with its ID. get-instance says how large it may be; a larger one gets 413 with the code `file_too_large`. Other codes are `disk_full`, `storage_unavailable` and `upload_interrupted`.
+      operationId: create-page-file
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: page
+          required: true
+          schema:
+            type: string
+        - description: What the file is called. Folders and characters that nobody can see are left out, and very long names are shortened.
+          explode: false
+          in: query
+          name: name
+          required: true
+          schema:
+            description: What the file is called. Folders and characters that nobody can see are left out, and very long names are shortened.
+            examples:
+              - empty-state.png
+            maxLength: 1000
+            type: string
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              contentMediaType: application/octet-stream
+              format: binary
+              type: string
+        description: The content of the file.
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageFileBody"
+          description: Created
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+        "507":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Insufficient Storage
+      security:
+        - session: []
+      summary: Upload an image for the text of a page
+      tags:
+        - Pages
+  /api/v1/workspaces/{slug}/pages/{page}/move:
+    post:
+      description: "For everyone who sees the project. The pages below it go along. It cannot go below itself, below a page inside it, into another project or deeper than 8 levels: that is a 422. If somebody else has moved it since `tree_version`, or something else so that it would now be inside itself, the answer is 409 with the code `version_conflict`; with the code `place_gone`, the page at the new place is not there any more. In an archived project the answer is 409 with the code `project_archived`."
+      operationId: move-page
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: page
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MovePageInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Move a page in its project
+      tags:
+        - Pages
+  /api/v1/workspaces/{slug}/pages/{page}/restore:
+    post:
+      description: "For everyone who sees the project, and only for a page that somebody archived themselves: everything that was archived together with it comes back, too. It goes to the top of the project when the page that it was below is gone or still archived. In an archived project the answer is 409 with the code `project_archived`."
+      operationId: restore-page
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: page
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Bring an archived page back
+      tags:
+        - Pages
+  /api/v1/workspaces/{slug}/pages/{page}/visit:
+    post:
+      description: list-docs has the pages that you opened last on top. Nobody else sees that. It is kept to the minute.
+      operationId: visit-page
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: page
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Say that you have opened a page
       tags:
         - Pages
   /api/v1/workspaces/{slug}/pictures:
@@ -11124,7 +12520,7 @@ paths:
       tags:
         - Pages
     post:
-      description: "For everyone who sees the project. The page has no text yet: open its document to write one. In an archived project the answer is 409 with the code `project_archived`."
+      description: "For everyone who sees the project. The page has no text yet: open its document to write one. Pages can be 8 levels deep. In an archived project the answer is 409 with the code `project_archived`."
       operationId: create-page
       parameters:
         - description: The workspace's part of the URL.

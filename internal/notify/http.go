@@ -51,6 +51,7 @@ type kindSettingsBody struct {
 	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date,cycle" doc:"The same as the reason of a notification."`
 	InApp bool   `json:"in_app" doc:"Whether these arrive in the inbox. Always for mentions."`
 	Email *bool  `json:"email,omitempty" doc:"Whether these are sent by email when they stay unread. Missing when the installation sends no email."`
+	Slack *bool  `json:"slack,omitempty" doc:"Whether these arrive as a direct message in Slack. Missing when the workspace has not connected Slack."`
 }
 
 type emailSettingsBody struct {
@@ -58,8 +59,15 @@ type emailSettingsBody struct {
 	Enabled bool   `json:"enabled" doc:"Without it, no email is sent, whatever the choices for each kind are."`
 }
 
+type slackSettingsBody struct {
+	Account string `json:"account" example:"acme.slack.com" doc:"The Slack workspace that the messages come from."`
+	Enabled bool   `json:"enabled" doc:"Without it, no message is sent, whatever the choices for each kind are."`
+	Paused  bool   `json:"paused" doc:"Slack no longer accepts the connection. No message is sent until an admin connects it again."`
+}
+
 type notificationSettingsBody struct {
 	Email *emailSettingsBody `json:"email,omitempty" doc:"Missing when the installation sends no email."`
+	Slack *slackSettingsBody `json:"slack,omitempty" doc:"Missing when the workspace has not connected Slack."`
 	Kinds []kindSettingsBody `json:"kinds" nullable:"false" doc:"In the order in which to show them. Clients ignore kinds that they do not know."`
 }
 
@@ -71,12 +79,14 @@ type kindChangeBody struct {
 	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date,cycle"`
 	InApp *bool  `json:"in_app,omitempty"`
 	Email *bool  `json:"email,omitempty"`
+	Slack *bool  `json:"slack,omitempty"`
 }
 
 type changeSettingsInput struct {
 	Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	Body struct {
 		EmailEnabled *bool            `json:"email_enabled,omitempty" doc:"Turns all emails off or on, and leaves the choices for each kind as they are."`
+		SlackEnabled *bool            `json:"slack_enabled,omitempty" doc:"The same for direct messages in Slack."`
 		Kinds        []kindChangeBody `json:"kinds,omitempty" nullable:"false" maxItems:"20"`
 	}
 }
@@ -100,16 +110,22 @@ type subscriberOutput struct {
 	Body subscriberBody
 }
 
-func (s *Service) toSettings(found settings, email string) *settingsOutput {
+func (s *Service) toSettings(found chosen) *settingsOutput {
 	out := &settingsOutput{Body: notificationSettingsBody{Kinds: make([]kindSettingsBody, len(kinds))}}
 	if s.SendsEmail {
-		out.Body.Email = &emailSettingsBody{Address: email, Enabled: found.Email}
+		out.Body.Email = &emailSettingsBody{Address: found.Address, Enabled: found.Email}
+	}
+	if found.Slack.Account != "" {
+		out.Body.Slack = &slackSettingsBody{Account: found.Slack.Account, Enabled: found.settings.Slack, Paused: !found.Slack.Works}
 	}
 	for n, kind := range kinds {
 		chosen := found.Kinds[kind.Name]
 		out.Body.Kinds[n] = kindSettingsBody{Kind: kind.Name, InApp: chosen.InApp}
 		if s.SendsEmail {
 			out.Body.Kinds[n].Email = &chosen.Email
+		}
+		if found.Slack.Account != "" {
+			out.Body.Kinds[n].Slack = &chosen.Slack
 		}
 	}
 	return out
@@ -163,11 +179,11 @@ func (s *Service) registerSettings(members huma.API) {
 	}, func(ctx context.Context, _ *struct {
 		Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	}) (*settingsOutput, error) {
-		found, email, err := s.settings(ctx, httpapi.CurrentActor(ctx))
+		found, err := s.settings(ctx, httpapi.CurrentActor(ctx))
 		if err != nil {
 			return nil, err
 		}
-		return s.toSettings(found, email), nil
+		return s.toSettings(found), nil
 	})
 
 	huma.Register(members, huma.Operation{
@@ -176,15 +192,15 @@ func (s *Service) registerSettings(members huma.API) {
 		Description: "Send only what changes. What is off is not made any more; what is in the inbox already stays there.",
 		Errors:      []int{http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *changeSettingsInput) (*settingsOutput, error) {
-		c := settingsChange{Email: in.Body.EmailEnabled}
+		c := settingsChange{Email: in.Body.EmailEnabled, Slack: in.Body.SlackEnabled}
 		for _, kind := range in.Body.Kinds {
 			c.Kinds = append(c.Kinds, kindChange(kind))
 		}
-		found, email, err := s.changeSettings(ctx, httpapi.CurrentActor(ctx), c)
+		found, err := s.changeSettings(ctx, httpapi.CurrentActor(ctx), c)
 		if err != nil {
 			return nil, err
 		}
-		return s.toSettings(found, email), nil
+		return s.toSettings(found), nil
 	})
 }
 

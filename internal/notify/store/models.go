@@ -33,4 +33,8 @@ type Notification struct {
 	AwaitsEmail  bool
 	EmailedAt    *time.Time
 	CycleID      *uuid.UUID
+	PageID       *uuid.UUID
+	SlackReason  *string
+	SlackState   *string
+	SlackJob     *int64
 }

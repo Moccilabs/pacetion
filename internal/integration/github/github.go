@@ -9,8 +9,6 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"net/http"
 	"net/url"
 	"time"
 
@@ -22,7 +20,6 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/export"
-	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
@@ -38,18 +35,13 @@ const (
 
 // Why a connection has to be connected again.
 const (
-	// problemSecrets is never stored: it means that this server cannot read them.
-	problemSecrets      = "secrets_unreadable"
 	problemCredentials  = "credentials_refused"
 	problemInstallation = "installation_gone"
 )
 
 // Workspaces is what this package needs to know about workspaces and their members.
 type Workspaces interface {
-	// HoldRoles returns the roles of the users, without those who are not in the workspace.
-	// The roles stay as they are until the transaction ends. The error is a 404 when the
-	// workspace is gone.
-	HoldRoles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) (map[uuid.UUID]authz.Role, error)
+	connection.Roles
 	// Lasting returns all workspaces that are not about to be deleted for good.
 	Lasting(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 }
@@ -140,33 +132,10 @@ func (s *Service) open(ctx context.Context, tx pgx.Tx, row connection.Connection
 	return o, err
 }
 
-// mayManage returns a 403 for those who may not change the settings of the workspace.
-func mayManage(actor authz.Actor) error {
-	if !authz.Can(actor, authz.WorkspaceManage, authz.Resource{WorkspaceID: actor.WorkspaceID}) {
-		return httpapi.Forbidden()
-	}
-	return nil
-}
-
-// change runs a command of someone who may manage the workspace. The role may have changed since the
-// request started, so it is read again, and stays as it is until the transaction ends. Locks are taken
-// in this order: the workspace, projects, the connection, repositories, work items.
+// change runs a command of someone who may manage the workspace. Locks are taken in this order: the
+// workspace, projects, the connection, repositories, work items.
 func (s *Service) change(ctx context.Context, actor authz.Actor, fn func(tx pgx.Tx) error) error {
-	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		roles, err := s.Workspaces.HoldRoles(ctx, tx, actor.WorkspaceID, actor.UserID)
-		if err != nil {
-			return err
-		}
-		role, ok := roles[actor.UserID]
-		if !ok {
-			return httpapi.NotFound()
-		}
-		actor.Role = role
-		if err := mayManage(actor); err != nil {
-			return err
-		}
-		return fn(tx)
-	})
+	return connection.Change(ctx, s.db, s.Workspaces, actor, fn)
 }
 
 // about returns an event about a connection.
@@ -174,11 +143,6 @@ func about(actor authz.Actor, id uuid.UUID, t event.Type, changes map[string]eve
 	return event.Event{
 		WorkspaceID: actor.WorkspaceID, ActorID: actor.UserID, Type: t, SubjectType: "integration", SubjectID: id, SubjectName: "GitHub", Changes: changes,
 	}
-}
-
-func isNotFound(err error) bool {
-	var problem *httpapi.Problem
-	return errors.As(err, &problem) && problem.Status == http.StatusNotFound
 }
 
 func pointer[T comparable](value T) *T {

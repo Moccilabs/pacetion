@@ -17,9 +17,9 @@ import (
 )
 
 // notifyJobs is what the jobs for notifications need. mailer is nil without SMTP.
-func notifyJobs(db *tenancy.DB, links *notify.Links, mailer notify.Mailer) notify.Jobs {
+func notifyJobs(db *tenancy.DB, links *notify.Links, mailer notify.Mailer, slack notify.Slack) notify.Jobs {
 	return notify.Jobs{
-		DB: db, Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Reader: notificationReader{}, Links: links, Mailer: mailer,
+		DB: db, Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Reader: notificationReader{}, Links: links, Mailer: mailer, Slack: slack,
 	}
 }
 
@@ -36,6 +36,11 @@ func (r notificationReader) Unread(ctx context.Context, tx pgx.Tx, actor authz.A
 		unread[n] = notify.Unread(item)
 	}
 	return waiting, unread, err
+}
+
+func (r notificationReader) ToSlack(ctx context.Context, tx pgx.Tx, actor authz.Actor, kinds []string, id uuid.UUID) (*notify.Unread, error) {
+	found, err := r.directory.ToSlack(ctx, tx, actor, kinds, id)
+	return (*notify.Unread)(found), err
 }
 
 func (r notificationReader) DueItems(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, first, last time.Time) ([]notify.DueItem, error) {

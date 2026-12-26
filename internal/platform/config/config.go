@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -45,8 +47,12 @@ type App struct {
 	PrivateAddresses []netip.Prefix
 	// GitHubAPI is nil for GitHub itself. Only tests set it, to a server that acts as GitHub.
 	GitHubAPI *url.URL
+	// SlackAPI is the same for Slack.
+	SlackAPI *url.URL
 	// Demo is nil unless this installation is a public demo.
 	Demo *Demo
+	// Cloud is nil unless this is the cloud, where people sign up by themselves with Clerk.
+	Cloud *Cloud
 	// Getenv reads the variables that only the code in ee/ knows. It is nil in most tests.
 	Getenv func(string) string
 }
@@ -64,6 +70,17 @@ type Demo struct {
 	PerAddress, MaxActive int
 	// TrustedProxies are believed when they say in X-Forwarded-For who asks.
 	TrustedProxies []netip.Prefix
+}
+
+// Cloud is the application at Clerk that proves who people are.
+type Cloud struct {
+	// PublishableKey is for the browser. The other two are secret.
+	PublishableKey, SecretKey, WebhookSecret string
+	// Issuer is the address of the application at Clerk. Its tokens name it, and the browser loads the
+	// sign-in form from there.
+	Issuer string
+	// APIURL is where this server asks Clerk about people.
+	APIURL string
 }
 
 // S3 names the bucket for uploaded files.
@@ -268,14 +285,86 @@ func (r *reader) demo(sendsEmail bool) *Demo {
 	return cfg
 }
 
-func (r *reader) gitHubAPI() *url.URL {
-	v := r.optional("PACETION_GITHUB_API_URL", "")
+// cloud returns nil unless the mode is on, which it is when the keys of Clerk are there.
+func (r *reader) cloud(demo bool) *Cloud {
+	const prefix = "PACETION_CLERK_"
+	cfg := &Cloud{
+		PublishableKey: r.optional(prefix+"PUBLISHABLE_KEY", ""), SecretKey: r.optional(prefix+"SECRET_KEY", ""),
+		WebhookSecret: r.optional(prefix+"WEBHOOK_SECRET", ""), APIURL: r.optional(prefix+"API_URL", ""),
+	}
+	var missing []string
+	for _, v := range []struct{ name, value string }{
+		{"PUBLISHABLE_KEY", cfg.PublishableKey}, {"SECRET_KEY", cfg.SecretKey}, {"WEBHOOK_SECRET", cfg.WebhookSecret},
+	} {
+		if v.value == "" {
+			missing = append(missing, prefix+v.name)
+		}
+	}
+	if len(missing) == 3 && cfg.APIURL == "" {
+		return nil
+	}
+	if len(missing) > 0 {
+		r.problems = append(r.problems, "cloud mode also needs "+strings.Join(missing, ", ")+"; for an installation of your own, leave all "+prefix+" variables empty")
+		return nil
+	}
+	if demo {
+		r.problems = append(r.problems, "PACETION_DEMO and cloud mode exclude each other; leave PACETION_DEMO or all "+prefix+" variables empty")
+	}
+	host, live, ok := parsePublishableKey(cfg.PublishableKey)
+	if !ok {
+		r.problems = append(r.problems, prefix+"PUBLISHABLE_KEY must be the key of Clerk that starts with pk_live_ or pk_test_")
+	}
+	// The messages never quote the other two.
+	switch secretLive := strings.HasPrefix(cfg.SecretKey, "sk_live_"); {
+	case !secretLive && !strings.HasPrefix(cfg.SecretKey, "sk_test_"):
+		r.problems = append(r.problems, prefix+"SECRET_KEY must be the key of Clerk that starts with sk_live_ or sk_test_")
+	case ok && secretLive != live:
+		r.problems = append(r.problems, prefix+"PUBLISHABLE_KEY and "+prefix+"SECRET_KEY must both be live or both be test keys")
+	}
+	if key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(cfg.WebhookSecret, "whsec_")); err != nil || len(key) == 0 || !strings.HasPrefix(cfg.WebhookSecret, "whsec_") {
+		r.problems = append(r.problems, prefix+"WEBHOOK_SECRET must be the signing secret of the webhook at Clerk, which starts with whsec_")
+	}
+	cfg.Issuer = "https://" + host
+	if cfg.APIURL == "" {
+		cfg.APIURL = "https://api.clerk.com"
+	}
+	u, err := url.Parse(cfg.APIURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		r.problems = append(r.problems, prefix+"API_URL must look like https://api.clerk.com, without a path")
+	} else {
+		cfg.APIURL = "https://" + u.Host
+	}
+	return cfg
+}
+
+// parsePublishableKey returns the host that a publishable key of Clerk names. It ends up in the
+// Content-Security-Policy, so it has to be a plain host name.
+func parsePublishableKey(key string) (host string, live, ok bool) {
+	encoded, live := strings.CutPrefix(key, "pk_live_")
+	if !live {
+		if encoded, ok = strings.CutPrefix(key, "pk_test_"); !ok {
+			return "", false, false
+		}
+	}
+	decoded, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(encoded, "="))
+	if err != nil {
+		return "", live, false
+	}
+	host, ok = strings.CutSuffix(string(decoded), "$")
+	return host, live, ok && hostName.MatchString(host)
+}
+
+var hostName = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+$`)
+
+// testServer reads the address of a server that acts as another service.
+func (r *reader) testServer(name string) *url.URL {
+	v := r.optional(name, "")
 	if v == "" {
 		return nil
 	}
 	u, err := url.Parse(v)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
-		r.problems = append(r.problems, "PACETION_GITHUB_API_URL is only for tests; leave it out")
+		r.problems = append(r.problems, name+" is only for tests; leave it out")
 		return nil
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}
@@ -350,9 +439,11 @@ func loadApp(getenv func(string) string) (App, error) {
 		InternalListenAddr: r.optional("PACETION_INTERNAL_LISTEN_ADDR", ":8090"),
 
 		PrivateAddresses: r.addresses("PACETION_ALLOWED_PRIVATE_ADDRESSES"),
-		GitHubAPI:        r.gitHubAPI(),
+		GitHubAPI:        r.testServer("PACETION_GITHUB_API_URL"),
+		SlackAPI:         r.testServer("PACETION_SLACK_API_URL"),
 	}
 	cfg.Demo = r.demo(cfg.SMTP != nil)
+	cfg.Cloud = r.cloud(cfg.Demo != nil)
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = ":8080"
 	}

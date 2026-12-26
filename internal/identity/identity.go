@@ -89,6 +89,8 @@ type User struct {
 	PictureID         *uuid.UUID
 	// HasPassword is false for somebody who has only signed in with a Provider.
 	HasPassword bool
+	// Closed means that nobody can sign in to it any more. Only an OpenProvider closes accounts.
+	Closed bool
 }
 
 // NewSession is a session that was just created. The token exists only here and
@@ -186,7 +188,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (NewSession, error) 
 		if err := event.RecordFirst(ctx, tx, event.FirstAccountCreated, user.ID); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, tx, user.ID, withPassword, in.UserAgent, shortSession)
+		session, err = createSession(ctx, tx, user.ID, origin{}, in.UserAgent, shortSession)
 		return err
 	})
 	return session, err
@@ -258,7 +260,7 @@ func (s *Service) SignUp(ctx context.Context, in SignUpInput) (NewSession, error
 		if err := s.invites.Join(ctx, tx, in.Token, user.ID, user.Email); err != nil {
 			return err
 		}
-		session, err = createSession(ctx, tx, user.ID, withPassword, in.UserAgent, shortSession)
+		session, err = createSession(ctx, tx, user.ID, origin{}, in.UserAgent, shortSession)
 		return err
 	})
 	var pgErr *pgconn.PgError
@@ -340,7 +342,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (NewSession, error) 
 			return record(ctx, tx, event.SignInFailed, checked.userID,
 				map[string]event.Change{"method": {New: methodPassword}, "reason": {New: reasonSSORequired}})
 		}
-		session, err = createSession(ctx, tx, checked.userID, withPassword, in.UserAgent, lifetime)
+		session, err = createSession(ctx, tx, checked.userID, origin{}, in.UserAgent, lifetime)
 		return err
 	})
 	switch {
@@ -469,21 +471,25 @@ func (s *Service) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	return User(row), err
 }
 
-// withPassword stands in sessions for the name of a Provider.
-const withPassword = ""
+// origin says who proved the identity at the start of a session. It is empty for a password.
+type origin struct {
+	provider string // the name of a Provider
+	session  string // the one at the provider that ends together with this one, if any
+}
 
-func createSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, provider, userAgent string, lifetime time.Duration) (NewSession, error) {
+func createSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, from origin, userAgent string, lifetime time.Duration) (NewSession, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return NewSession{}, err
 	}
 	q, token := store.New(tx), newToken()
 	if err := q.CreateSession(ctx, store.CreateSessionParams{
-		ID: id, UserID: userID, TokenHash: hashToken(token), UserAgent: cleanUserAgent(userAgent), Provider: provider, Lifetime: lifetime,
+		ID: id, UserID: userID, TokenHash: hashToken(token), UserAgent: cleanUserAgent(userAgent),
+		Provider: from.provider, ProviderSession: from.session, Lifetime: lifetime,
 	}); err != nil {
 		return NewSession{}, err
 	}
-	if err := record(ctx, tx, event.SignedIn, userID, map[string]event.Change{"method": {New: method(provider)}}); err != nil {
+	if err := record(ctx, tx, event.SignedIn, userID, map[string]event.Change{"method": {New: method(from.provider)}}); err != nil {
 		return NewSession{}, err
 	}
 	user, err := q.GetUser(ctx, userID)
@@ -516,6 +522,9 @@ func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[cleanupArgs]) err
 			return err
 		}
 		if _, err := q.DeleteExpiredPendingIdentities(ctx); err != nil {
+			return err
+		}
+		if _, err := q.DeleteOldEndedProviderSessions(ctx, endedSessionsKept); err != nil {
 			return err
 		}
 		_, err := q.DeleteOldLoginAttempts(ctx, loginWindow)

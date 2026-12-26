@@ -30,6 +30,8 @@ type Users interface {
 	Email(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, error)
 	// IDsByEmail finds accounts by normalized address and leaves out unknown ones.
 	IDsByEmail(ctx context.Context, tx pgx.Tx, emails []string) (map[string]uuid.UUID, error)
+	// HasOpen tells whether somebody can still use one of the accounts.
+	HasOpen(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (bool, error)
 	Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 

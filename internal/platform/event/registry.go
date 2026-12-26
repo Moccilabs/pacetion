@@ -95,8 +95,13 @@ var workspaceKinds = map[Type]Kind{
 	ViewUpdated: {Fields: viewFields},
 	ViewDeleted: {Fields: viewFields},
 
-	PageCreated: {Fields: "title"},
-	PageUpdated: {Fields: "title"},
+	PageCreated:   {Fields: "title"},
+	PageUpdated:   {Fields: "title"},
+	PageMoved:     {Fields: "parent_id rank"},
+	PageArchived:  {Fields: "archived_at page_ids"},
+	PageRestored:  {Fields: "archived_at page_ids parent_id"},
+	PageDeleted:   {},
+	PageMentioned: {Fields: "mentioned_ids"},
 
 	ImportStarted:   {Fields: importFields},
 	ImportCompleted: {Fields: importFields},
@@ -108,8 +113,8 @@ var workspaceKinds = map[Type]Kind{
 
 	IntegrationConnected: {Audited: true, Fields: "provider account app_id"},
 	IntegrationUpdated: {
-		Audited: true, Fields: "app_id private_key webhook_secret repository project_id opened_status_id merged_status_id closed_status_id",
-		Secret: "private_key webhook_secret",
+		Audited: true, Fields: "app_id private_key webhook_secret bot_token repository project_id opened_status_id merged_status_id closed_status_id",
+		Secret: "private_key webhook_secret bot_token",
 	},
 	IntegrationDisconnected: {Audited: true, Fields: "provider account"},
 	IntegrationSynced:       {Fields: "provider"},
@@ -138,6 +143,9 @@ var accountKinds = map[AccountType]Kind{
 	PasswordRefused:   {Audited: true, Fields: signInFields},
 	SessionsEnded:     {Audited: true, Fields: "reason count"},
 	IdentityConnected: {Audited: true, Fields: "method"},
+	AccountClosed:     {Audited: true, Fields: "reason"},
+	AccountReopened:   {Audited: true},
+	EmailChanged:      {Audited: true, Fields: "email"},
 }
 
 // Kinds returns the whole registry, by the name of the type.

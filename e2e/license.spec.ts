@@ -21,8 +21,9 @@ const card = (page: Page, name: string) => page.getByRole("main").getByRole("reg
 const settings = "/api/v1/workspaces/acme/paid-feature-probe"; // of a paid feature, only in test builds
 
 test("the product owner makes keys with a private key that nobody else can read", () => {
-  // INV-3: from here on, nothing can come from another server.
-  expect(() => compose("exec", "-T", "app", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://1.1.1.1/")).toThrow();
+  // INV-3: from here on, nothing can come from another server. This has a container of its own, so that
+  // workspace-outgoing.spec.ts does not take it for a request of the app.
+  expect(() => compose("run", "--rm", "--no-deps", "-T", "--entrypoint", "wget", "app", "-q", "-T", "5", "-O", "/dev/null", "http://1.1.1.1/")).toThrow(/timed out/);
 
   const pem = readFileSync("../ee/license/testdata/test-private-key.pem", "utf8");
   composeWith(pem, "exec", "-T", "app", "sh", "-c", `mkdir -p /tmp/owner && cat > ${privateKey} && chmod 644 ${privateKey}`);

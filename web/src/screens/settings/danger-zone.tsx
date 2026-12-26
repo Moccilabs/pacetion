@@ -3,6 +3,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { api, type User, type Workspace } from "../../api/client";
 import { firstWorkspaceQuery, useEveryone } from "../../api/queries";
+import { useCloud } from "../../cloud";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { SelectField, TextField } from "../../components/field";
@@ -41,7 +42,8 @@ function TransferModal({ user, workspace, onClose, onDenied }: ModalProps & { us
   const queryClient = useQueryClient();
   const [chosen, setChosen] = useState("");
   const { members, error, isComplete } = useEveryone(workspace.slug);
-  const others = members.filter((member) => member.user_id !== user.id);
+  // Nobody can sign in to a closed account.
+  const others = members.filter((member) => member.user_id !== user.id && member.email);
 
   const transfer = useMutation({
     mutationFn: () => api.POST("/api/v1/workspaces/{slug}/transfer", { params: { path: { slug: workspace.slug } }, body: { user_id: chosen } }),
@@ -105,6 +107,7 @@ function DeleteModal({ workspace, onClose, onDenied }: ModalProps) {
   const navigate = useNavigate();
   const router = useRouter();
   const [typed, setTyped] = useState("");
+  const restorer = useCloud() ? "our support" : "the person who manages this Pacetion installation";
   const matches = typed.trim() === workspace.name;
   const remove = useMutation({
     mutationFn: () => api.POST("/api/v1/workspaces/{slug}/archive", { params: { path: { slug: workspace.slug } }, body: { name: typed.trim() } }),
@@ -124,7 +127,7 @@ function DeleteModal({ workspace, onClose, onDenied }: ModalProps) {
     <Modal
       compact
       title="Delete workspace?"
-      description={`${workspace.name} disappears for everyone right away. For 90 days, the person who manages this Pacetion installation can restore it. After that, it is deleted for good, with all of its data.`}
+      description={`${workspace.name} disappears for everyone right away. For 90 days, ${restorer} can restore it. After that, it is deleted for good, with all of its data.`}
       onClose={onClose}
     >
       <form noValidate onSubmit={submit} className="flex flex-col gap-5">

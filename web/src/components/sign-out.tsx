@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { api, ApiError, type User } from "../api/client";
 import { instanceQuery } from "../api/queries";
+import { askToSignOutAtClerk, forgetDestination, isCloud } from "../cloud";
 import { localStore } from "../collab/local-store";
 import { forgetDemo } from "../demo";
 import { Button } from "./button";
@@ -27,8 +28,10 @@ export function useSignOut(user: User, afterwards?: () => Promise<void>): SignOu
       try {
         await api.POST("/api/v1/auth/logout");
       } catch (failure) {
-        // The session is already gone, which is what the user wants.
+        // The session is already gone, which is what the user wants. The one at Clerk may not be.
         if (!(failure instanceof ApiError && failure.status === 401)) throw failure;
+        const instance = queryClient.getQueryData(instanceQuery.queryKey);
+        if (!instance || isCloud(instance)) askToSignOutAtClerk();
       }
     },
     onSuccess: async () => {
@@ -37,6 +40,7 @@ export function useSignOut(user: User, afterwards?: () => Promise<void>): SignOu
       const instance = queryClient.getQueryData(instanceQuery.queryKey);
       queryClient.clear();
       forgetDemo(); // it has not ended by itself
+      forgetDestination(); // it was theirs
       if (instance) queryClient.setQueryData(instanceQuery.queryKey, instance);
       await (afterwards ? afterwards() : navigate({ to: "/sign-in" }));
     },

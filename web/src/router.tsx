@@ -3,17 +3,20 @@ import { createRootRouteWithContext, createRoute, createRouter, isNotFound, notF
 import { ApiError, type Instance, type Page, type Project, type WorkItemDetails } from "./api/client";
 import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, pageQuery, pagesQuery, pageTextQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, viewQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
+import { isCloud, rememberDestination } from "./cloud";
 import { isDemo } from "./demo";
 import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
 import { installationParts, ssoOf, ssoPage, workspacePage } from "./paid";
 import { can, canManageProject } from "./roles";
+import { CloudEntrance } from "./screens/cloud-entrance";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
 import { CompletedCycleScreen } from "./screens/cycles/completed-cycle";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
 import { DemoScreen } from "./screens/demo";
+import { DocsScreen } from "./screens/docs";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
@@ -26,6 +29,7 @@ import { InboxScreen } from "./screens/inbox/inbox";
 import { parseInboxSearch } from "./screens/inbox/view";
 import { GitHubScreen, parseReturn } from "./screens/integrations/github";
 import { IntegrationsScreen } from "./screens/integrations/integrations";
+import { SlackScreen } from "./screens/integrations/slack";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
@@ -82,6 +86,11 @@ async function leaveInDemo({ queryClient }: Context) {
   if (isDemo(await queryClient.ensureQueryData(instanceQuery))) throw redirect({ to: "/" });
 }
 
+/** For the pages of the built-in sign-in, which do not exist in the cloud. */
+async function hideInCloud({ queryClient }: Context) {
+  if (isCloud(await queryClient.ensureQueryData(instanceQuery))) throw notFound();
+}
+
 const rootRoute = createRootRouteWithContext<Context>()({
   component: () => (
     <ToastProvider>
@@ -109,6 +118,7 @@ const setupRoute = createRoute({
   path: "/setup",
   beforeLoad: async ({ context }) => {
     const instance = await context.queryClient.fetchQuery(instanceQuery);
+    if (isCloud(instance)) throw notFound();
     if (!instance.setup_required) throw redirect({ to: "/" });
   },
   component: SetupScreen,
@@ -119,14 +129,35 @@ const signInRoute = createRoute({
   path: "/sign-in",
   // The router keeps rejected parameters, so the page checks `next` again by itself.
   validateSearch: (search: Record<string, unknown>): { next?: string | undefined } => ({ next: safeNext(search.next) }),
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, search }) => {
     const [user, instance] = await Promise.all([context.queryClient.fetchQuery(meQuery), context.queryClient.fetchQuery(instanceQuery)]);
     if (user || isDemo(instance)) throw redirect({ to: "/" });
     if (instance.setup_required) throw redirect({ to: "/setup" });
-    return { sso: ssoOf(instance) };
+    if (isCloud(instance) && search.next) {
+      rememberDestination({ next: safeNext(search.next) });
+      throw redirect({ to: "/sign-in", search: {}, replace: true });
+    }
+    return { sso: ssoOf(instance), clerk: instance.clerk };
   },
   component: function SignIn() {
+    const { clerk } = signInRoute.useRouteContext();
+    if (clerk) return <CloudEntrance form="sign-in" publishableKey={clerk.publishable_key} />;
     return <SignInScreen next={safeNext(signInRoute.useSearch().next)} sso={signInRoute.useRouteContext().sso} />;
+  },
+});
+
+/** Only in the cloud. Elsewhere people join with an invite, and the first one with the setup. */
+const signUpRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-up",
+  beforeLoad: async ({ context }) => {
+    const [user, { clerk }] = await Promise.all([context.queryClient.fetchQuery(meQuery), context.queryClient.fetchQuery(instanceQuery)]);
+    if (!clerk) throw notFound();
+    if (user) throw redirect({ to: "/" });
+    return { clerk };
+  },
+  component: function SignUp() {
+    return <CloudEntrance form="sign-up" publishableKey={signUpRoute.useRouteContext().clerk.publishable_key} />;
   },
 });
 
@@ -136,6 +167,7 @@ const ssoRoute = createRoute({
   path: "/sign-in/sso/$page",
   beforeLoad: async ({ context, params }) => {
     await leaveInDemo(context);
+    await hideInCloud(context);
     const Page = ssoPage(await context.queryClient.fetchQuery(instanceQuery), params.page);
     if (!Page) throw notFound();
     return { Page };
@@ -165,7 +197,7 @@ async function loadInvitation({ queryClient }: Context, token: string) {
     const workspace = await findWorkspace(queryClient, invitation.workspace_slug);
     if (workspace) throw redirect({ to: "/$slug", params: { slug: workspace.slug }, replace: true });
   }
-  return { user, invitation, sso: ssoOf(instance) };
+  return { user, invitation, sso: ssoOf(instance), cloud: isCloud(instance) };
 }
 
 const inviteRoute = createRoute({
@@ -193,7 +225,10 @@ const joinRoute = createRoute({
 const forgotPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forgot-password",
-  beforeLoad: ({ context }) => leaveInDemo(context),
+  beforeLoad: async ({ context }) => {
+    await leaveInDemo(context);
+    await hideInCloud(context);
+  },
   loader: ({ context }) => context.queryClient.fetchQuery(instanceQuery),
   component: function ForgotPassword() {
     return <ForgotPasswordScreen sendsEmail={forgotPasswordRoute.useLoaderData().features.includes("email")} />;
@@ -203,7 +238,10 @@ const forgotPasswordRoute = createRoute({
 const resetPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reset-password/$token",
-  beforeLoad: ({ context }) => leaveInDemo(context),
+  beforeLoad: async ({ context }) => {
+    await leaveInDemo(context);
+    await hideInCloud(context);
+  },
   loader: ({ context, params }) => context.queryClient.fetchQuery(resetLinkQuery(params.token)),
   component: function ResetPassword() {
     const { token } = resetPasswordRoute.useParams();
@@ -463,10 +501,19 @@ const workItemRoute = createRoute({
 const archiveRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/archive",
-  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" } => (tab === "projects" || tab === "work-items" ? { tab } : {}),
+  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" | "pages" } => (tab === "projects" || tab === "work-items" || tab === "pages" ? { tab } : {}),
   component: function Archive() {
     const { user, workspace } = archiveRoute.useRouteContext();
     return <ArchiveScreen key={workspace.id} user={user} workspace={workspace} tab={archiveRoute.useSearch().tab ?? "all"} />;
+  },
+});
+
+const docsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/docs",
+  component: function Docs() {
+    const { user, workspace } = docsRoute.useRouteContext();
+    return <DocsScreen key={workspace.id} user={user} workspace={workspace} />;
   },
 });
 
@@ -533,6 +580,15 @@ const gitHubRoute = createRoute({
   component: function GitHub() {
     const { user, workspace } = gitHubRoute.useRouteContext();
     return <GitHubScreen key={workspace.id} user={user} workspace={workspace} returned={gitHubRoute.useSearch()} />;
+  },
+});
+
+const slackRoute = createRoute({
+  getParentRoute: () => integrationsRoute,
+  path: "/slack",
+  component: function Slack() {
+    const { user, workspace } = slackRoute.useRouteContext();
+    return <SlackScreen key={workspace.id} user={user} workspace={workspace} />;
   },
 });
 
@@ -701,6 +757,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   setupRoute,
   signInRoute,
+  signUpRoute,
   ssoRoute,
   createWorkspaceRoute,
   inviteRoute,
@@ -722,6 +779,7 @@ const routeTree = rootRoute.addChildren([
     pageRoute,
     workItemRoute,
     archiveRoute,
+    docsRoute,
     inboxRoute,
     generalRoute,
     profileRoute,
@@ -730,7 +788,7 @@ const routeTree = rootRoute.addChildren([
     securityRoute,
     membersRoute,
     labelsRoute,
-    integrationsRoute.addChildren([allIntegrationsRoute, gitHubRoute]),
+    integrationsRoute.addChildren([allIntegrationsRoute, gitHubRoute, slackRoute]),
     importsRoute.addChildren([importExportRoute, chooseFileRoute, importRoute]),
     projectSettingsRoute,
     paidPageRoute,

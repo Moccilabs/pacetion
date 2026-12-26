@@ -53,8 +53,9 @@ func (q *Queries) ChooseSubscription(ctx context.Context, arg ChooseSubscription
 }
 
 const createNotification = `-- name: CreateNotification :execrows
-INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, shown_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11::date, $12, $13::text, $13::text IS NOT NULL, clock_timestamp())
+INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, page_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, slack_reason, slack_state, shown_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12::date, $13, $14::text, $14::text IS NOT NULL,
+    $15::text, CASE WHEN $15::text IS NOT NULL THEN 'waiting' END, clock_timestamp())
 ON CONFLICT ON CONSTRAINT notifications_user_event_key DO NOTHING
 `
 
@@ -65,6 +66,7 @@ type CreateNotificationParams struct {
 	ProjectID   uuid.UUID
 	WorkItemID  *uuid.UUID
 	CycleID     *uuid.UUID
+	PageID      *uuid.UUID
 	CommentID   *uuid.UUID
 	ActorID     *uuid.UUID
 	Reason      string
@@ -72,6 +74,7 @@ type CreateNotificationParams struct {
 	DueDate     *time.Time
 	InApp       bool
 	EmailReason *string
+	SlackReason *string
 }
 
 // Nothing happens for an event that the person was already told about.
@@ -83,6 +86,7 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 		arg.ProjectID,
 		arg.WorkItemID,
 		arg.CycleID,
+		arg.PageID,
 		arg.CommentID,
 		arg.ActorID,
 		arg.Reason,
@@ -90,6 +94,7 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 		arg.DueDate,
 		arg.InApp,
 		arg.EmailReason,
+		arg.SlackReason,
 	)
 	if err != nil {
 		return 0, err
@@ -112,6 +117,17 @@ func (q *Queries) DeleteOldNotifications(ctx context.Context, arg DeleteOldNotif
 	return err
 }
 
+const dropSlack = `-- name: DropSlack :exec
+UPDATE notifications SET slack_state = 'dropped', slack_job = NULL WHERE workspace_id = $1 AND slack_state IN ('waiting', 'sending')
+`
+
+// Also one that is going out: if that fails, it does not wait again, and if it arrives, nobody needs
+// to know.
+func (q *Queries) DropSlack(ctx context.Context, workspaceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, dropSlack, workspaceID)
+	return err
+}
+
 const finishEmails = `-- name: FinishEmails :exec
 UPDATE notifications SET awaits_email = false, emailed_at = now()
 WHERE workspace_id = $1 AND user_id = $2 AND id = ANY ($3::uuid[]) AND shown_at <= $4::timestamptz
@@ -131,6 +147,29 @@ func (q *Queries) FinishEmails(ctx context.Context, arg FinishEmailsParams) erro
 		arg.UserID,
 		arg.Ids,
 		arg.Until,
+	)
+	return err
+}
+
+const finishSlack = `-- name: FinishSlack :exec
+UPDATE notifications SET slack_state = $1::text, slack_job = NULL
+WHERE workspace_id = $2 AND id = $3 AND slack_state = 'sending' AND slack_job = $4::bigint
+`
+
+type FinishSlackParams struct {
+	State       string
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+	Job         int64
+}
+
+// Not for one that has become news again while the message went out: another job sends that.
+func (q *Queries) FinishSlack(ctx context.Context, arg FinishSlackParams) error {
+	_, err := q.db.Exec(ctx, finishSlack,
+		arg.State,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.Job,
 	)
 	return err
 }
@@ -352,6 +391,39 @@ func (q *Queries) ListSettings(ctx context.Context, arg ListSettingsParams) ([]L
 	return items, nil
 }
 
+const lockForSlack = `-- name: LockForSlack :one
+SELECT user_id, slack_reason::text AS slack_reason, slack_state::text AS slack_state, slack_job, (shown_at < now() - $1::interval)::boolean AS is_late
+FROM notifications WHERE workspace_id = $2 AND id = $3 AND slack_state IS NOT NULL
+FOR UPDATE
+`
+
+type LockForSlackParams struct {
+	Patience    time.Duration
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+type LockForSlackRow struct {
+	UserID      uuid.UUID
+	SlackReason string
+	SlackState  string
+	SlackJob    *int64
+	IsLate      bool
+}
+
+func (q *Queries) LockForSlack(ctx context.Context, arg LockForSlackParams) (LockForSlackRow, error) {
+	row := q.db.QueryRow(ctx, lockForSlack, arg.Patience, arg.WorkspaceID, arg.ID)
+	var i LockForSlackRow
+	err := row.Scan(
+		&i.UserID,
+		&i.SlackReason,
+		&i.SlackState,
+		&i.SlackJob,
+		&i.IsLate,
+	)
+	return i, err
+}
+
 const lockInbox = `-- name: LockInbox :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || $2::uuid::text, 14))
 `
@@ -370,7 +442,7 @@ func (q *Queries) LockInbox(ctx context.Context, arg LockInboxParams) error {
 }
 
 const lockNotification = `-- name: LockNotification :one
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND in_app FOR UPDATE
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id, page_id, slack_reason, slack_state, slack_job FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND in_app FOR UPDATE
 `
 
 type LockNotificationParams struct {
@@ -405,12 +477,16 @@ func (q *Queries) LockNotification(ctx context.Context, arg LockNotificationPara
 		&i.AwaitsEmail,
 		&i.EmailedAt,
 		&i.CycleID,
+		&i.PageID,
+		&i.SlackReason,
+		&i.SlackState,
+		&i.SlackJob,
 	)
 	return i, err
 }
 
 const lockStatusNotifications = `-- name: LockStatusNotifications :many
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id FROM notifications
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id, page_id, slack_reason, slack_state, slack_job FROM notifications
 WHERE workspace_id = $1 AND work_item_id = $2::uuid AND user_id = $3 AND actor_id IS NOT DISTINCT FROM $4::uuid AND reason = 'status'
 ORDER BY last_event_id DESC
 FOR UPDATE
@@ -461,6 +537,10 @@ func (q *Queries) LockStatusNotifications(ctx context.Context, arg LockStatusNot
 			&i.AwaitsEmail,
 			&i.EmailedAt,
 			&i.CycleID,
+			&i.PageID,
+			&i.SlackReason,
+			&i.SlackState,
+			&i.SlackJob,
 		); err != nil {
 			return nil, err
 		}
@@ -529,27 +609,53 @@ func (q *Queries) SaveSetting(ctx context.Context, arg SaveSettingParams) error 
 	return err
 }
 
+const setSlackState = `-- name: SetSlackState :exec
+UPDATE notifications SET slack_state = $1::text, slack_job = $2 WHERE workspace_id = $3 AND id = $4
+`
+
+type SetSlackStateParams struct {
+	State       string
+	Job         *int64
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) SetSlackState(ctx context.Context, arg SetSlackStateParams) error {
+	_, err := q.db.Exec(ctx, setSlackState,
+		arg.State,
+		arg.Job,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	return err
+}
+
 const stretchNotification = `-- name: StretchNotification :exec
 UPDATE notifications SET event_id = $1, last_event_id = $2, shown_at = clock_timestamp(),
-    email_reason = COALESCE($3::text, email_reason), awaits_email = awaits_email OR $3::text IS NOT NULL
-WHERE workspace_id = $4 AND id = $5
+    email_reason = COALESCE($3::text, email_reason), awaits_email = awaits_email OR $3::text IS NOT NULL,
+    slack_reason = COALESCE($4::text, slack_reason),
+    slack_state = CASE WHEN $4::text IS NULL THEN slack_state ELSE 'waiting' END,
+    slack_job = CASE WHEN $4::text IS NULL THEN slack_job END
+WHERE workspace_id = $5 AND id = $6
 `
 
 type StretchNotificationParams struct {
 	EventID     uuid.UUID
 	LastEventID uuid.UUID
 	EmailReason *string
+	SlackReason *string
 	WorkspaceID uuid.UUID
 	ID          uuid.UUID
 }
 
-// Makes one notification stand for more changes of the status, and puts it on top. An email about
-// it says something new again.
+// Makes one notification stand for more changes of the status, and puts it on top. An email or a
+// direct message about it says something new again.
 func (q *Queries) StretchNotification(ctx context.Context, arg StretchNotificationParams) error {
 	_, err := q.db.Exec(ctx, stretchNotification,
 		arg.EventID,
 		arg.LastEventID,
 		arg.EmailReason,
+		arg.SlackReason,
 		arg.WorkspaceID,
 		arg.ID,
 	)

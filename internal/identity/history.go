@@ -35,10 +35,12 @@ const (
 	reasonSignedOut   = "signed_out"
 	reasonRevoked     = "revoked" // from another session, under Settings > Security
 	reasonNewPassword = "new_password"
+	// reasonAccountClosed comes with event.AccountClosed, which says more.
+	reasonAccountClosed = "account_closed"
 )
 
 func method(provider string) string {
-	if provider == withPassword {
+	if provider == "" {
 		return methodPassword
 	}
 	return provider

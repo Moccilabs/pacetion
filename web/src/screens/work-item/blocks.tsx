@@ -1,12 +1,21 @@
+import { BulbIcon } from "@hugeicons/core-free-icons";
 import { type Block, isLink, type Inline, type StyledText } from "@pacetion/editor-schema";
 import { Fragment, type ReactNode } from "react";
 import { Checkbox } from "../../components/field";
+import { Icon } from "../../components/icon";
+import { embedOf, EmbedNames, embedsIn, EmbedView, type TextPlace } from "../../editor/embeds";
 
 /**
  * A formatted text for reading. It is made of the blocks that this version knows, never of HTML,
  * and needs nothing of the editor.
  */
-export function Blocks({ blocks }: { blocks: Block[] }) {
+export const ReadableText = ({ place, blocks }: { place: TextPlace; blocks: Block[] }) => (
+  <EmbedNames place={place} embeds={embedsIn(blocks)}>
+    <Blocks blocks={blocks} />
+  </EmbedNames>
+);
+
+function Blocks({ blocks }: { blocks: Block[] }) {
   return runs(blocks).map((run) => <Run key={run[0]!.id} blocks={run} />);
 }
 
@@ -121,11 +130,32 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
         </>
       );
     }
+    case "callout":
+      return (
+        <>
+          <div className="flex gap-3 rounded-lg border border-warning-border bg-warning-muted px-4 py-3.5 text-[14px] leading-[22px]">
+            <Icon icon={BulbIcon} size={18} className="mt-0.5 text-warning" />
+            <p className="min-w-0 flex-1 text-muted-foreground [&_strong]:text-foreground">
+              <Text content={block.content} />
+            </p>
+          </div>
+          {children}
+        </>
+      );
+    case "image":
+      return (
+        <>
+          <div>
+            <EmbedView embed={{ type: "image", ...block.props }} />
+          </div>
+          {children}
+        </>
+      );
     case "paragraph":
       return (
         <>
           <p className="min-h-[22px]">
-            <Text content={block.content} />
+            <Text content={block.content} isParagraph />
           </p>
           {children}
         </>
@@ -147,10 +177,11 @@ const listItem = (item: Block) => (
 );
 
 /** Parts of a text have nothing but their place. */
-const Text = ({ content }: { content: Inline[] }) => (
+const Text = ({ content, isParagraph = false }: { content: Inline[]; isParagraph?: boolean }) => (
   <span className="whitespace-pre-wrap">
     {content.map((part, n) => {
       if (part.type === "text") return <Fragment key={n}>{styled(part)}</Fragment>;
+      if (part.type !== "link") return <EmbedView key={n} embed={embedOf(part)} isAlone={isParagraph && content.length === 1} />;
       const texts = part.content.map((text, m) => <Fragment key={m}>{styled(text)}</Fragment>);
       return isLink(part.href) ? (
         <a key={n} href={part.href} target="_blank" rel="noopener noreferrer nofollow" className="rounded-[2px] text-info underline underline-offset-2">

@@ -17,7 +17,7 @@ import { UnsavedGuard } from "../work-item/unsaved";
 import { isTyping } from "../work-items/new-work-item";
 import { useFinish, useReadAll } from "./changes";
 import { ItemPane } from "./item";
-import { byDay, detail, inboxSearch, type InboxSearch, lead, tabs, verb } from "./view";
+import { byDay, detail, inboxSearch, type InboxSearch, lead, nameOfPage, tabs, verb } from "./view";
 
 type Props = {
   user: User;
@@ -173,7 +173,7 @@ function withOpened(items: Notification[], tab: InboxTab, opened: Notification |
 
 const empty: Record<InboxTab, { title: string; description: string }> = {
   all: { title: "You're all caught up", description: "New mentions, assignments and updates will show up here." },
-  mentions: { title: "No mentions", description: "When somebody mentions you in a comment, it shows up here." },
+  mentions: { title: "No mentions", description: "When somebody mentions you in a comment or a page, it shows up here." },
   assigned: { title: "Nothing new is assigned to you", description: "When somebody assigns you a work item, it shows up here." },
   unread: { title: "You're all caught up", description: "New mentions, assignments and updates will show up here." },
 };
@@ -226,7 +226,7 @@ function List({ slug, tab, items, open, timezone }: ListProps) {
 function Row({ slug, tab, item, timezone, replace }: { slug: string; tab: InboxTab; item: Notification; timezone: string; replace: boolean }) {
   const first = lead(item, timezone);
   const code = item.work_item?.code;
-  const title = item.cycle ? item.cycle.name || "Deleted cycle" : item.work_item?.state === "deleted" ? "Deleted work item" : item.work_item?.title;
+  const title = item.cycle ? item.cycle.name || "Deleted cycle" : item.page ? nameOfPage(item.page) : item.work_item?.state === "deleted" ? "Deleted work item" : item.work_item?.title;
   return (
     <Link
       id={rowId(item.id)}

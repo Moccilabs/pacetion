@@ -1,0 +1,20 @@
+[
+  {
+    "id": "a",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "workItem",
+        "props": {
+          "item": "WEB-1"
+        }
+      }
+    ],
+    "children": []
+  }
+]

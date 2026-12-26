@@ -1,14 +1,17 @@
 import { NoteEditIcon, ReloadIcon } from "@hugeicons/core-free-icons";
-import { Navigate } from "@tanstack/react-router";
+import { Link, Navigate } from "@tanstack/react-router";
 import type { Project, User, Workspace } from "../../api/client";
 import { AppShell } from "../../components/app-shell";
 import { Button, Spinner } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
+import { count } from "../../time";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
 import { ArchivedBar } from "./bars";
-import { PageLinks, PagesHeading, PagesPanel, type Place, useNewPage, usePages } from "./panel";
+import { type Place, useNewPage } from "./changes";
+import { PagesPanel, PageTree, usePages } from "./panel";
+import { treeOf } from "./tree";
 
 type Props = {
   user: User;
@@ -25,11 +28,12 @@ type Props = {
  */
 export function PagesScreen({ user, workspace, project, about }: Props) {
   const place: Place = { slug: workspace.slug, project: about };
-  const { query, pages, canCreate } = usePages(place);
+  const { query, pages, isComplete, canCreate, archived } = usePages(place);
   useAccessCheck(query.error);
   const newPage = useNewPage(place);
   const isWide = window.matchMedia("(min-width: 64rem)").matches;
-  if (pages[0] && isWide) return <Navigate to="/$slug/pages/$page" params={{ slug: workspace.slug, page: pages[0].id }} replace />;
+  const first = treeOf(pages)[0];
+  if (first && isWide && isComplete) return <Navigate to="/$slug/pages/$page" params={{ slug: workspace.slug, page: first.page.id }} replace />;
   return (
     <AppShell
       user={user}
@@ -63,16 +67,13 @@ export function PagesScreen({ user, workspace, project, about }: Props) {
             <Spinner size={24} />
           </output>
         ) : pages.length > 0 ? (
-          <div className="flex min-w-0 flex-1 flex-col px-4 py-4">
-            <div className="mb-1 flex min-h-9 shrink-0 items-center justify-between">
-              <PagesHeading className="px-2" />
-              {canCreate && (
-                <Button loading={newPage.isPending} aria-label="New page" onClick={() => newPage.mutate()}>
-                  New
-                </Button>
-              )}
-            </div>
-            <PageLinks place={place} className="h-11 gap-2 rounded-md px-2" />
+          <div className="relative flex min-w-0 flex-1 flex-col px-4 py-4">
+            {canCreate && (
+              <Button loading={newPage.isPending} aria-label="New page" onClick={() => newPage.mutate(undefined)} className="absolute top-4 right-4">
+                New
+              </Button>
+            )}
+            <PageTree place={place} size="screen" />
           </div>
         ) : (
           <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 px-6 py-8 text-center">
@@ -84,9 +85,14 @@ export function PagesScreen({ user, workspace, project, about }: Props) {
               {canCreate ? "Keep notes, decisions and guidelines next to the work. Everyone in this project can write on the same page at once." : "Nobody wrote a page in this project."}
             </p>
             {canCreate && (
-              <Button loading={newPage.isPending} onClick={() => newPage.mutate()} className="text-[13px]!">
+              <Button loading={newPage.isPending} onClick={() => newPage.mutate(undefined)} className="text-[13px]!">
                 New page
               </Button>
+            )}
+            {archived > 0 && (
+              <Link to="/$slug/archive" params={{ slug: workspace.slug }} search={{ tab: "pages" }} className="rounded-sm text-[13px] text-info underline underline-offset-2">
+                {count(archived, "page")} in the trash
+              </Link>
             )}
           </div>
         )}

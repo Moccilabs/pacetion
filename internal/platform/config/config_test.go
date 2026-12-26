@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"os"
@@ -52,6 +53,7 @@ func TestLoadAppRejectsBadValues(t *testing.T) {
 		"no demos":      {"PACETION_DEMO_MAX_ACTIVE", "0"},
 		"no openings":   {"PACETION_DEMO_PER_ADDRESS", "many"},
 		"bad GitHub":    {"PACETION_GITHUB_API_URL", "ftp://x"},
+		"bad Slack":     {"PACETION_SLACK_API_URL", "https://slack.example/api"},
 		"bad proxy":     {"PACETION_TRUSTED_PROXIES", "proxy"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -234,6 +236,56 @@ func TestAllowedPrivateAddresses(t *testing.T) {
 		if got := fmt.Sprint(cfg.PrivateAddresses); err != nil || got != want {
 			t.Errorf("%q is read as %s (%v), want %s", value, got, err, want)
 		}
+	}
+}
+
+// E17-REQ-01: the mode is on or off, and never half on.
+func TestLoadCloud(t *testing.T) {
+	const publishable, secret, webhook = "PACETION_CLERK_PUBLISHABLE_KEY", "PACETION_CLERK_SECRET_KEY", "PACETION_CLERK_WEBHOOK_SECRET"
+	key := func(prefix, host string) string { return prefix + base64.StdEncoding.EncodeToString([]byte(host)) }
+	valid := func() map[string]string {
+		m := validApp()
+		m[publishable] = key("pk_test_", "clerk.example.com$")
+		m[secret] = "sk_test_hunter2"
+		m[webhook] = "whsec_" + base64.StdEncoding.EncodeToString([]byte("hunter2hunter2"))
+		return m
+	}
+	if cfg, err := loadApp(env(validApp())); err != nil || cfg.Cloud != nil {
+		t.Fatalf("cloud mode is on without a setting: %+v, %v", cfg.Cloud, err)
+	}
+	cfg, err := loadApp(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cloud == nil || cfg.Cloud.Issuer != "https://clerk.example.com" || cfg.Cloud.APIURL != "https://api.clerk.com" {
+		t.Errorf("got %+v", cfg.Cloud)
+	}
+	for name, tc := range map[string]struct{ key, value, want string }{
+		"no publishable key":     {publishable, "", publishable},
+		"no secret key":          {secret, "", secret},
+		"no webhook secret":      {webhook, "", webhook},
+		"keys swapped":           {publishable, "sk_test_hunter2", publishable},
+		"not base64":             {publishable, "pk_test_***", publishable},
+		"no end":                 {publishable, key("pk_test_", "clerk.example.com"), publishable},
+		"more than a host":       {publishable, key("pk_test_", "clerk.example.com; script-src *$"), publishable},
+		"live and test":          {publishable, key("pk_live_", "clerk.example.com$"), "both"},
+		"not a secret key":       {secret, "hunter2", secret},
+		"not a signing secret":   {webhook, "hunter2", webhook},
+		"empty signing secret":   {webhook, "whsec_", webhook},
+		"API without encryption": {"PACETION_CLERK_API_URL", "http://api.clerk.com", "PACETION_CLERK_API_URL"},
+		"also a demo":            {"PACETION_DEMO", "true", "PACETION_DEMO"},
+	} {
+		m := valid()
+		m[tc.key] = tc.value
+		_, err := loadApp(env(m))
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	m := validApp()
+	m["PACETION_CLERK_API_URL"] = "https://api.clerk.com"
+	if _, err := loadApp(env(m)); err == nil || !strings.Contains(err.Error(), publishable) || !strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), webhook) {
+		t.Errorf("only the address of the API: %v", err)
 	}
 }
 

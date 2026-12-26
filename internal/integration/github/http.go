@@ -8,26 +8,17 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
+	"github.com/Moccilabs/pacetion/internal/integration/connection"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/platform/webhook"
 )
 
-type integrationBody struct {
-	Provider string `json:"provider" enum:"github"`
-	State    string `json:"state" enum:"draft,connected,reconnect" doc:"draft: not connected. reconnect: it no longer works, and somebody has to connect it again."`
-}
-
-type integrationsOutput struct {
-	Body struct {
-		Items []integrationBody `json:"items" nullable:"false"`
-	}
-}
-
 type connectionBody struct {
 	State           string     `json:"state" enum:"draft,connected,reconnect" doc:"A draft only has an address for webhooks. reconnect: it no longer works, and problem says why."`
 	Problem         string     `json:"problem,omitempty" enum:"secrets_unreadable,credentials_refused,installation_gone" doc:"secrets_unreadable: this server has another PACETION_SECRET_KEY than when they were saved. credentials_refused: GitHub no longer accepts the private key. installation_gone: the app was uninstalled or suspended."`
 	Version         int32      `json:"version" doc:"Send it along when you save the app."`
+	ConnectionID    uuid.UUID  `json:"connection_id" doc:"Another one after somebody has disconnected and connected again. Send it along when you save the app."`
 	WebhookURL      string     `json:"webhook_url" doc:"Where GitHub has to send webhooks. It stays the same until the connection is deleted."`
 	SetupURL        string     `json:"setup_url" doc:"Where GitHub has to send people after they installed the app."`
 	AppID           string     `json:"app_id" doc:"Empty until it is saved."`
@@ -57,10 +48,11 @@ type workspaceInput struct {
 type saveAppInput struct {
 	Slug string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	Body struct {
-		AppID         string `json:"app_id" pattern:"^\\s*[0-9]{1,18}\\s*$" patternDescription:"the number on the page of the app" example:"123456"`
-		PrivateKey    string `json:"private_key" minLength:"1" maxLength:"20000" doc:"The content of the .pem file that GitHub makes."`
-		WebhookSecret string `json:"webhook_secret" minLength:"1" maxLength:"1000"`
-		Version       int32  `json:"version" doc:"The version of the connection that you have seen."`
+		AppID         string     `json:"app_id" pattern:"^\\s*[0-9]{1,18}\\s*$" patternDescription:"the number on the page of the app" example:"123456"`
+		PrivateKey    string     `json:"private_key" minLength:"1" maxLength:"20000" doc:"The content of the .pem file that GitHub makes."`
+		WebhookSecret string     `json:"webhook_secret" minLength:"1" maxLength:"1000"`
+		Version       int32      `json:"version" doc:"The version of the connection that you have seen."`
+		ConnectionID  *uuid.UUID `json:"connection_id,omitempty" doc:"The connection that you have seen. With it, one that somebody has made since then is not changed."`
 	}
 }
 
@@ -162,7 +154,7 @@ type deliveryInput struct {
 
 func (s *Service) toConnectionBody(slug string, v View) connectionBody {
 	body := connectionBody{
-		State: v.state(), Problem: v.Problem, Version: v.Version, AppID: v.settings.AppID, Secrets: "missing", InstallationURL: v.settings.InstallationURL,
+		State: connection.StateOf(v.Connection, v.Problem), Problem: v.Problem, Version: v.Version, ConnectionID: v.ID, AppID: v.settings.AppID, Secrets: "missing", InstallationURL: v.settings.InstallationURL,
 		WebhookURL: s.BaseURL.JoinPath("api/v1/hooks/github", v.ID.String()).String(),
 		SetupURL:   s.BaseURL.JoinPath(slug, "settings/integrations/github").String(),
 		IsLoaded:   v.settings.SyncedAt != nil, ConnectedBy: v.ConnectedBy,
@@ -220,20 +212,6 @@ func (s *Service) Register(api, members huma.API) {
 	forbidden := []int{http.StatusForbidden, http.StatusUnprocessableEntity}
 
 	huma.Register(members, huma.Operation{
-		OperationID: "list-integrations", Method: http.MethodGet, Path: "/integrations", Tags: tags,
-		Summary: "List integrations", Description: "For admins and owners. Every service that can be connected, also those that are not.",
-		Errors: []int{http.StatusForbidden},
-	}, func(ctx context.Context, _ *workspaceInput) (*integrationsOutput, error) {
-		state, err := s.list(ctx, httpapi.CurrentActor(ctx))
-		if err != nil {
-			return nil, err
-		}
-		out := &integrationsOutput{}
-		out.Body.Items = []integrationBody{{Provider: provider, State: state}}
-		return out, nil
-	})
-
-	huma.Register(members, huma.Operation{
 		OperationID: "prepare-github", Method: http.MethodPut, Path: base, Tags: tags,
 		Summary: "Prepare the connection with GitHub",
 		Description: "For admins and owners. Returns the addresses that the GitHub App needs, before there is one. Doing it again changes nothing, " +
@@ -267,7 +245,7 @@ func (s *Service) Register(api, members huma.API) {
 		Errors: append([]int{http.StatusConflict, http.StatusServiceUnavailable}, forbidden...),
 	}, func(ctx context.Context, in *saveAppInput) (*savedAppOutput, error) {
 		v, installURL, err := s.saveApp(ctx, httpapi.CurrentUser(ctx), httpapi.CurrentActor(ctx), credentials{
-			AppID: in.Body.AppID, PrivateKey: in.Body.PrivateKey, WebhookSecret: in.Body.WebhookSecret, Version: in.Body.Version,
+			AppID: in.Body.AppID, PrivateKey: in.Body.PrivateKey, WebhookSecret: in.Body.WebhookSecret, Seen: connection.Seen{ID: in.Body.ConnectionID, Version: in.Body.Version},
 		})
 		if err != nil {
 			return nil, err

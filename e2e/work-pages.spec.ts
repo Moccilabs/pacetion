@@ -57,7 +57,7 @@ test("a page is written with the keyboard", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.keyboard.type("/");
   const menu = page.getByRole("listbox", { name: "Blocks" });
-  await expect(menu.getByRole("option")).toHaveCount(10);
+  await expect(menu.getByRole("option")).toHaveCount(12);
   await capture(page, "pages-new-block-menu");
   await page.keyboard.type("heading");
   await expect(menu.getByRole("option")).toHaveCount(3);

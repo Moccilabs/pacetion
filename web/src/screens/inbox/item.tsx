@@ -1,9 +1,10 @@
 import { ArrowLeft01Icon, Calendar03Icon, InboxIcon, InboxUnreadIcon, LinkSquare02Icon, MoreHorizontalIcon, ReloadIcon, Tick02Icon } from "@hugeicons/core-free-icons";
+import type { Block } from "@pacetion/editor-schema";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 import type { Notification, User, WorkItemDetails } from "../../api/client";
-import { notificationQuery, statusesQuery, useAllLabels, workItemDetailsQuery } from "../../api/queries";
+import { notificationQuery, pageTextQuery, statusesQuery, useAllLabels, workItemDetailsQuery } from "../../api/queries";
 import { Button, buttonClass, Spinner } from "../../components/button";
 import { Alert, EmptyState } from "../../components/feedback";
 import { Icon } from "../../components/icon";
@@ -11,6 +12,7 @@ import { Menu, MenuItem } from "../../components/menu";
 import { useToast } from "../../components/toast";
 import { isDenied } from "../members/table-parts";
 import { Activity } from "../work-item/activity";
+import { ReadableText } from "../work-item/blocks";
 import { Description } from "../work-item/description";
 import { ItemLink } from "../work-item/item-link";
 import { Assignee, LabelPills, PriorityIcon, StatusIcon } from "../work-items/fields";
@@ -18,7 +20,7 @@ import { dayOf, plainDate, priorities, shortDate, today } from "../work-items/vi
 import { useInboxChange } from "./changes";
 import { Snooze } from "./snooze";
 import { subscriptionIcon, useSubscription } from "./subscription";
-import { detail, type InboxSearch, lead, subject, verb } from "./view";
+import { detail, type InboxSearch, lead, nameOfPage, pageLeft, subject, verb } from "./view";
 
 type PaneProps = {
   user: User;
@@ -79,6 +81,8 @@ export function ItemPane({ user, slug, id, back, onDone, onSnoozed, onClose }: P
               <About slug={slug} item={item} className="-mb-2 xl:hidden" />
               {item.cycle ? (
                 <EndingCycle slug={slug} cycle={item.cycle} text={`${item.cycle.state === "open" ? `${lead(item, user.timezone)}. ` : ""}${detail(item, user.timezone)}`} />
+              ) : item.page ? (
+                <MentioningPage slug={slug} page={item.page} />
               ) : !item.work_item ? null : item.work_item.state === "open" ? (
                 <WorkItem user={user} slug={slug} item={item} about={item.work_item} />
               ) : (
@@ -111,6 +115,12 @@ function About({ slug, item, className }: { slug: string; item: Notification; cl
         </ItemLink>
       ) : item.cycle ? (
         <span className="font-medium text-foreground max-xl:font-normal max-xl:text-muted-foreground">{item.cycle.name || "a cycle"}</span>
+      ) : item.page?.state === "open" ? (
+        <Link to="/$slug/pages/$page" params={{ slug, page: item.page.id }} className="rounded-[2px] font-medium text-foreground hover:underline max-xl:font-normal max-xl:text-muted-foreground">
+          {nameOfPage(item.page)}
+        </Link>
+      ) : item.page ? (
+        <span>a page</span>
       ) : (
         <span className={mono}>{code || "a work item"}</span>
       )}
@@ -128,7 +138,8 @@ function Actions({ user, slug, item, onDone, onSnoozed, onClose }: ActionsProps)
   const change = useInboxChange(slug);
   const toast = useToast();
   const its = item.work_item?.state === "open" ? item.work_item : undefined;
-  const isOpen = its !== undefined || item.cycle?.state === "open";
+  const page = item.page?.state === "open" ? item.page : undefined;
+  const isOpen = its !== undefined || page !== undefined || item.cycle?.state === "open";
   const failed = (title: string) => (error: Error) => toast({ failed: true, title, description: error.message });
   return (
     <>
@@ -154,6 +165,12 @@ function Actions({ user, slug, item, onDone, onSnoozed, onClose }: ActionsProps)
           <span className="sr-only">Open {its.code}</span>
           <Icon icon={LinkSquare02Icon} />
         </ItemLink>
+      )}
+      {page && (
+        <Link to="/$slug/pages/$page" params={{ slug, page: page.id }} className={barButton}>
+          <span className="sr-only">Open the page</span>
+          <Icon icon={LinkSquare02Icon} />
+        </Link>
       )}
       {(its || !item.done) && (
         <Menu label="More actions" triggerClassName={barButton} trigger={<Icon icon={MoreHorizontalIcon} />}>
@@ -282,6 +299,36 @@ function Gone({ user, slug, item }: { user: User; slug: string; item: NotifiedIt
         </p>
       ) : (
         <p className={words}>This work item was deleted for good. Nobody can restore it.</p>
+      )}
+    </div>
+  );
+}
+
+/** The page that somebody is mentioned in, for reading. */
+function MentioningPage({ slug, page }: { slug: string; page: NonNullable<Notification["page"]> }) {
+  const { id, state, project } = page;
+  const text = useQuery({ ...pageTextQuery(slug, id), enabled: state === "open" });
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <Title>{nameOfPage(page)}</Title>
+      {state === "open" ? (
+        <>
+          <p className="text-[13px] text-muted-foreground">Page in {project}</p>
+          <Link to="/$slug/pages/$page" params={{ slug, page: id }} className={buttonClass({ variant: "outline", size: "small" })}>
+            Open page
+          </Link>
+          {text.data ? (
+            <div className="mt-2 flex w-full max-w-[680px] flex-col gap-2.5 text-[14px] leading-[22px] break-words">
+              <ReadableText place={{ slug, owner: { type: "page", id } }} blocks={text.data.content as Block[]} />
+            </div>
+          ) : text.error ? (
+            <LoadError title="Couldn't load the text" error={text.error} retry={() => void text.refetch()} />
+          ) : (
+            <Loading />
+          )}
+        </>
+      ) : (
+        <p className="text-[14px] leading-[22px] text-muted-foreground">{pageLeft[state]}</p>
       )}
     </div>
   );

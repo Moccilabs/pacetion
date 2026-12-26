@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "A formatted text of Pacetion: BlockNote blocks",
-  "x-schema-version": 2,
+  "x-schema-version": 3,
   "$ref": "#/$defs/blocks",
   "$defs": {
     "blocks": { "type": "array", "items": { "$ref": "#/$defs/block" } },
@@ -10,7 +10,7 @@
       "required": ["id", "type", "props", "content", "children"],
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
-        "type": { "enum": ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock", "table"] },
+        "type": { "enum": ["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "quote", "codeBlock", "table", "image", "callout"] },
         "props": { "type": "object" },
         "content": true,
         "children": { "$ref": "#/$defs/blocks" }
@@ -49,8 +49,22 @@
           }
         },
         {
-          "if": { "properties": { "type": { "const": "quote" } } },
+          "if": { "properties": { "type": { "enum": ["quote", "callout"] } } },
           "then": { "properties": { "props": { "$ref": "#/$defs/look", "unevaluatedProperties": false } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "image" } } },
+          "then": {
+            "properties": {
+              "props": {
+                "type": "object",
+                "required": ["file", "name"],
+                "properties": { "file": { "$ref": "#/$defs/id" }, "name": { "type": "string", "maxLength": 255, "pattern": "^[^\\x00]*$" } },
+                "additionalProperties": false
+              },
+              "content": { "maxItems": 0 }
+            }
+          }
         },
         {
           "if": { "properties": { "type": { "const": "codeBlock" } } },
@@ -125,11 +139,38 @@
     },
     "inline": {
       "type": "object",
-      "properties": { "type": { "enum": ["text", "link"] } },
+      "properties": { "type": { "enum": ["text", "link", "mention", "workItem"] } },
       "required": ["type"],
-      "if": { "properties": { "type": { "const": "link" } } },
-      "then": { "$ref": "#/$defs/link" },
-      "else": { "$ref": "#/$defs/text" }
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "text" } } }, "then": { "$ref": "#/$defs/text" } },
+        { "if": { "properties": { "type": { "const": "link" } } }, "then": { "$ref": "#/$defs/link" } },
+        { "if": { "properties": { "type": { "const": "mention" } } }, "then": { "$ref": "#/$defs/mention" } },
+        { "if": { "properties": { "type": { "const": "workItem" } } }, "then": { "$ref": "#/$defs/workItem" } }
+      ]
+    },
+    "id": { "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
+    "mention": {
+      "type": "object",
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "mention" },
+        "props": {
+          "type": "object",
+          "required": ["id", "user"],
+          "properties": { "id": { "$ref": "#/$defs/id" }, "user": { "$ref": "#/$defs/id" } },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "workItem": {
+      "type": "object",
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "workItem" },
+        "props": { "type": "object", "required": ["item"], "properties": { "item": { "$ref": "#/$defs/id" } }, "additionalProperties": false }
+      },
+      "additionalProperties": false
     },
     "text": {
       "type": "object",

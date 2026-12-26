@@ -46,6 +46,7 @@ type Parts struct {
 	Items    Items
 	Involved Involvement
 	Links    *Links
+	Slack    SlackConnections
 	// SendsEmail says whether the installation does.
 	SendsEmail bool
 }

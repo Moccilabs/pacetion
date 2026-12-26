@@ -106,7 +106,8 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID uuid.UUI
 		if err := recordNewPassword(ctx, tx, userID, methodPassword); err != nil {
 			return err
 		}
-		return deleteOtherSessions(ctx, tx, userID, sessionID, reasonNewPassword)
+		_, err = deleteOtherSessions(ctx, tx, userID, sessionID, userID, reasonNewPassword)
+		return err
 	})
 }
 
@@ -166,14 +167,21 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID uuid.UUID) e
 
 func (s *Service) endSession(ctx context.Context, userID, sessionID uuid.UUID, reason string) error {
 	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
-		deleted, err := store.New(tx).DeleteSession(ctx, store.DeleteSessionParams{ID: sessionID, UserID: userID})
+		q := store.New(tx)
+		if err := q.LockAccount(ctx, userID); err != nil {
+			return err
+		}
+		ended, err := q.DeleteSession(ctx, store.DeleteSessionParams{ID: sessionID, UserID: userID})
 		if err != nil {
 			return err
 		}
-		if deleted == 0 {
+		if len(ended) == 0 {
 			return errSessionNotFound
 		}
-		if err := recordEnded(ctx, tx, userID, userID, reason, deleted); err != nil {
+		if err := s.endAtProvider(ctx, tx, ended); err != nil {
+			return err
+		}
+		if err := recordEnded(ctx, tx, userID, userID, reason, int64(len(ended))); err != nil {
 			return err
 		}
 		return event.AnnounceSessionEnded(ctx, tx, userID)
@@ -183,21 +191,29 @@ func (s *Service) endSession(ctx context.Context, userID, sessionID uuid.UUID, r
 // endOtherSessions signs the user out everywhere else.
 func (s *Service) endOtherSessions(ctx context.Context, userID, kept uuid.UUID) error {
 	return s.db.InGlobal(ctx, func(tx pgx.Tx) error {
-		return deleteOtherSessions(ctx, tx, userID, kept, reasonRevoked)
+		if err := store.New(tx).LockAccount(ctx, userID); err != nil {
+			return err
+		}
+		ended, err := deleteOtherSessions(ctx, tx, userID, kept, userID, reasonRevoked)
+		if err != nil {
+			return err
+		}
+		return s.endAtProvider(ctx, tx, ended)
 	})
 }
 
 // deleteOtherSessions ends every session of the user but one, also for the pages that are
-// open in them. No session has the ID uuid.Nil.
-func deleteOtherSessions(ctx context.Context, tx pgx.Tx, userID, kept uuid.UUID, reason string) error {
-	deleted, err := store.New(tx).DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: userID, Kept: kept})
+// open in them. No session has the ID uuid.Nil. It returns what the sessions are called at the
+// provider, with "" for those that have no name there.
+func deleteOtherSessions(ctx context.Context, tx pgx.Tx, userID, kept, actorID uuid.UUID, reason string) ([]string, error) {
+	ended, err := store.New(tx).DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: userID, Kept: kept})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := recordEnded(ctx, tx, userID, userID, reason, deleted); err != nil {
-		return err
+	if err := recordEnded(ctx, tx, userID, actorID, reason, int64(len(ended))); err != nil {
+		return nil, err
 	}
-	return event.AnnounceSessionEnded(ctx, tx, userID)
+	return ended, event.AnnounceSessionEnded(ctx, tx, userID)
 }
 
 // IsSignedIn reports whether a session that was valid still is. Unlike Authenticate it does

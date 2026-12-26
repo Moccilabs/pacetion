@@ -38,7 +38,7 @@ type listMembersInput struct {
 type memberBody struct {
 	UserID       uuid.UUID  `json:"user_id"`
 	Name         string     `json:"name"`
-	Email        string     `json:"email"`
+	Email        string     `json:"email" doc:"Empty when the account is closed. That only happens in the cloud."`
 	Title        string     `json:"title" doc:"A job title, or empty."`
 	Timezone     string     `json:"timezone" doc:"An IANA name, or empty."`
 	Role         string     `json:"role" enum:"owner,admin,member,guest"`
@@ -80,6 +80,7 @@ func (s *Service) Register(members huma.API) {
 	s.registerOverview(members)
 	s.registerCycles(members)
 	s.registerViews(members)
+	s.registerDocs(members)
 	s.registerArchive(members)
 	s.registerInbox(members)
 	s.registerYourWork(members)

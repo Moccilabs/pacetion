@@ -243,7 +243,7 @@ func TestConnectGitHub(t *testing.T) {
 	t.Parallel()
 	o := startOcto(t)
 	o.rafi.get(gitHub).want(t, http.StatusNotFound, "not_found")
-	if got := o.rafi.get(acme+"/integrations").want(t, http.StatusOK, "").raw; !strings.Contains(got, `[{"provider":"github","state":"draft"}]`) {
+	if got := o.rafi.get(acme+"/integrations").want(t, http.StatusOK, "").raw; !strings.Contains(got, `{"provider":"github","state":"draft"}`) {
 		t.Errorf("before anything is connected: %s", got)
 	}
 	draft := o.rafi.put(gitHub, nil).want(t, http.StatusOK, "").body
@@ -1057,22 +1057,27 @@ func TestGitHubWithAnotherKey(t *testing.T) {
 	}
 }
 
-// lockedBuffer collects the log of an app.
-type lockedBuffer struct {
-	mu sync.Mutex
-	bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.Buffer.Write(p)
+// INV-5: every draft starts with the same version. A page from before somebody disconnected does not
+// overwrite the next one.
+func TestOldPageOfAnotherGitHubConnection(t *testing.T) {
+	t.Parallel()
+	o := startOcto(t)
+	seen := o.rafi.put(gitHub, nil).want(t, http.StatusOK, "").body
+	o.priya.delete(gitHub).want(t, http.StatusNoContent, "")
+	next := o.priya.put(gitHub, nil).want(t, http.StatusOK, "").body
+	save := func(id any) response {
+		body := o.credentials(next["version"])
+		body["connection_id"] = id
+		return o.rafi.put(gitHub+"/app", body)
+	}
+	save(seen["connection_id"]).want(t, http.StatusConflict, "version_conflict")
+	save(next["connection_id"]).want(t, http.StatusOK, "")
 }
 
 // E12-REQ-02, E12-REQ-12: the secrets are in no answer, log, event or export, and in no table in
 // clear. It is not parallel, because it reads the log of the process.
 func TestGitHubSecretsStaySecret(t *testing.T) {
-	var log lockedBuffer
+	var log syncBuffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
@@ -1140,9 +1145,7 @@ func TestGitHubSecretsStaySecret(t *testing.T) {
 		}
 	}
 	leaks("an answer", seen.String())
-	log.mu.Lock()
 	leaks("the log", log.String())
-	log.mu.Unlock()
 	for name, content := range files {
 		leaks("the export: "+name, content)
 	}

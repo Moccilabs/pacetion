@@ -71,9 +71,12 @@ type Sheet struct {
 	When Condition
 }
 
-// Files are what people have uploaded. Each becomes one file in a folder of its own.
+// Files are what cannot be a row: each becomes one file in a folder of its own.
 type Files struct {
-	Folder, About string
+	// Title says what is in the folder, in upper case.
+	Folder, Title, About string
+	// Text says that the files are worth compressing. What people upload mostly is compressed already.
+	Text bool
 	// Rows calls write for one file after the other, and returns what to say about those that are
 	// not there. Names can have folders.
 	Rows func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, write func(name string, at time.Time, content io.Reader) error) (missing []string, err error)
@@ -167,7 +170,7 @@ func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceI
 			continue
 		}
 		for _, p := range projects {
-			if err := z.sheet(ctx, tx, "csv/"+folder(p.Identifier)+"/", s, workspaceID, p.ID); err != nil {
+			if err := z.sheet(ctx, tx, "csv/"+Folder(p.Identifier)+"/", s, workspaceID, p.ID); err != nil {
 				return nil, err
 			}
 		}
@@ -276,8 +279,8 @@ func writeJSON(ctx context.Context, tx pgx.Tx, w *bufio.Writer, query string, ar
 	return count, err
 }
 
-// folder returns the name of the folder of a project. Windows cannot unpack a few names.
-func folder(identifier string) string {
+// Folder returns the name of the folder of a project. Windows cannot unpack a few names.
+func Folder(identifier string) string {
 	switch identifier {
 	case "CON", "PRN", "AUX", "NUL":
 		return identifier + "_"
@@ -317,11 +320,13 @@ func (a *archive) file(name string, write func(w *bufio.Writer) (rows int, err e
 	return nil
 }
 
-// folder adds what people have uploaded. That is mostly compressed already, so it stays as it is.
 func (a *archive) folder(ctx context.Context, tx pgx.Tx, f Files, workspaceID uuid.UUID) ([]string, error) {
-	count := 0
+	count, method := 0, zip.Store
+	if f.Text {
+		method = zip.Deflate
+	}
 	missing, err := f.Rows(ctx, tx, workspaceID, func(name string, at time.Time, content io.Reader) error {
-		entry, err := a.zip.CreateHeader(&zip.FileHeader{Name: f.Folder + "/" + name, Method: zip.Store, Modified: at})
+		entry, err := a.zip.CreateHeader(&zip.FileHeader{Name: f.Folder + "/" + name, Method: method, Modified: at})
 		if err != nil {
 			return err
 		}

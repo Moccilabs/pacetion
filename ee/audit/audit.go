@@ -55,6 +55,9 @@ var kinds = map[string]kind{
 	string(event.PasswordRefused):   {GroupSecurity, "Password change failed", reasonAndMethod},
 	string(event.SessionsEnded):     {GroupSecurity, "Session ended", endedSessions},
 	string(event.IdentityConnected): {GroupSecurity, "SSO connected", always("Can sign in with SSO from now on")},
+	string(event.AccountClosed):     {GroupSecurity, "Account closed", reasonAndMethod},
+	string(event.AccountReopened):   {GroupSecurity, "Account reopened", always("Can sign in again")},
+	string(event.EmailChanged):      {GroupSecurity, "Email changed", changesOnly},
 
 	string(event.WorkspaceCreated): {GroupWorkspaceSettings, "Workspace created", nameOfSubject},
 	string(event.WorkspaceUpdated): {GroupWorkspaceSettings, "Workspace settings changed", changesOnly},

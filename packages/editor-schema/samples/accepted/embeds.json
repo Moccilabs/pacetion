@@ -1,0 +1,168 @@
+[
+  {
+    "id": "e-1",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "Ask ",
+        "styles": {}
+      },
+      {
+        "type": "mention",
+        "props": {
+          "id": "0199c1f0-0000-7000-8000-000000000001",
+          "user": "0199c1f0-0000-7000-8000-000000000002"
+        }
+      },
+      {
+        "type": "text",
+        "text": " about ",
+        "styles": {}
+      },
+      {
+        "type": "workItem",
+        "props": {
+          "item": "0199c1f0-0000-7000-8000-000000000003"
+        }
+      }
+    ],
+    "children": []
+  },
+  {
+    "id": "e-2",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "workItem",
+        "props": {
+          "item": "0199c1f0-0000-7000-8000-000000000003"
+        }
+      }
+    ],
+    "children": []
+  },
+  {
+    "id": "e-3",
+    "type": "image",
+    "props": {
+      "file": "0199c1f0-0000-7000-8000-000000000004",
+      "name": "empty-state.png"
+    },
+    "content": [],
+    "children": []
+  },
+  {
+    "id": "e-4",
+    "type": "callout",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "Rule of thumb",
+        "styles": {
+          "bold": true
+        }
+      },
+      {
+        "type": "text",
+        "text": "\nIf you need more than two sentences, ",
+        "styles": {}
+      },
+      {
+        "type": "mention",
+        "props": {
+          "id": "0199c1f0-0000-7000-8000-000000000001",
+          "user": "0199c1f0-0000-7000-8000-000000000002"
+        }
+      },
+      {
+        "type": "text",
+        "text": " can help.",
+        "styles": {}
+      }
+    ],
+    "children": [
+      {
+        "id": "e-5",
+        "type": "paragraph",
+        "props": {
+          "textColor": "default",
+          "backgroundColor": "default",
+          "textAlignment": "left"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Inside",
+            "styles": {}
+          }
+        ],
+        "children": []
+      }
+    ]
+  },
+  {
+    "id": "e-6",
+    "type": "table",
+    "props": {
+      "textColor": "default"
+    },
+    "content": {
+      "type": "tableContent",
+      "columnWidths": [
+        null
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "mention",
+                  "props": {
+                    "id": "0199c1f0-0000-7000-8000-000000000001",
+                    "user": "0199c1f0-0000-7000-8000-000000000002"
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": " ",
+                  "styles": {}
+                },
+                {
+                  "type": "workItem",
+                  "props": {
+                    "item": "0199c1f0-0000-7000-8000-000000000003"
+                  }
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "children": []
+  }
+]

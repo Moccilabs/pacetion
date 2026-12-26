@@ -37,6 +37,8 @@ type Options struct {
 	// CrossOrigin is the path of the one operation that other sites may send people to with a form,
 	// or empty. It must not trust the session cookie.
 	CrossOrigin string
+	// Policy is the Content-Security-Policy, or empty for the one that allows no other server.
+	Policy string
 	// Raw has what answers GET but is no operation of the API, such as a WebSocket, by its path.
 	Raw map[string]http.Handler
 	// Register adds the operations of all modules. Paths are relative to Prefix.
@@ -64,7 +66,7 @@ func NewAPI(router chi.Router, register func(api huma.API)) huma.API {
 // NewHandler builds the whole HTTP surface: API, health check and web app on one port.
 func NewHandler(opts Options) http.Handler {
 	r := chi.NewRouter()
-	r.Use(withRequestID, logRequests(opts.Log), securityHeaders, middleware.Compress(5),
+	r.Use(withRequestID, logRequests(opts.Log), securityHeaders(opts.Policy), middleware.Compress(5),
 		rejectCrossOrigin(opts.BaseURL, opts.CrossOrigin), limitBody(MaxUploadBytes))
 
 	r.Get(HealthPath, func(w http.ResponseWriter, r *http.Request) {

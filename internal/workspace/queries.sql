@@ -77,8 +77,8 @@ DELETE FROM workspaces WHERE id = @id AND archived_at <= now() - sqlc.arg(retent
 -- name: GetMember :one
 SELECT role, version FROM memberships WHERE workspace_id = @workspace_id AND user_id = @user_id;
 
--- name: CountOwners :one
-SELECT count(*) FROM memberships WHERE workspace_id = @workspace_id AND role = 'owner';
+-- name: ListOwners :many
+SELECT user_id FROM memberships WHERE workspace_id = @workspace_id AND role = 'owner';
 
 -- name: SetMemberRole :exec
 UPDATE memberships SET role = @role, version = version + 1 WHERE workspace_id = @workspace_id AND user_id = @user_id;

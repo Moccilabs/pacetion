@@ -71,6 +71,7 @@ type collabService struct {
 	process *exec.Cmd
 }
 
+// syncBuffer collects a log that several goroutines write.
 type syncBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -89,7 +90,7 @@ func (s *syncBuffer) String() string {
 }
 
 // startPages returns a team with the project WEB and the collab service.
-func startPages(t *testing.T) (team, *collabService) {
+func startPages(t *testing.T, options ...func(*config.App)) (team, *collabService) {
 	t.Helper()
 	if _, err := os.Stat(collabBundle); err != nil {
 		t.Fatal("the collab service is not built. Run `make collab` first")
@@ -101,9 +102,9 @@ func startPages(t *testing.T) (team, *collabService) {
 	}
 	c := &collabService{t: t, address: listener.Addr().String(), log: &syncBuffer{}}
 	_ = listener.Close()
-	tm := startTeam(t, func(cfg *config.App) {
+	tm := startTeam(t, append(options, func(cfg *config.App) {
 		cfg.CollabURL, cfg.InternalSecret = &url.URL{Scheme: "http", Host: c.address}, secretKey
-	})
+	})...)
 	internal := httptest.NewServer(tm.app.documents.Internal())
 	t.Cleanup(internal.Close)
 	tm.app.documents.Start(t.Context())

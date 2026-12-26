@@ -8,6 +8,7 @@ require (
 	github.com/crewjam/saml v0.6.5
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/go-chi/chi/v5 v5.5.0
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.14.0
 	github.com/mattermost/xml-roundtrip-validator v0.1.0

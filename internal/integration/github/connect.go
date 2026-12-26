@@ -45,13 +45,7 @@ var (
 		"This installation was not started from here, or it took too long. Start again.")
 	errInstallation = httpapi.NewProblem(http.StatusConflict, "github_installation_missing",
 		"GitHub knows no such installation of this app. Start again.")
-	errConflict = httpapi.NewProblem(http.StatusConflict, "version_conflict",
-		"Someone else changed this in the meantime. Look at the latest version and try again.")
 )
-
-func invalid(problems ...error) error {
-	return huma.Error422UnprocessableEntity("Check the highlighted fields.", problems...)
-}
 
 // View is a connection as those see it who manage the workspace. It never has a secret in it.
 type View struct {
@@ -62,32 +56,13 @@ type View struct {
 	ConnectedBy string // a name, or empty when the account is gone
 }
 
-// state says whether the connection works.
-func (v View) state() string {
-	switch {
-	case v.ConnectedAt == nil:
-		return "draft"
-	case v.Problem != "":
-		return "reconnect"
-	}
-	return "connected"
-}
-
 func (s *Service) view(ctx context.Context, tx pgx.Tx, row connection.Connection) (View, error) {
 	v := View{Connection: row}
 	o, err := s.open(ctx, tx, row)
-	if row.Problem != nil {
-		v.Problem = *row.Problem
-	}
-	switch {
-	case errors.Is(err, secret.ErrUnreadable):
-		slog.WarnContext(ctx, "the connection with GitHub has to be made again: PACETION_SECRET_KEY has changed", "connection_id", row.ID)
-		v.Problem = problemSecrets
-	case err != nil:
+	if v.Problem, err = connection.Problem(ctx, row, err); err != nil {
 		return v, err
-	default:
-		v.HasSecrets = o.secrets[secretKey] != "" && o.secrets[secretWebhook] != ""
 	}
+	v.HasSecrets = v.Problem != connection.ProblemSecrets && o.secrets[secretKey] != "" && o.secrets[secretWebhook] != ""
 	v.settings = o.settings
 	if row.ConnectedBy != nil {
 		names, err := s.Users.Names(ctx, tx, []uuid.UUID{*row.ConnectedBy})
@@ -115,7 +90,7 @@ func (s *Service) prepare(ctx context.Context, actor authz.Actor) (v View, err e
 
 // get returns the connection, or a 404 when nobody has opened the form yet.
 func (s *Service) get(ctx context.Context, actor authz.Actor) (v View, err error) {
-	if err := mayManage(actor); err != nil {
+	if err := connection.MayManage(actor); err != nil {
 		return v, err
 	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
@@ -129,18 +104,9 @@ func (s *Service) get(ctx context.Context, actor authz.Actor) (v View, err error
 	return v, err
 }
 
-// list returns the state of every service that can be connected.
-func (s *Service) list(ctx context.Context, actor authz.Actor) (state string, err error) {
-	v, err := s.get(ctx, actor)
-	if isNotFound(err) {
-		return "draft", nil
-	}
-	return v.state(), err
-}
-
 type credentials struct {
 	AppID, PrivateKey, WebhookSecret string
-	Version                          int32
+	Seen                             connection.Seen
 }
 
 // saveApp checks the app at GitHub and stores its secrets. installURL is where the person chooses the
@@ -150,30 +116,30 @@ func (s *Service) saveApp(ctx context.Context, user httpapi.User, actor authz.Ac
 	if err != nil {
 		return v, "", err
 	}
-	if before.Version != in.Version {
-		return v, "", errConflict
+	if !in.Seen.IsLatest(before.Connection) {
+		return v, "", connection.ErrConflict
 	}
 	in.AppID, in.PrivateKey, in.WebhookSecret = strings.TrimSpace(in.AppID), strings.TrimSpace(in.PrivateKey), strings.TrimSpace(in.WebhookSecret)
 	if in.WebhookSecret == "" {
-		return v, "", invalid(errNoSecret)
+		return v, "", connection.Invalid(errNoSecret)
 	}
 	a, err := openApp(in.AppID, in.PrivateKey)
 	if err != nil || !signs(a.key) {
-		return v, "", invalid(errNoKey)
+		return v, "", connection.Invalid(errNoKey)
 	}
 	// Nothing waits for GitHub inside a transaction.
 	info, err := s.github.app(ctx, a)
 	switch {
 	case errors.Is(err, errGone):
-		return v, "", invalid(errAppID)
+		return v, "", connection.Invalid(errAppID)
 	case errors.Is(err, errCredentials):
-		return v, "", invalid(errPrivateKey)
+		return v, "", connection.Invalid(errPrivateKey)
 	case err != nil:
 		slog.WarnContext(ctx, "cannot check a GitHub App", "error", err)
 		return v, "", errUnreachable
 	}
 	if info.Permissions["pull_requests"] == "" || !slices.Contains(info.Events, "pull_request") {
-		return v, "", invalid(errPermission)
+		return v, "", connection.Invalid(errPermission)
 	}
 	next := settings{AppID: in.AppID, AppURL: info.URL}
 	installed := installation{}
@@ -191,8 +157,8 @@ func (s *Service) saveApp(ctx context.Context, user httpapi.User, actor authz.Ac
 		if err != nil {
 			return err
 		}
-		if row.ID != before.ID || row.Version != in.Version {
-			return errConflict
+		if row.ID != before.ID || row.Version != before.Version {
+			return connection.ErrConflict
 		}
 		if err := s.Connections.SaveSecrets(ctx, tx, row, map[string]string{secretKey: in.PrivateKey, secretWebhook: in.WebhookSecret}); err != nil {
 			return err
@@ -245,7 +211,7 @@ func signs(key *rsa.PrivateKey) bool { return key.N.BitLen() >= minKeyBits }
 // session started it in the same workspace, a short time ago. Without a state, somebody has changed an
 // installation that is connected already.
 func (s *Service) install(ctx context.Context, user httpapi.User, actor authz.Actor, installationID int64, state string) (v View, err error) {
-	if err := mayManage(actor); err != nil {
+	if err := connection.MayManage(actor); err != nil {
 		return v, err
 	}
 	var o opened
@@ -258,7 +224,7 @@ func (s *Service) install(ctx context.Context, user httpapi.User, actor authz.Ac
 		return err
 	})
 	switch {
-	case isNotFound(err), errors.Is(err, secret.ErrUnreadable):
+	case connection.IsNotFound(err), errors.Is(err, secret.ErrUnreadable):
 		return v, errState
 	case err != nil:
 		return v, err
@@ -288,7 +254,7 @@ func (s *Service) install(ctx context.Context, user httpapi.User, actor authz.Ac
 			return err
 		}
 		if row.ID != o.ID || row.Version != o.Version {
-			return errConflict
+			return connection.ErrConflict
 		}
 		if !known {
 			now := time.Now()

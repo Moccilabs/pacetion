@@ -1,4 +1,4 @@
-import type { ArchivedItem, Label, Project, ProjectItem, ProjectMember, ProjectOverview, Status, User } from "../api/client";
+import type { ArchivedItem, Label, Project, ProjectItem, ProjectMember, ProjectOverview, References, Status, User } from "../api/client";
 import { answerCycles, type FakeCycle } from "./cycles";
 import { answerPages, type FakePage } from "./pages";
 import { type Answer, problem } from "./server";
@@ -51,7 +51,7 @@ export const label = (group: Label["group"], name: string, change: Partial<Label
   ...change,
 });
 
-export type State = { pages: Record<string, Page>; written: FakePage[]; workItems: FakeWorkItem[]; cycles: FakeCycle[]; views: FakeView[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
+export type State = { pages: Record<string, Page>; written: FakePage[]; references: References; workItems: FakeWorkItem[]; cycles: FakeCycle[]; views: FakeView[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
 type Change = Record<string, unknown> & { version: number };
 
 export const conflict = () => problem(409, "version_conflict", "Someone else changed it in the meantime.");
@@ -61,7 +61,7 @@ export const notFound = () => problem(404, "not_found", "Not found.");
 export function answerProjects(state: State, operation: string, url: URL, body: unknown): Answer | undefined {
   const [method, path = ""] = operation.split(" ");
   const [, area, ref, part, id, more] = path.split("/");
-  const written = answerPages(state, method!, path.split("/").slice(1), body);
+  const written = answerPages(state, method!, path.split("/").slice(1), body, url.searchParams);
   if (written) return written;
   if (area === "labels") return answerLabels(state, method!, ref, url, body);
   if (area === "work-items" || area === "documents" || area === "comments") {
@@ -202,9 +202,10 @@ function archive(state: State, url: URL): Answer {
   const items = state.workItems
     .filter((item) => item.archived && !state.projects.some((p) => p.id === item.project && p.archived))
     .map((item) => entry("work_item", item, item.code, item.title, item.updated_at, item.can_archive));
+  const pages = state.written.filter(({ id, archived }) => archived === id).map((one) => entry("page", one, one.project.identifier, one.title, one.edited_at, one.can_edit));
   const type = url.searchParams.get("type");
-  const shown = [...projects, ...items].filter((item) => !type || item.type === type).toSorted((a, b) => b.archived_at.localeCompare(a.archived_at));
-  return { body: { items: shown, project_total: projects.length, work_item_total: items.length } };
+  const shown = [...projects, ...items, ...pages].filter((item) => !type || item.type === type).toSorted((a, b) => b.archived_at.localeCompare(a.archived_at));
+  return { body: { items: shown, project_total: projects.length, work_item_total: items.length, page_total: pages.length } };
 }
 
 function create(state: State, { lead_id: leadId, ...fields }: Partial<Project> & { lead_id?: string }): Answer {

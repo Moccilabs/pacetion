@@ -67,10 +67,10 @@ const (
 // a notification of its own.
 const statusPause = 5 * time.Minute
 
-// Consumer fills the inboxes, and queues emails if the installation sends any. It can handle an
-// event again, and events in any order.
-func Consumer(members Members, projects Projects, items Involvement, sendsEmail bool) event.Consumer {
-	c := consumer{teller{members, projects, sendsEmail}, items}
+// Consumer fills the inboxes, and queues emails if the installation sends any, and direct messages
+// where Slack is connected. It can handle an event again, and events in any order.
+func Consumer(members Members, projects Projects, items Involvement, sendsEmail bool, slack SlackConnections) event.Consumer {
+	c := consumer{teller{members, projects, byEmail{sendsEmail}, bySlack{slack}}, items}
 	return event.Consumer{Name: "notify.inbox", Wants: wants, Only: only, Handle: c.handle}
 }
 
@@ -82,7 +82,7 @@ var only = map[event.Type][]string{event.WorkItemUpdated: {"assignee_id", "statu
 // out when something happens to them later.
 func wants(t event.Type, imported bool) bool {
 	switch t {
-	case event.WorkItemCreated, event.WorkItemUpdated, event.CommentCreated, event.CommentUpdated:
+	case event.WorkItemCreated, event.WorkItemUpdated, event.CommentCreated, event.CommentUpdated, event.PageMentioned:
 		return !imported
 	}
 	return false
@@ -95,7 +95,15 @@ type consumer struct {
 
 func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 	reasons := map[uuid.UUID][]string{} // of people who are meant themselves
-	news := ""                          // the reason of those who only follow
+	if e.Type == event.PageMentioned {
+		// Nobody follows a page, so only those who are mentioned hear of it.
+		for _, id := range ids(e.Changes["mentioned_ids"].New) {
+			reasons[id] = []string{mention}
+		}
+		delete(reasons, e.ActorID)
+		return c.tell(ctx, tx, notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, PageID: &e.SubjectID, EventID: e.ID, ActorID: actorOf(e)}, reasons)
+	}
+	news := "" // the reason of those who only follow
 	following := []uuid.UUID{e.ActorID}
 	var former []uuid.UUID
 	switch e.Type {
@@ -156,21 +164,25 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		}
 	}
 	delete(reasons, e.ActorID)
-	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: &e.SubjectID, EventID: e.ID}
-	if e.ActorID != uuid.Nil {
-		about.ActorID = &e.ActorID
-	}
+	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: &e.SubjectID, EventID: e.ID, ActorID: actorOf(e)}
 	if comments := ids(e.Changes["comment_id"].New); len(comments) > 0 {
 		about.CommentID = &comments[0]
 	}
 	return c.tell(ctx, tx, about, reasons)
 }
 
+func actorOf(e event.Event) *uuid.UUID {
+	if e.ActorID == uuid.Nil {
+		return nil
+	}
+	return &e.ActorID
+}
+
 // notice is what one notification is about.
 type notice struct {
 	WorkspaceID, ProjectID uuid.UUID
-	// One of them: only the reminder that a cycle ends is about no work item.
-	WorkItemID, CycleID *uuid.UUID
+	// One of them. Only the reminder that a cycle ends is about a cycle, and only a mention can be about a page.
+	WorkItemID, CycleID, PageID *uuid.UUID
 	// EventID is the event, or stands for something that nobody did. Nobody hears of it twice.
 	EventID            uuid.UUID
 	ActorID, CommentID *uuid.UUID
@@ -179,9 +191,9 @@ type notice struct {
 
 // teller adds notifications.
 type teller struct {
-	members    Members
-	projects   Projects
-	sendsEmail bool // whether the installation does
+	members      Members
+	projects     Projects
+	email, slack channel
 }
 
 // tell adds one notification for each of these people who may see the project now, and has not
@@ -201,6 +213,14 @@ func (t teller) tell(ctx context.Context, tx pgx.Tx, about notice, reasons map[u
 	if err != nil {
 		return err
 	}
+	toEmail, err := t.email.isOpen(ctx, tx, about.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	toSlack, err := t.slack.isOpen(ctx, tx, about.WorkspaceID)
+	if err != nil {
+		return err
+	}
 	var told []uuid.UUID
 	for _, id := range people {
 		role, ok := roles[id]
@@ -208,8 +228,11 @@ func (t teller) tell(ctx context.Context, tx pgx.Tx, about notice, reasons map[u
 			continue
 		}
 		wanted := settings[id].choose(reasons[id])
-		if !t.sendsEmail {
+		if !toEmail {
 			wanted.Email = ""
+		}
+		if !toSlack {
+			wanted.Slack = ""
 		}
 		if wanted == (delivery{}) {
 			continue
@@ -224,15 +247,23 @@ func (t teller) tell(ctx context.Context, tx pgx.Tx, about notice, reasons map[u
 		if err := q.LockInbox(ctx, store.LockInboxParams{WorkspaceID: about.WorkspaceID, UserID: id}); err != nil {
 			return err
 		}
-		changed, err := add(ctx, q, about, id, wanted)
+		notificationID, err := add(ctx, q, about, id, wanted)
 		if err != nil {
 			return err
 		}
-		if changed && wanted.InApp != "" {
+		if notificationID == uuid.Nil {
+			continue
+		}
+		if wanted.InApp != "" {
 			told = append(told, id)
 		}
-		if changed && wanted.Email != "" {
-			if err := queueEmail(ctx, tx, about.WorkspaceID, id); err != nil {
+		if wanted.Email != "" {
+			if err := t.email.queue(ctx, tx, about.WorkspaceID, id, notificationID); err != nil {
+				return err
+			}
+		}
+		if wanted.Slack != "" {
+			if err := t.slack.queue(ctx, tx, about.WorkspaceID, id, notificationID); err != nil {
 				return err
 			}
 		}
@@ -240,45 +271,55 @@ func (t teller) tell(ctx context.Context, tx pgx.Tx, about notice, reasons map[u
 	return event.AnnounceInboxChanged(ctx, tx, about.WorkspaceID, told...)
 }
 
-// add tells one person of something, and reports whether they have not known it yet.
-func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, wanted delivery) (bool, error) {
-	reason := cmp.Or(wanted.InApp, wanted.Email)
-	var emailReason *string
+// add tells one person of something, and returns the ID of the notification, or uuid.Nil if they have
+// known it already.
+func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, wanted delivery) (uuid.UUID, error) {
+	reason := cmp.Or(wanted.InApp, wanted.Email, wanted.Slack)
+	var emailReason, slackReason *string
 	if wanted.Email != "" {
 		emailReason = &wanted.Email
 	}
-	// One that also says something else, in the other channel, stands for its own event only.
-	if reason == status && (emailReason == nil || *emailReason == status) {
+	if wanted.Slack != "" {
+		slackReason = &wanted.Slack
+	}
+	// One that also says something else, in another channel, stands for its own event only.
+	if reason == status && isStatus(emailReason) && isStatus(slackReason) {
 		rows, err := q.LockStatusNotifications(ctx, store.LockStatusNotificationsParams{WorkspaceID: about.WorkspaceID, WorkItemID: *about.WorkItemID, UserID: userID, ActorID: about.ActorID})
 		if err != nil {
-			return false, err
+			return uuid.Nil, err
 		}
 		if slices.ContainsFunc(rows, func(n store.Notification) bool { return covers(n, about.EventID) }) {
-			return false, nil
+			return uuid.Nil, nil
 		}
 		for _, n := range rows {
-			if n.ReadAt == nil && n.DoneAt == nil && n.SnoozedUntil == nil && n.InApp == (wanted.InApp != "") && (n.EmailReason == nil || *n.EmailReason == status) && near(n, about.EventID) {
+			if n.ReadAt == nil && n.DoneAt == nil && n.SnoozedUntil == nil && n.InApp == (wanted.InApp != "") && isStatus(n.EmailReason) && isStatus(n.SlackReason) && near(n, about.EventID) {
 				if bytes.Compare(about.EventID[:], n.EventID[:]) < 0 {
 					n.EventID = about.EventID // the jobs of two events ran in the other order
 				} else {
 					n.LastEventID = about.EventID
 				}
-				return true, q.StretchNotification(ctx, store.StretchNotificationParams{
-					WorkspaceID: n.WorkspaceID, ID: n.ID, EventID: n.EventID, LastEventID: n.LastEventID, EmailReason: emailReason,
+				return n.ID, q.StretchNotification(ctx, store.StretchNotificationParams{
+					WorkspaceID: n.WorkspaceID, ID: n.ID, EventID: n.EventID, LastEventID: n.LastEventID, EmailReason: emailReason, SlackReason: slackReason,
 				})
 			}
 		}
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		return false, err
+		return uuid.Nil, err
 	}
 	added, err := q.CreateNotification(ctx, store.CreateNotificationParams{
-		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CycleID: about.CycleID, CommentID: about.CommentID, ActorID: about.ActorID,
-		Reason: reason, EventID: about.EventID, DueDate: about.DueDate, InApp: wanted.InApp != "", EmailReason: emailReason,
+		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CycleID: about.CycleID, PageID: about.PageID, CommentID: about.CommentID, ActorID: about.ActorID,
+		Reason: reason, EventID: about.EventID, DueDate: about.DueDate, InApp: wanted.InApp != "", EmailReason: emailReason, SlackReason: slackReason,
 	})
-	return added > 0, err
+	if err != nil || added == 0 {
+		return uuid.Nil, err
+	}
+	return id, nil
 }
+
+// isStatus reports whether a channel says that the status has changed, or nothing.
+func isStatus(reason *string) bool { return reason == nil || *reason == status }
 
 // covers reports whether a notification already stands for an event. The IDs of events grow with time.
 func covers(n store.Notification, eventID uuid.UUID) bool {

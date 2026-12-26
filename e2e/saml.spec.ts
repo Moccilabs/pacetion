@@ -1,7 +1,5 @@
-import { type AddressInfo, connect, type Server } from "node:net";
-import { createServer as createTLSServer } from "node:tls";
 import { expect, type Page, test as base } from "@playwright/test";
-import { capture, heading, password, sso, watch } from "./helpers";
+import { capture, heading, listenWithTLS, password, sso, watch } from "./helpers";
 import { certificate, IdentityProvider } from "./identity-provider";
 
 const app = "https://pacetion.example";
@@ -20,16 +18,8 @@ const test = base.extend<object, { idp: IdentityProvider }>({
   ],
   browser: [
     async ({ playwright, idp }, use) => {
-      // It puts https in front of the installation, like the proxy of a real one.
-      const [host, port] = sso("port", "app", "8080").split(":");
-      const proxy: Server = createTLSServer(certificate, (socket) => {
-        const upstream = connect(Number(port), host);
-        socket.pipe(upstream).pipe(socket);
-        socket.on("error", () => upstream.destroy());
-        upstream.on("error", () => socket.destroy());
-      });
-      await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
-      const rules = `MAP pacetion.example 127.0.0.1:${(proxy.address() as AddressInfo).port},MAP idp.example 127.0.0.1:${idp.port}`;
+      const proxy = await listenWithTLS(certificate, sso("port", "app", "8080"));
+      const rules = `MAP pacetion.example 127.0.0.1:${proxy.port},MAP idp.example 127.0.0.1:${idp.port}`;
       const browser = await playwright.chromium.launch({ args: [`--host-resolver-rules=${rules}`] });
       await use(browser);
       await browser.close();

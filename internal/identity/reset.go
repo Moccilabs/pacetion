@@ -213,7 +213,8 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) (ss
 		if err := recordNewPassword(ctx, tx, *taken.UserID, methodResetLink); err != nil {
 			return err
 		}
-		return deleteOtherSessions(ctx, tx, *taken.UserID, uuid.Nil, reasonNewPassword)
+		_, err = deleteOtherSessions(ctx, tx, *taken.UserID, uuid.Nil, *taken.UserID, reasonNewPassword)
+		return err
 	})
 	return ssoRequired, err
 }

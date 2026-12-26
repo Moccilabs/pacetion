@@ -6,8 +6,9 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(workspace_id)::uuid::text
 
 -- name: CreateNotification :execrows
 -- Nothing happens for an event that the person was already told about.
-INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, shown_at)
-VALUES (@id, @workspace_id, @user_id, @project_id, @work_item_id, @cycle_id, @comment_id, @actor_id, @reason, @event_id, @event_id, sqlc.narg(due_date)::date, @in_app, sqlc.narg(email_reason)::text, sqlc.narg(email_reason)::text IS NOT NULL, clock_timestamp())
+INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, page_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, slack_reason, slack_state, shown_at)
+VALUES (@id, @workspace_id, @user_id, @project_id, @work_item_id, @cycle_id, @page_id, @comment_id, @actor_id, @reason, @event_id, @event_id, sqlc.narg(due_date)::date, @in_app, sqlc.narg(email_reason)::text, sqlc.narg(email_reason)::text IS NOT NULL,
+    sqlc.narg(slack_reason)::text, CASE WHEN sqlc.narg(slack_reason)::text IS NOT NULL THEN 'waiting' END, clock_timestamp())
 ON CONFLICT ON CONSTRAINT notifications_user_event_key DO NOTHING;
 
 -- name: LockStatusNotifications :many
@@ -18,10 +19,13 @@ ORDER BY last_event_id DESC
 FOR UPDATE;
 
 -- name: StretchNotification :exec
--- Makes one notification stand for more changes of the status, and puts it on top. An email about
--- it says something new again.
+-- Makes one notification stand for more changes of the status, and puts it on top. An email or a
+-- direct message about it says something new again.
 UPDATE notifications SET event_id = @event_id, last_event_id = @last_event_id, shown_at = clock_timestamp(),
-    email_reason = COALESCE(sqlc.narg(email_reason)::text, email_reason), awaits_email = awaits_email OR sqlc.narg(email_reason)::text IS NOT NULL
+    email_reason = COALESCE(sqlc.narg(email_reason)::text, email_reason), awaits_email = awaits_email OR sqlc.narg(email_reason)::text IS NOT NULL,
+    slack_reason = COALESCE(sqlc.narg(slack_reason)::text, slack_reason),
+    slack_state = CASE WHEN sqlc.narg(slack_reason)::text IS NULL THEN slack_state ELSE 'waiting' END,
+    slack_job = CASE WHEN sqlc.narg(slack_reason)::text IS NULL THEN slack_job END
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: LockNotification :one
@@ -104,3 +108,21 @@ SELECT event_id FROM notifications WHERE workspace_id = @workspace_id AND reason
 -- name: ListKnownCycleReminders :many
 -- What was already said about when these cycles end.
 SELECT event_id FROM notifications WHERE workspace_id = @workspace_id AND cycle_id = ANY (sqlc.arg(cycles)::uuid[]);
+
+-- name: LockForSlack :one
+SELECT user_id, slack_reason::text AS slack_reason, slack_state::text AS slack_state, slack_job, (shown_at < now() - sqlc.arg(patience)::interval)::boolean AS is_late
+FROM notifications WHERE workspace_id = @workspace_id AND id = @id AND slack_state IS NOT NULL
+FOR UPDATE;
+
+-- name: SetSlackState :exec
+UPDATE notifications SET slack_state = sqlc.arg(state)::text, slack_job = sqlc.narg(job) WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: FinishSlack :exec
+-- Not for one that has become news again while the message went out: another job sends that.
+UPDATE notifications SET slack_state = sqlc.arg(state)::text, slack_job = NULL
+WHERE workspace_id = @workspace_id AND id = @id AND slack_state = 'sending' AND slack_job = sqlc.arg(job)::bigint;
+
+-- name: DropSlack :exec
+-- Also one that is going out: if that fails, it does not wait again, and if it arrives, nobody needs
+-- to know.
+UPDATE notifications SET slack_state = 'dropped', slack_job = NULL WHERE workspace_id = @workspace_id AND slack_state IN ('waiting', 'sending');

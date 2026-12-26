@@ -108,7 +108,9 @@ func (p *surroundings) index() {
 		p.statusNamed[key(name)] = id
 	}
 	for id, email := range p.emails {
-		p.personAt[key(email)] = id
+		if email != "" { // a closed account has none
+			p.personAt[key(email)] = id
+		}
 	}
 	for id, name := range p.names {
 		p.peopleCalled[key(name)] = append(p.peopleCalled[key(name)], id)

@@ -20,9 +20,11 @@ import (
 	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/identity/clerk"
 	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/integration/connection"
 	"github.com/Moccilabs/pacetion/internal/integration/github"
+	"github.com/Moccilabs/pacetion/internal/integration/slack"
 	"github.com/Moccilabs/pacetion/internal/notify"
 	"github.com/Moccilabs/pacetion/internal/planning"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
@@ -33,6 +35,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/live"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
+	"github.com/Moccilabs/pacetion/internal/platform/secret"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
@@ -59,9 +62,10 @@ const (
 )
 
 // consumers receive every event. Later modules add theirs here. sendsEmail is whether there is SMTP.
-func consumers(sendsEmail bool) []event.Consumer {
+func consumers(sendsEmail bool, connections *connection.Connections) []event.Consumer {
 	return []event.Consumer{
-		notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}, sendsEmail),
+		notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}, sendsEmail, slackConnections{connections}),
+		slack.Consumer(connections),
 	}
 }
 
@@ -73,8 +77,9 @@ type app struct {
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
 	live       *live.Hub
-	paid       paidParts     // nil without the code in ee/
-	demo       *demo.Service // nil unless this is a public demo
+	paid       paidParts      // nil without the code in ee/
+	demo       *demo.Service  // nil unless this is a public demo
+	cloud      *clerk.Service // nil unless this is the cloud
 	withWorker bool
 	softStop   time.Duration // shutdownTimeout, and less in tests
 
@@ -86,7 +91,9 @@ type app struct {
 	documents  *document.Service
 	pages      *content.Service
 	imports    *integration.Service
+	connected  *connection.Connections
 	github     *github.Service
+	slack      *slack.Service
 	inbox      *notify.Service
 	readmodel  *readmodel.Service
 	files      *storage.Store
@@ -118,19 +125,27 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.files, err = a.newStore(); err != nil {
 		return nil, err
 	}
+	if cfg.Cloud != nil {
+		a.cloud = clerk.New(clerk.Options{DB: a.db, Config: *cfg.Cloud, BaseURL: cfg.BaseURL, Jobs: func() *river.Client[pgx.Tx] { return a.jobs }, Log: log})
+	}
+	box, err := secret.NewBox(cfg.SecretKey)
+	if err != nil {
+		return nil, fmt.Errorf("derive the key for stored secrets: %w", err)
+	}
+	a.connected = connection.New(box)
 	links, resetLinks, inboxLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL), notify.NewLinks(signer, cfg.BaseURL)
 	if a.jobs, err = a.newJobClient(links, resetLinks, inboxLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
 	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{}, content.NewUpkeep(document.Texts{}))
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{}, content.NewUpkeep(a.jobs, document.Texts{}))
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
 	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep, readmodel.Directory{})
 	a.inbox = notify.New(a.db, notify.Parts{
 		Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Items: a.workItems, Involved: workitem.Directory{},
-		Links: inboxLinks, SendsEmail: cfg.SMTP != nil,
+		Links: inboxLinks, Slack: slackConnections{a.connected}, SendsEmail: cfg.SMTP != nil,
 	})
-	a.pages = content.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{})
+	a.pages = content.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
 	if a.documents, err = document.New(a.db, a.jobs, document.Parts{
 		Users: identity.Directory{}, Owners: map[string]document.Owner{"work_item": a.workItems}, Shared: map[string]document.Shared{content.Subject: a.pages},
 		Access: a.access, Collab: cfg.CollabURL, Secret: cfg.InternalSecret, Log: log,
@@ -147,11 +162,14 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
 		ProjectItems: a.readmodel, Files: a.files.Disk, Data: exportedData(a.files),
 	})
-	if a.github, err = a.newGitHub(signer); err != nil {
-		return nil, err
-	}
+	a.github, a.slack = a.newGitHub(signer, a.connected), a.newSlack(a.connected)
 	if cfg.Demo != nil {
 		if a.demo, err = a.newDemo(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if a.cloud != nil {
+		if err := a.checkCloud(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -170,6 +188,7 @@ func (a *app) newStore() (*storage.Store, error) {
 		Workspaces: workspace.Directory{}.IDs,
 		Owners: map[string]storage.Owner{
 			storage.Person: identity.NeededFiles, workspace.FileOwner: workspace.NeededFiles, workitem.FileOwner: workitem.NeededFiles,
+			content.Subject: content.NeededFiles,
 		},
 	}
 	if s3 := a.cfg.S3; s3 != nil {
@@ -185,7 +204,7 @@ func exportedData(files *storage.Store) *export.Registry {
 	for _, register := range []func(*export.Registry){
 		workspace.RegisterExport, project.RegisterExport, planning.RegisterExport, workitem.RegisterExport, document.RegisterExport, content.RegisterExport,
 		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport, notify.RegisterExport,
-		connection.RegisterExport, github.RegisterExport,
+		connection.RegisterExport, github.RegisterExport, slack.RegisterExport,
 	} {
 		register(r)
 	}
@@ -207,8 +226,12 @@ func (i importedItems) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor,
 	return i.service.Import(ctx, tx, actor, projectID, importID, created)
 }
 
-// passwordRule knows the provider that can be used instead of a password, which only ee/ has.
+// passwordRule knows the provider that can be used instead of a password. That is Clerk in the cloud,
+// and only ee/ has another one.
 func (a *app) passwordRule() *identity.PasswordRule {
+	if a.cloud != nil {
+		return identity.NewPasswordRule(workspace.Directory{}, a.cloud)
+	}
 	if a.paid == nil {
 		return identity.NewPasswordRule(workspace.Directory{}, nil)
 	}
@@ -240,7 +263,7 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 		inviteMailer, resetMailer, inboxMailer, paidMailer = sender, sender, sender, sender
 	}
 	if err := errors.Join(
-		event.AddWorkers(cfg.Workers, a.db, consumers(a.cfg.SMTP != nil)),
+		event.AddWorkers(cfg.Workers, a.db, consumers(a.cfg.SMTP != nil, a.connected)),
 		identity.AddJobs(cfg, a.db, a.passwordRule(), resetLinks, resetMailer),
 		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer, a.files),
 		a.files.AddJobs(cfg),
@@ -248,7 +271,8 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
 		webhook.AddJobs(cfg, a.db),
 		github.AddJobs(cfg, func() *github.Service { return a.github }),
-		notify.AddJobs(cfg, notifyJobs(a.db, inboxLinks, inboxMailer)),
+		slack.AddJobs(cfg, func() *slack.Service { return a.slack }),
+		notify.AddJobs(cfg, notifyJobs(a.db, inboxLinks, inboxMailer, slackMessages{slackConnections{a.connected}, func() *slack.Service { return a.slack }})),
 	); err != nil {
 		return nil, err
 	}
@@ -262,10 +286,18 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 			return nil, err
 		}
 	}
+	if a.cloud != nil {
+		if err := a.cloud.AddJobs(cfg, func() *identity.Service { return a.identity }); err != nil {
+			return nil, err
+		}
+	}
 	if a.withWorker {
-		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}}
+		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}, notify.SlackQueue: {MaxWorkers: 8}, slack.Queue: {MaxWorkers: 4}}
 		if a.cfg.Demo != nil {
 			cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
+		}
+		if a.cloud != nil {
+			cfg.Queues[clerk.Queue] = river.QueueConfig{MaxWorkers: clerk.QueueWorkers}
 		}
 	} else {
 		cfg.PeriodicJobs = nil
@@ -282,12 +314,18 @@ func (a *app) register(api huma.API) {
 	if a.demo != nil {
 		api = demo.Restrict(api)
 	}
+	if a.cloud != nil {
+		api = httpapi.Restrict(api, clerk.Operations, httpapi.NotFound())
+	}
 	authed := httpapi.RequireUser(api, cookie, a.identity.Authenticate)
 	a.registerInstance(api)
 	// Without the mode, these addresses do not exist. The description of the API has them anyway: it
 	// is made without a database, and says when they are there.
 	if a.demo != nil || a.db == nil {
 		a.demo.Register(api, authed, cookie, a.identity.Authenticate)
+	}
+	if a.cloud != nil || a.db == nil {
+		a.cloud.Register(api, cookie, a.identity)
 	}
 	a.identity.Register(api, authed, cookie)
 	a.workspaces.Register(api, authed)
@@ -298,7 +336,9 @@ func (a *app) register(api huma.API) {
 	a.documents.Register(members)
 	a.pages.Register(members)
 	a.imports.Register(members)
+	connection.Register(members, a.db, a.connected)
 	a.github.Register(api, members)
+	a.slack.Register(members)
 	a.inbox.Register(api, members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)
@@ -325,6 +365,12 @@ type instanceBody struct {
 	Features      []string `json:"features" nullable:"false" doc:"Optional features that are on. Clients ignore names they do not know."`
 	SetupRequired bool     `json:"setup_required" doc:"Whether the first account still has to be created."`
 	MaxFileBytes  int64    `json:"max_file_bytes" example:"52428800" doc:"The size of the largest file that people can attach."`
+	// Clerk is how the web app recognizes the cloud.
+	Clerk *clerkBody `json:"clerk,omitempty" doc:"Only in the cloud, where people sign up and sign in with Clerk."`
+}
+
+type clerkBody struct {
+	PublishableKey string `json:"publishable_key" doc:"Names the application at Clerk. It is not a secret."`
 }
 
 func (a *app) registerInstance(api huma.API) {
@@ -356,16 +402,25 @@ func (a *app) registerInstance(api huma.API) {
 			}
 			features = append(features, paid...)
 		}
-		return &instanceOutput{Body: instanceBody{
+		out := &instanceOutput{Body: instanceBody{
 			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired, MaxFileBytes: a.cfg.MaxFileBytes,
-		}}, nil
+		}}
+		if a.cloud != nil {
+			out.Body.SetupRequired = false // whoever comes first is nobody special
+			out.Body.Clerk = &clerkBody{PublishableKey: a.cfg.Cloud.PublishableKey}
+		}
+		return out, nil
 	})
 }
 
 func (a *app) handler() http.Handler {
+	policy := "" // no other server
+	if a.cloud != nil {
+		policy = clerk.ContentPolicy(*a.cfg.Cloud)
+	}
 	return httpapi.NewHandler(httpapi.Options{
 		BaseURL: a.cfg.BaseURL, Log: a.log, Healthy: a.db.Ping,
-		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Register: a.register,
+		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Policy: policy, Register: a.register,
 		Raw: map[string]http.Handler{
 			document.ConnectPath: httpapi.RequireSession(httpapi.NewSessionCookie(a.cfg.BaseURL), a.identity.Authenticate, a.documents.Connect(a.cfg.BaseURL)),
 		},
@@ -375,7 +430,7 @@ func (a *app) handler() http.Handler {
 // serve answers HTTP requests until ctx ends, then lets running requests and jobs finish.
 func (a *app) serve(ctx context.Context) error {
 	var token string
-	if a.demo == nil {
+	if a.demo == nil && a.cloud == nil {
 		var err error
 		if token, err = a.identity.IssueSetupToken(ctx); err != nil {
 			return err

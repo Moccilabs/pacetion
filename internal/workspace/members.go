@@ -20,6 +20,8 @@ var (
 		"Only an owner can add, change or remove an owner.")
 	errLastOwner = httpapi.NewProblem(http.StatusConflict, "last_owner",
 		"A workspace needs at least one owner. Make someone else an owner first.")
+	errClosedOwner = httpapi.NewProblem(http.StatusUnprocessableEntity, "account_closed",
+		"The account of this member is closed, so they cannot be an owner. Choose someone else.")
 	errMemberChanged = httpapi.NewProblem(http.StatusConflict, "version_conflict",
 		"Someone else changed this role in the meantime. Check it and try again.")
 )
@@ -86,6 +88,11 @@ func (s *Service) changeRole(ctx context.Context, actor authz.Actor, userID uuid
 		if member.Role == string(role) {
 			return nil
 		}
+		if role == authz.Owner {
+			if err := s.requireOpen(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
 		lost := lostRoles(actor.WorkspaceID, authz.Role(member.Role), role)
 		if slices.Contains(lost, string(joinLinkRole)) {
 			if err := s.endJoinLink(ctx, tx, q, actor); err != nil {
@@ -101,7 +108,7 @@ func (s *Service) changeRole(ctx context.Context, actor authz.Actor, userID uuid
 		if err := q.SetMemberRole(ctx, store.SetMemberRoleParams{WorkspaceID: actor.WorkspaceID, UserID: userID, Role: string(role)}); err != nil {
 			return err
 		}
-		if err := keepAnOwner(ctx, q, actor.WorkspaceID); err != nil {
+		if err := s.keepAnOwner(ctx, tx, q, actor.WorkspaceID); err != nil {
 			return err
 		}
 		return s.publishMember(ctx, tx, event.MemberRoleChanged, actor.WorkspaceID, actor.UserID, userID,
@@ -141,7 +148,7 @@ func (s *Service) removeMember(ctx context.Context, actor authz.Actor, userID uu
 		if err := q.DeleteMembership(ctx, store.DeleteMembershipParams{WorkspaceID: actor.WorkspaceID, UserID: userID}); err != nil {
 			return err
 		}
-		if err := keepAnOwner(ctx, q, actor.WorkspaceID); err != nil {
+		if err := s.keepAnOwner(ctx, tx, q, actor.WorkspaceID); err != nil {
 			return err
 		}
 		return s.publishMember(ctx, tx, event.MemberRemoved, actor.WorkspaceID, actor.UserID, userID,
@@ -214,10 +221,23 @@ func managedMember(ctx context.Context, q *store.Queries, actor authz.Actor, use
 	return member, requireToManage(actor, authz.Role(member.Role))
 }
 
-// keepAnOwner undoes a change that leaves the workspace without an owner.
-func keepAnOwner(ctx context.Context, q *store.Queries, workspaceID uuid.UUID) error {
-	owners, err := q.CountOwners(ctx, workspaceID)
-	if err == nil && owners == 0 {
+// requireOpen refuses an owner who can never sign in.
+func (s *Service) requireOpen(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	open, err := s.users.HasOpen(ctx, tx, []uuid.UUID{userID})
+	if err == nil && !open {
+		return errClosedOwner
+	}
+	return err
+}
+
+// keepAnOwner undoes a change that leaves the workspace without an owner who can sign in.
+func (s *Service) keepAnOwner(ctx context.Context, tx pgx.Tx, q *store.Queries, workspaceID uuid.UUID) error {
+	owners, err := q.ListOwners(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	open, err := s.users.HasOpen(ctx, tx, owners)
+	if err == nil && !open {
 		return errLastOwner
 	}
 	return err

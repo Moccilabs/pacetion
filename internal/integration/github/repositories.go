@@ -28,7 +28,7 @@ var (
 type Repository = store.ListRepositoriesRow
 
 func (s *Service) repositories(ctx context.Context, actor authz.Actor, after uuid.UUID, limit int) (rows []Repository, more bool, err error) {
-	if err := mayManage(actor); err != nil {
+	if err := connection.MayManage(actor); err != nil {
 		return nil, false, err
 	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
@@ -59,8 +59,8 @@ func repositoryByID(ctx context.Context, q *store.Queries, workspaceID, id uuid.
 func (s *Service) setProject(ctx context.Context, actor authz.Actor, id uuid.UUID, projectID *uuid.UUID, version int32) (row Repository, err error) {
 	err = s.change(ctx, actor, func(tx pgx.Tx) error {
 		if projectID != nil {
-			if _, err := s.Projects.Hold(ctx, tx, actor.WorkspaceID, *projectID); isNotFound(err) {
-				return invalid(errProject)
+			if _, err := s.Projects.Hold(ctx, tx, actor.WorkspaceID, *projectID); connection.IsNotFound(err) {
+				return connection.Invalid(errProject)
 			} else if err != nil {
 				return err
 			}
@@ -85,7 +85,7 @@ func (s *Service) setProject(ctx context.Context, actor authz.Actor, id uuid.UUI
 			if err != nil {
 				return err
 			}
-			conflict := *errConflict
+			conflict := *connection.ErrConflict
 			conflict.Current = toRepositoryBody(current)
 			return &conflict
 		}
@@ -99,7 +99,7 @@ func (s *Service) setProject(ctx context.Context, actor authz.Actor, id uuid.UUI
 		if err := s.events.Publish(ctx, tx, e); err != nil {
 			return err
 		}
-		if row, err = repositoryByID(ctx, q, actor.WorkspaceID, id); isNotFound(err) {
+		if row, err = repositoryByID(ctx, q, actor.WorkspaceID, id); connection.IsNotFound(err) {
 			// One that is no longer shared leaves the list together with its project.
 			row, err = Repository{ID: id, FullName: stored.FullName, DefaultBranch: stored.DefaultBranch, Version: stored.Version + 1}, nil
 		}
@@ -185,7 +185,7 @@ func (s *Service) complete(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID
 
 // statusChanges returns those of every project that has a repository.
 func (s *Service) statusChanges(ctx context.Context, actor authz.Actor) (all []StatusChanges, err error) {
-	if err := mayManage(actor); err != nil {
+	if err := connection.MayManage(actor); err != nil {
 		return nil, err
 	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
@@ -248,7 +248,7 @@ func (s *Service) setStatusChanges(ctx context.Context, actor authz.Actor, in st
 			return err
 		}
 		if saved.Version != in.Version {
-			conflict := *errConflict
+			conflict := *connection.ErrConflict
 			conflict.Current = toStatusChangesBody(saved)
 			return &conflict
 		}
@@ -297,7 +297,7 @@ func (s *Service) setStatusChanges(ctx context.Context, actor authz.Actor, in st
 			}
 		}
 		if len(problems) > 0 {
-			return invalid(problems...)
+			return connection.Invalid(problems...)
 		}
 		if len(changes) == 0 {
 			return nil
@@ -336,7 +336,7 @@ func (s *Service) sync(ctx context.Context, workspaceID, connectionID uuid.UUID)
 		o, err = s.open(ctx, tx, row)
 		return err
 	})
-	if isNotFound(err) || errors.Is(err, secret.ErrUnreadable) || err == nil && (o.ID != connectionID || o.ConnectedAt == nil) {
+	if connection.IsNotFound(err) || errors.Is(err, secret.ErrUnreadable) || err == nil && (o.ID != connectionID || o.ConnectedAt == nil) {
 		return nil // disconnected meanwhile, or the page says that it has to be connected again
 	}
 	if err != nil {
@@ -349,7 +349,7 @@ func (s *Service) sync(ctx context.Context, workspaceID, connectionID uuid.UUID)
 	}
 	return s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) error {
 		row, err := s.Connections.Lock(ctx, tx, workspaceID, provider)
-		if isNotFound(err) {
+		if connection.IsNotFound(err) {
 			return nil
 		}
 		if err != nil {
