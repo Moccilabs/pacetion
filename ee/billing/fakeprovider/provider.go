@@ -296,6 +296,12 @@ func (p *Provider) api() http.Handler {
 			hangs := p.hangs
 			p.mu.Unlock()
 			if hangs != nil {
+				// The server only notices that a client is gone once the body has been read.
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
 				select {
 				case <-hangs:
 				case <-r.Context().Done():

@@ -873,13 +873,15 @@ func TestProviderHangs(t *testing.T) {
 	p := startPaying(t)
 	p.startWorker(t, nil)
 	p.subscribe(t, "pro")
-	resume := p.pay.Hang()
+	resume := sync.OnceFunc(p.pay.Hang())
+	t.Cleanup(resume)
 	many := int(p.app.pool.Config().MaxConns) * 3
 	answers := make(chan response, many)
 	for range many {
 		go func() { answers <- p.rafi.post(billingPath+"/checkout", object{"plan": "business"}) }()
 	}
-	const held = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'"
+	// One asks the provider, and one waits for the first to let go of the subscription. The others hold no connection.
+	const held = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND (state = 'idle in transaction' OR wait_event_type = 'Lock')"
 	p.waitUntil(t, held, 2)
 	for n := range 10 {
 		began := time.Now()
