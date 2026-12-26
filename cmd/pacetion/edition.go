@@ -16,6 +16,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/export"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
+	"github.com/Moccilabs/pacetion/internal/platform/quota"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
 
@@ -33,6 +34,8 @@ var (
 	// them too, because all editions share one schema, but never fills them.
 	exportPaidData = func(r *export.Registry) {
 		r.LeaveOut("audit_entries", "the audit log, which only the paid edition keeps and exports")
+		r.LeaveOut("cloud_customers", "Only for workspaces in the cloud: which customer of the payment provider they are.")
+		r.LeaveOut("cloud_subscriptions", "Only for workspaces in the cloud: which plan they have. Invoices and the payment method are at the payment provider.")
 	}
 	// paidCrossOrigin is the path where identity providers of other sites send people back to.
 	paidCrossOrigin string
@@ -46,12 +49,13 @@ type paidDeps struct {
 	// jobs is nil until the app is complete.
 	jobs     func() *river.Client[pgx.Tx]
 	runsJobs bool // in this process
+	limits   *quota.Limits
 }
 
 // paidParts is what the code in ee/ adds to the app.
 type paidParts interface {
-	// Source knows which paid features are allowed.
-	entitlement.Source
+	// Entitlements says which paid features are allowed, and in the cloud how much of everything.
+	Entitlements() *entitlement.Service
 	// Features lists what of this is on in this installation, for GET /instance.
 	Features(ctx context.Context) ([]string, error)
 	// HasLicense tells whether somebody has installed a license key, whatever it is worth now.
@@ -63,6 +67,8 @@ type paidParts interface {
 	Register(paidRoutes)
 	// AddJobs adds background jobs. mailer is nil when the installation sends no email.
 	AddJobs(cfg *river.Config, baseURL *url.URL, mailer emailSender) error
+	// Queues are those of its jobs, next to the default one.
+	Queues() map[string]river.QueueConfig
 }
 
 // paidRoutes is where the code in ee/ adds its operations: for everyone, for signed-in users, and

@@ -4,9 +4,9 @@
 # keys. A second installation, whose project name ends in -seller, sells licenses, and a third
 # one, -sso, has an https address and signs people in with a fake identity provider. A fourth
 # one, -demo, is a public demo on the next port. A fifth one, -cloud, is in cloud mode with a
-# fake Clerk. Extra arguments go to Playwright. It deletes the volumes of all five projects, so
-# it ignores COMPOSE_PROJECT_NAME: use E2E_PROJECT, E2E_IMAGE and E2E_PORT. Every installation
-# has a fake GitHub and a fake Slack, which only the first one uses.
+# fake Clerk and a fake payment provider. Extra arguments go to Playwright. It deletes the volumes
+# of all five projects, so it ignores COMPOSE_PROJECT_NAME: use E2E_PROJECT, E2E_IMAGE and E2E_PORT.
+# Every installation has a fake GitHub and a fake Slack, which only the first one uses.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -68,11 +68,12 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=idp.example -addext subjectAltName=DNS:idp.example,DNS:pacetion.example \
   -keyout "$E2E_CERTIFICATES/sso.key" -out "$E2E_CERTIFICATES/sso.pem" 2>/dev/null
 
-# The same for the installation in cloud mode and for Clerk.
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=cloud.example -addext subjectAltName=DNS:cloud.example,DNS:clerk.cloud.example \
+# The same for the installation in cloud mode, for Clerk and for the payment provider.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=cloud.example -addext subjectAltName=DNS:cloud.example,DNS:clerk.cloud.example,DNS:payments.cloud.example \
   -keyout "$E2E_CERTIFICATES/cloud.key" -out "$E2E_CERTIFICATES/cloud.pem" 2>/dev/null
 chmod 755 "$E2E_TOOLS"
 CGO_ENABLED=0 go build -o "$E2E_TOOLS/" ./cmd/fake-clerk ./cmd/fake-github ./cmd/fake-slack ./cmd/log-outgoing
+CGO_ENABLED=0 go build -tags devkeys -o "$E2E_TOOLS/" ./ee/billing/fake-payments
 
 remove_all || true
 docker compose build --build-arg GO_TAGS="ee devkeys"

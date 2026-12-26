@@ -32,11 +32,20 @@ var Operations = map[string]bool{
 	"connect-saml":        false,
 	"probe-paid-settings": false, // only in builds for tests
 
-	// It needs a license, and nobody here can have one.
-	"list-audit-log":        false,
-	"list-audit-log-people": false,
-	"export-audit-log":      false,
-	"probe-paid-feature":    false, // only in builds for tests
+	"probe-paid-feature": false, // only in builds for tests
+
+	// Only with plans. The plan of a workspace says whether it has the audit log.
+	"list-audit-log":         true,
+	"list-audit-log-people":  true,
+	"export-audit-log":       true,
+	"get-billing":            true,
+	"open-checkout":          true,
+	"cancel-checkout":        true,
+	"open-payment-page":      true,
+	"list-invoices":          true,
+	"download-invoice":       true,
+	"download-invoices":      true,
+	"receive-billing-report": true,
 
 	// A demo is an installation of its own.
 	"open-demo": false,

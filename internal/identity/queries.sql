@@ -303,3 +303,6 @@ SELECT (EXISTS (SELECT FROM users u WHERE u.password_hash <> '' OR u.is_instance
 
 -- name: HasIdentity :one
 SELECT EXISTS (SELECT FROM external_identities WHERE issuer = @issuer AND subject = @subject);
+
+-- name: CountOpenAccounts :one
+SELECT count(*) FROM users WHERE id = ANY(@ids::uuid[]) AND closed_at IS NULL;

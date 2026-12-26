@@ -67,6 +67,11 @@ func (Directory) Owners(ctx context.Context, tx pgx.Tx, createdBefore time.Time)
 	return store.New(tx).ListOwnerIDs(ctx, createdBefore)
 }
 
+// OwnersOf returns everyone who owns one workspace.
+func (Directory) OwnersOf(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	return store.New(tx).ListOwners(ctx, workspaceID)
+}
+
 // IDs returns all workspaces, also archived ones, which can come back. It works outside of them.
 func (Directory) IDs(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 	return store.New(tx).ListWorkspaceIDs(ctx)

@@ -192,6 +192,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the plan of a workspace
+         * @description For owners, and only in the cloud: other installations answer 404. What it has, what it uses, and what else there is.
+         */
+        get: operations["get-billing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/billing/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose another plan
+         * @description For owners, and only in the cloud: other installations answer 404. Answers with a page of the payment provider. The plan changes when the provider has reported that it is paid. 409 with the code `plan_current` means that the workspace has it already, and 503 with `billing_unavailable` that the provider does not answer.
+         */
+        post: operations["open-checkout"];
+        /**
+         * Stop waiting for a payment
+         * @description For owners, and only in the cloud: other installations answer 404. For people who come back without having paid. If they did pay, they have the plan afterwards.
+         */
+        delete: operations["cancel-checkout"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/billing/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List invoices
+         * @description For owners, and only in the cloud: other installations answer 404. They come from the payment provider, the latest first.
+         */
+        get: operations["list-invoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/billing/invoices/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download all invoices
+         * @description For owners, and only in the cloud: other installations answer 404. A ZIP file with the PDF files, at most the latest 1000.
+         */
+        get: operations["download-invoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/billing/invoices/{invoice}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an invoice
+         * @description For owners, and only in the cloud: other installations answer 404. The PDF file that the payment provider has made.
+         */
+        get: operations["download-invoice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/billing/portal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the payment method
+         * @description For owners, and only in the cloud: other installations answer 404. Answers with a page of the payment provider, which keeps cards and addresses. Pacetion never sees them.
+         */
+        post: operations["open-payment-page"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -230,7 +354,7 @@ export interface components {
              */
             ended_at?: string;
             /**
-             * @description ended: everything here goes on as before.
+             * @description ended: everything here goes on as before. In the cloud this is about the plan of the workspace.
              * @enum {string}
              */
             state: "active" | "ended";
@@ -274,6 +398,110 @@ export interface components {
             /** @example person */
             type: string;
         };
+        BillingBody: {
+            /** @description Whether there is a payment provider. */
+            can_pay: boolean;
+            /**
+             * Format: date-time
+             * @description When the workspace gets the free plan, unless somebody pays before that.
+             */
+            ends_at?: string;
+            /** @description Missing before the first payment. */
+            payment?: components["schemas"]["BillingPaymentBody"];
+            /** @description What the workspace has now. It may be a plan that is no longer in plans. */
+            plan: components["schemas"]["BillingPlanBody"];
+            /** @description All plans that people can choose. */
+            plans: components["schemas"]["BillingPlanBody"][];
+            /**
+             * Format: date-time
+             * @description The next payment.
+             */
+            renews_at?: string;
+            /**
+             * @description past_due: the last payment failed. The workspace keeps its plan until ends_at, and has the free one when that is missing. cancelled: it goes on until ends_at. ended: a subscription is over, and the workspace has the free plan.
+             * @enum {string}
+             */
+            state: "free" | "trialing" | "active" | "cancelled" | "past_due" | "ended";
+            /** Format: date-time */
+            trial_ends_at?: string;
+            usage: components["schemas"]["BillingUsageBody"][];
+            /** @description The plan that somebody went to the payment provider for. Missing as soon as it is paid. */
+            waiting?: components["schemas"]["BillingWaitingBody"];
+        };
+        BillingCardBody: {
+            /** @example Visa */
+            brand: string;
+            /** @example 08/28 */
+            expires?: string;
+            /** @example 4242 */
+            last4: string;
+        };
+        BillingLimitBody: {
+            /** @enum {string} */
+            kind: "seats" | "projects" | "storage";
+            /**
+             * Format: int64
+             * @description In bytes for storage.
+             */
+            max: number;
+        };
+        BillingPaymentBody: {
+            billing_email?: string;
+            card?: components["schemas"]["BillingCardBody"];
+        };
+        BillingPlanBody: {
+            /** @enum {string} */
+            billed: "monthly" | "yearly";
+            /** @example USD */
+            currency: string;
+            description?: string;
+            /** @description Clients ignore names that they do not know. */
+            features: string[];
+            /** @example pro */
+            id: string;
+            /** @description Kinds that are missing are unlimited. */
+            limits: components["schemas"]["BillingLimitBody"][];
+            /** @example Pro */
+            name: string;
+            popular: boolean;
+            /**
+             * Format: int64
+             * @description For one seat and one month, in the smallest unit of the currency.
+             * @example 800
+             */
+            price: number;
+            /**
+             * Format: int64
+             * @description How long the first subscription of a workspace is free, or 0.
+             */
+            trial_days: number;
+        };
+        BillingUsageBody: {
+            /**
+             * @description seats: members who are not guests, and open invites. projects: those that are not archived.
+             * @enum {string}
+             */
+            kind: "seats" | "projects" | "storage";
+            /**
+             * Format: int64
+             * @description Missing when the plan has no limit.
+             */
+            max?: number;
+            /**
+             * Format: int64
+             * @description In bytes for storage. It can be more than the limit after a change to a smaller plan.
+             */
+            used: number;
+        };
+        BillingWaitingBody: {
+            /**
+             * @description The ID of the plan.
+             * @example pro
+             */
+            plan: string;
+            /** Format: date-time */
+            since: string;
+        };
         ChangeBody: {
             /** @description An attribute with an ID that never moves to another person. Without it, the identity provider has to send a NameID in the format persistent. */
             id_attribute?: string;
@@ -303,6 +531,31 @@ export interface components {
             /** @example body.email */
             location: string;
             message: string;
+        };
+        InvoiceBody: {
+            /**
+             * Format: int64
+             * @description In the smallest unit of the currency.
+             */
+            amount: number;
+            /** Format: date-time */
+            created_at: string;
+            /** @example USD */
+            currency: string;
+            description: string;
+            id: string;
+            /** @example INV-2026-09 */
+            number: string;
+            /**
+             * @description paid, open, refunded or void. Clients show other names as they are.
+             * @example paid
+             */
+            status: string;
+        };
+        InvoicesOutputBody: {
+            items: components["schemas"]["InvoiceBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
         };
         LicenseBody: {
             /**
@@ -355,6 +608,36 @@ export interface components {
              */
             version: number;
         };
+        OpenCheckoutBody: {
+            /**
+             * @description The ID of the plan. The free one opens the page that ends the subscription.
+             * @example pro
+             */
+            plan: string;
+        };
+        PaymentPageBody: {
+            /** @description A page of the payment provider. It works for a short time, and only for this workspace. */
+            url: string;
+        };
+        PlanLimit: {
+            /** @enum {string} */
+            kind: "seats" | "projects" | "storage";
+            /**
+             * Format: int64
+             * @description In bytes for storage.
+             */
+            max: number;
+            /**
+             * @description The name of the plan.
+             * @example Free
+             */
+            plan: string;
+            /**
+             * Format: int64
+             * @description What the workspace has. It can be more than the limit when the plan was a larger one before.
+             */
+            used: number;
+        };
         Problem: {
             /**
              * @description What went wrong, for programs. Codes never change.
@@ -367,6 +650,8 @@ export interface components {
             detail?: string;
             /** @description The fields that failed validation, or the things in a list that the problem is about. */
             errors?: components["schemas"]["FieldProblem"][];
+            /** @description With plan_limit: the limit that is reached. */
+            limit?: components["schemas"]["PlanLimit"];
             /** @description Find the request in the server log with this ID. */
             request_id?: string;
             /**
@@ -1133,6 +1418,418 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "open-checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenCheckoutBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentPageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "cancel-checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-invoices": {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the page before. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicesOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "download-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "download-invoice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the invoice. */
+                invoice: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "open-payment-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentPageBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

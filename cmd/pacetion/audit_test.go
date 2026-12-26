@@ -269,7 +269,8 @@ func TestAuditLogHasEveryKind(t *testing.T) {
 		"Maya | account.session_ended | Maya | reason: <nil> > signed_out; count: <nil> > 1")
 
 	for name, kind := range event.Kinds() {
-		if kind.Audited && !seen[name] && !slices.Contains(onlyInCloud, name) {
+		// TestPaidFeaturesOfPlans causes billing.changed, which needs plans.
+		if kind.Audited && !seen[name] && !slices.Contains(onlyInCloud, name) && name != string(event.BillingChanged) {
 			t.Errorf("this test does not cause %s", name)
 		}
 		if !kind.Audited && seen[name] {

@@ -203,6 +203,7 @@ var audience = map[string]authz.Permission{
 	"join_link":   authz.MemberManage,
 	"export":      authz.WorkspaceExport,
 	"integration": authz.WorkspaceManage,
+	"billing":     authz.BillingManage,
 }
 
 func maySee(actor authz.Actor, signal event.Signal) bool {

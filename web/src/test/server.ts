@@ -24,7 +24,7 @@ export const rafi: User = {
   has_password: true,
 };
 export const permissions = {
-  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "audit_log.view", "billing.manage", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
   admin: ["workspace.view", "workspace.manage", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage"],
   member: ["workspace.view", "project.create", "member.view"],
   guest: ["workspace.view"],

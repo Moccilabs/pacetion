@@ -15,6 +15,7 @@ export type Permission =
   | "workspace.delete"
   | "workspace.export"
   | "audit_log.view"
+  | "billing.manage"
   | "project.create"
   | "project.manage"
   | "label.manage"

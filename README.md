@@ -339,6 +339,7 @@ The background jobs delete demos one after the other, so visitors do not notice 
 | `PACETION_S3_REGION` | app, worker | Optional, default `us-east-1` |
 | `PACETION_ALLOWED_PRIVATE_ADDRESSES` | app, worker | Optional: addresses in your own network that Pacetion may load the metadata of an identity provider from, for example `10.0.0.5,192.168.1.0/24` |
 | `PACETION_CLERK_PUBLISHABLE_KEY`, `PACETION_CLERK_SECRET_KEY`, `PACETION_CLERK_WEBHOOK_SECRET` | app, worker | Only for offering Pacetion as a service, where [Clerk signs people in](docs/cloud.md). Without them, Pacetion never contacts Clerk |
+| `PACETION_CLOUD_PLANS_FILE`, `PACETION_BILLING_…` | app, worker | Only for the cloud, too: [plans and payments](docs/cloud.md#plans-and-payments). An installation of your own has no limits |
 | `PACETION_DEMO` | app, worker | Optional, default `false`: `true` makes this installation a [public demo](#public-demo) |
 | `PACETION_DEMO_PER_ADDRESS`, `PACETION_DEMO_MAX_ACTIVE` | app | Optional, default 10 and 300: how many demos one address can open within an hour, and how many there are at once |
 | `PACETION_TRUSTED_PROXIES` | app | Optional: the addresses of the reverse proxy in front of a public demo, for example `172.16.0.0/12`. Only they are believed when they say who the visitor is |
@@ -358,6 +359,7 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion restore <file>` | Puts a backup into an empty installation. `-replace` gives up what is in the installation now. `-accept-other-key` continues with another `PACETION_SECRET_KEY` |
 | `pacetion reset-password <email>` | Prints a link with which this user can choose a new password. It works once, for 1 hour. Use it when someone forgot their password and the installation sends no email |
 | `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
+| `pacetion cloud stats` | Counts who pays and who stays, in [cloud mode](docs/cloud.md#numbers) |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
 | `pacetion active-members` | Prints how many members were active last week, for each workspace and in total. `-week 2026-12-14` takes the week with this day. Someone is active who created, changed or commented on a work item. Guests are left out |
 | `pacetion unread-notifications` | Prints how many notifications in the inbox, reminders included, were still unread after 7 days, for each workspace and in total. It counts what came between 180 and 7 days ago, without those that somebody only gets by email, and without what nobody can open: notifications of archived projects, and of projects that the member may not see any more |
@@ -388,7 +390,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except those of the five commands below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk. A fake GitHub sends webhooks, and a fake Slack takes messages. Needs `openssl` |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk and a fake payment provider. A fake GitHub sends webhooks, and a fake Slack takes messages. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
@@ -410,12 +412,13 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 | `cmd/pacetion` | Commands, and the wiring between modules |
 | `cmd/loadtest` | The people of the [load test](#load-test) |
 | `cmd/fake-github`, `cmd/fake-slack` | Act as GitHub and Slack in `make e2e` |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), limits of plans (`quota`), HTTP, email, requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/identity/clerk` | [Cloud mode](docs/cloud.md): proofs and reports of Clerk, what is turned off. `cmd/fake-clerk` takes the place of Clerk in the tests |
 | `internal/integration` | Import, export and connections with other services: `connection` keeps them and their secrets, `github` and `slack` use it |
 | `internal/demo` | The [public demo](#public-demo): examples, limits, what is turned off, deletion |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
+| `ee/cloud` | [Plans and payments](docs/cloud.md#plans-and-payments) of the cloud. `ee/billing/fake-payments` acts as the payment provider in `make e2e` |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |
 | `packages/editor-schema` | The blocks that a formatted text can have, for the server, `collab` and the web app |

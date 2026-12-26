@@ -621,7 +621,7 @@ func TestEveryOperationIsDecidedForTheDemo(t *testing.T) {
 	}
 	for name := range demo.Operations {
 		// Only the build with everything knows every name, and this one only where licenses are sold.
-		if _, exists := all[name]; !exists && newPaidParts != nil && !strings.HasPrefix(name, "probe-paid-") && name != "receive-payment-report" {
+		if _, exists := all[name]; !exists && newPaidParts != nil && !strings.HasPrefix(name, "probe-paid-") && name != "receive-payment-report" && name != "receive-billing-report" {
 			t.Errorf("internal/demo/operations.go decides about the operation %q, which does not exist (any more)", name)
 		}
 	}

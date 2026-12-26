@@ -35,6 +35,15 @@ type Problem struct {
 	RequestID string         `json:"request_id,omitempty" doc:"Find the request in the server log with this ID."`
 	Errors    []FieldProblem `json:"errors,omitempty" nullable:"false" doc:"The fields that failed validation, or the things in a list that the problem is about."`
 	Current   any            `json:"current,omitempty" doc:"With 409, for some operations: what is stored now, in the form that the operation answers with."`
+	Limit     *PlanLimit     `json:"limit,omitempty" doc:"With plan_limit: the limit that is reached."`
+}
+
+// PlanLimit is a limit of the plan of a workspace, see platform/quota.
+type PlanLimit struct {
+	Kind string `json:"kind" enum:"seats,projects,storage"`
+	Plan string `json:"plan" example:"Free" doc:"The name of the plan."`
+	Max  int64  `json:"max" doc:"In bytes for storage."`
+	Used int64  `json:"used" doc:"What the workspace has. It can be more than the limit when the plan was a larger one before."`
 }
 
 // FieldProblem describes one invalid input. It never repeats the value, which could be a password.

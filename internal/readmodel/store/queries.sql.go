@@ -1080,6 +1080,26 @@ func (q *Queries) GroupWorkItems(ctx context.Context, arg GroupWorkItemsParams) 
 	return items, nil
 }
 
+const hasActivity = `-- name: HasActivity :one
+SELECT EXISTS (SELECT FROM events
+WHERE workspace_id = $1 AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
+  AND subject_type = 'work_item' AND actor_id IS NOT NULL)
+`
+
+type HasActivityParams struct {
+	WorkspaceID uuid.UUID
+	Since       time.Time
+	Until       time.Time
+}
+
+// What counts is the same as in ListActiveUsers.
+func (q *Queries) HasActivity(ctx context.Context, arg HasActivityParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActivity, arg.WorkspaceID, arg.Since, arg.Until)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listActiveCycleIDs = `-- name: ListActiveCycleIDs :many
 SELECT id FROM cycles
 WHERE workspace_id = $1 AND project_id = $2 AND completed_at IS NULL AND starts_on <= $3::date
@@ -4433,6 +4453,36 @@ func (q *Queries) ListWorkloadPeople(ctx context.Context, arg ListWorkloadPeople
 	for rows.Next() {
 		var i ListWorkloadPeopleRow
 		if err := rows.Scan(&i.Category, &i.UserID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkspacesCreatedBefore = `-- name: ListWorkspacesCreatedBefore :many
+SELECT id, created_at FROM workspaces WHERE created_at < $1::timestamptz ORDER BY created_at
+`
+
+type ListWorkspacesCreatedBeforeRow struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+}
+
+// Works outside of workspaces. Deleted ones are in it until they are purged.
+func (q *Queries) ListWorkspacesCreatedBefore(ctx context.Context, until time.Time) ([]ListWorkspacesCreatedBeforeRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspacesCreatedBefore, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkspacesCreatedBeforeRow
+	for rows.Next() {
+		var i ListWorkspacesCreatedBeforeRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

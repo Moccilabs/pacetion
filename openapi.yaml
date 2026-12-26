@@ -3580,6 +3580,34 @@ components:
       required:
         - items
       type: object
+    PlanLimit:
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+            - seats
+            - projects
+            - storage
+          type: string
+        max:
+          description: In bytes for storage.
+          format: int64
+          type: integer
+        plan:
+          description: The name of the plan.
+          examples:
+            - Free
+          type: string
+        used:
+          description: What the workspace has. It can be more than the limit when the plan was a larger one before.
+          format: int64
+          type: integer
+      required:
+        - kind
+        - plan
+        - max
+        - used
+      type: object
     PreviewItemBody:
       additionalProperties: false
       properties:
@@ -3636,6 +3664,9 @@ components:
           items:
             $ref: "#/components/schemas/FieldProblem"
           type: array
+        limit:
+          $ref: "#/components/schemas/PlanLimit"
+          description: "With plan_limit: the limit that is reached."
         request_id:
           description: Find the request in the server log with this ID.
           type: string

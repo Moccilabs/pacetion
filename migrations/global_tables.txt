@@ -20,6 +20,7 @@ workspaces
 memberships
 demos
 integration_addresses
+cloud_customers
 
 # run the system
 instance_events
@@ -32,6 +33,7 @@ saml_used_assertions
 audit_recording
 audit_failures
 webhook_deliveries
+cloud_report_problems
 schema_info
 goose_db_version
 river_job

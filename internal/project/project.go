@@ -19,6 +19,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/quota"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/project/store"
 )
@@ -89,11 +90,15 @@ type Service struct {
 	cycles  Cycles
 	imports Imports
 	pages   Pages
+	limits  *quota.Limits
 }
 
 // New returns the service.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items, cycles Cycles, imports Imports, pages Pages) *Service {
-	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items, cycles: cycles, imports: imports, pages: pages}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items, cycles Cycles, imports Imports, pages Pages, limits *quota.Limits) *Service {
+	limits.Count(quota.Projects, func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) (int64, error) {
+		return store.New(tx).CountProjects(ctx, workspaceID)
+	})
+	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items, cycles: cycles, imports: imports, pages: pages, limits: limits}
 }
 
 // Visibility says who sees a project besides the people in it, owners and admins.

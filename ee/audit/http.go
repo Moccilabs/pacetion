@@ -66,7 +66,7 @@ type auditLogBody struct {
 }
 
 type auditLicenseBody struct {
-	State   entitlement.State `json:"state" enum:"active,ended" doc:"ended: everything here goes on as before."`
+	State   entitlement.State `json:"state" enum:"active,ended" doc:"ended: everything here goes on as before. In the cloud this is about the plan of the workspace."`
 	EndedAt *time.Time        `json:"ended_at,omitempty" doc:"Missing if the license is valid, but has no audit log."`
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
+	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/readmodel/store"
 )
 
@@ -133,4 +134,42 @@ func membersAt(ctx context.Context, q *store.Queries, workspaceID uuid.UUID, at 
 		}
 	}
 	return members, nil
+}
+
+// Team is a workspace that is old enough to say whether it was used in its fourth week.
+type Team struct {
+	CreatedAt time.Time
+	Active    bool
+}
+
+// fourthWeek begins 21 days after a workspace was created.
+const (
+	fourthWeek    = 3 * 7 * 24 * time.Hour
+	fourthWeekEnd = 4 * 7 * 24 * time.Hour
+)
+
+// FourthWeek returns all workspaces whose fourth week is over, the oldest first, and whether anybody
+// created or changed a work item, its description or a comment in it. Workspaces that were deleted
+// count, too, until they are purged.
+func (Directory) FourthWeek(ctx context.Context, db *tenancy.DB) ([]Team, error) {
+	var rows []store.ListWorkspacesCreatedBeforeRow
+	if err := db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
+		rows, err = store.New(tx).ListWorkspacesCreatedBefore(ctx, time.Now().Add(-fourthWeekEnd))
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	teams := make([]Team, len(rows))
+	for n, row := range rows {
+		teams[n].CreatedAt = row.CreatedAt
+		if err := db.InWorkspace(ctx, row.ID, func(tx pgx.Tx) (err error) {
+			teams[n].Active, err = store.New(tx).HasActivity(ctx, store.HasActivityParams{
+				WorkspaceID: row.ID, Since: row.CreatedAt.Add(fourthWeek), Until: row.CreatedAt.Add(fourthWeekEnd),
+			})
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return teams, nil
 }

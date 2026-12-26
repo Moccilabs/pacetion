@@ -94,7 +94,7 @@ func (s *Service) State(ctx context.Context, _ uuid.UUID, feature entitlement.Fe
 }
 
 // Ended returns when the license ended, or nil if there is none or it is valid.
-func (s *Service) Ended(ctx context.Context) (*time.Time, error) {
+func (s *Service) Ended(ctx context.Context, _ uuid.UUID) (*time.Time, error) {
 	i, err := s.current(ctx)
 	if err != nil || i.state() != entitlement.Ended {
 		return nil, err

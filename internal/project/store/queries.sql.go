@@ -116,6 +116,18 @@ func (q *Queries) ClearLead(ctx context.Context, arg ClearLeadParams) ([]uuid.UU
 	return items, nil
 }
 
+const countProjects = `-- name: CountProjects :one
+SELECT count(*) FROM projects WHERE workspace_id = $1 AND archived_at IS NULL
+`
+
+// Archived ones take no place in a plan.
+func (q *Queries) CountProjects(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjects, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createLabel = `-- name: CreateLabel :one
 INSERT INTO labels (id, workspace_id, label_group, name, description, color)
 VALUES ($1, $2, $3, $4, $5, $6)

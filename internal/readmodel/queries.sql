@@ -1219,3 +1219,13 @@ LEFT JOIN users u ON u.id = n.actor_id
 LEFT JOIN project_statuses s ON n.type = 'work_item.updated' AND s.workspace_id = @workspace_id AND s.id = (n.changes -> 'status_id' ->> 'new')::uuid
 ORDER BY n.created_at DESC, n.id DESC
 LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListWorkspacesCreatedBefore :many
+-- Works outside of workspaces. Deleted ones are in it until they are purged.
+SELECT id, created_at FROM workspaces WHERE created_at < sqlc.arg(until)::timestamptz ORDER BY created_at;
+
+-- name: HasActivity :one
+-- What counts is the same as in ListActiveUsers.
+SELECT EXISTS (SELECT FROM events
+WHERE workspace_id = @workspace_id AND created_at >= sqlc.arg(since)::timestamptz AND created_at < sqlc.arg(until)::timestamptz
+  AND subject_type = 'work_item' AND actor_id IS NOT NULL);

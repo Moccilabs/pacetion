@@ -27,6 +27,7 @@ func (s *Store) RegisterExport(r *export.Registry) {
 		Where: "workspace_id = $1 AND state = 'ready'",
 	})
 	r.LeaveOut("user_files", "The pictures of people belong to their accounts, not to the workspace.")
+	r.LeaveOut("workspace_usage", "How much there is of what the other files list. It is counted again from those.")
 	r.AddFiles(export.Files{
 		Folder: contentFolder, Title: "WHAT PEOPLE HAVE UPLOADED",
 		About: "files/<id>/ has one file each. json/files.json says what it belongs to and what it was called.",

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	netmail "net/mail"
 	"net/url"
@@ -399,6 +400,7 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 		}
 	}
 	if i.app.paid != nil {
+		maps.Copy(cfg.Queues, i.app.paid.Queues())
 		var paidMailer emailSender
 		if mailer != nil {
 			paidMailer = mailer

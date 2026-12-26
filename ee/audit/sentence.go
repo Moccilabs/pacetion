@@ -15,7 +15,7 @@ var labels = map[string]string{
 	"metadata": "Metadata", "metadata_url": "Metadata URL", "id_attribute": "ID attribute", "session_hours": "Session length",
 	"enabled": "Continue with SSO", "required": "Require SSO", "password": "Password", "email": "Email",
 	"provider": "Service", "account": "Account", "app_id": "App ID", "private_key": "Private key", "webhook_secret": "Webhook secret", "bot_token": "Bot token", "repository": "Repository", "project_id": "Project",
-	"opened_status_id": "Pull request opened", "merged_status_id": "Merged into the main branch", "closed_status_id": "Closed without merging",
+	"plan": "Plan", "status": "Payment", "opened_status_id": "Pull request opened", "merged_status_id": "Merged into the main branch", "closed_status_id": "Closed without merging",
 }
 
 // words has the values that are names for programs, by field.
@@ -29,6 +29,9 @@ var words = map[string]map[string]string{
 		"wrong_password": "Wrong password", "sso_required": "SSO is required", "other_identity": "Another SSO identity is connected",
 		"signed_out": "Signed out", "revoked": "Signed out from another session", "new_password": "Password changed",
 		"account_closed": "The account was closed", "deleted": "The account was deleted", "banned": "The account was banned",
+	},
+	"status": {
+		"free": "Not needed", "trialing": "Trial", "active": "Active", "cancelled": "Cancelled", "past_due": "Failed", "ended": "Ended",
 	},
 	"failure": {"disk_full": "The server has no space left", "internal": "Something went wrong"},
 }

@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
-import { ApiError } from "../../api/client";
+import { ApiError, isPlanRefusal } from "../../api/client";
 import type { ListFilter } from "../../api/queries";
 import { Button } from "../../components/button";
 import { SearchField, useSearch } from "../../components/search-field";
@@ -8,7 +8,8 @@ import { Select } from "../../components/select";
 import { Cell, Row } from "../../components/table";
 import { type Role, roles } from "../../roles";
 
-export const isDenied = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404);
+/** Not when the plan of the workspace is the reason, which has nothing to do with the user. */
+export const isDenied = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404) && !isPlanRefusal(error);
 
 /** Loads the page again when the user got another role, or was removed, while it was open. A page with a form passes its own `onDenied`. */
 export function useAccessCheck(error: Error | null, onDenied?: () => Promise<void>) {

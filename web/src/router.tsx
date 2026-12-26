@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, isNotFound, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
 import { ApiError, type Instance, type Page, type Project, type WorkItemDetails } from "./api/client";
 import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, pageQuery, pagesQuery, pageTextQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, viewQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
@@ -8,7 +8,7 @@ import { isDemo } from "./demo";
 import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
-import { installationParts, ssoOf, ssoPage, workspacePage } from "./paid";
+import { installationParts, planNotice, ssoOf, ssoPage, workspacePage } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CloudEntrance } from "./screens/cloud-entrance";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
@@ -284,10 +284,12 @@ const workspaceRoute = createRoute({
   },
   component: function InWorkspace() {
     const { user, workspace } = workspaceRoute.useRouteContext();
+    const PlanNotice = planNotice(useQuery({ ...instanceQuery, staleTime: 60_000 }).data);
     return (
       <PicturesProvider slug={workspace.slug}>
         <LiveUpdates user={user} workspace={workspace} />
         <Outlet />
+        {PlanNotice && <PlanNotice key={workspace.id} workspace={workspace} />}
       </PicturesProvider>
     );
   },

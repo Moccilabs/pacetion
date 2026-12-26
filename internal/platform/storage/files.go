@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/quota"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
 
@@ -49,6 +50,7 @@ type File struct {
 	CreatedAt   time.Time
 
 	location string
+	replaces bool
 }
 
 // NewFile is a file that somebody is about to upload.
@@ -61,6 +63,10 @@ type NewFile struct {
 	// Waits says that the owner takes the file only days later, or never. All other files are taken
 	// right after Receive. It is for files of a workspace.
 	Waits bool
+
+	// Whether it takes the place of another file. That changes something that is there, so no limit
+	// of a plan stops it (INV-4).
+	replaces bool
 }
 
 // content is the name of the content. Nothing that people wrote is in it.
@@ -90,6 +96,8 @@ type Config struct {
 	Workspaces func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 	// Owners has every type of owner.
 	Owners map[string]Owner
+	// Limits says how much a workspace may store. Without it, there is no limit.
+	Limits *quota.Limits
 }
 
 // Store has the files that people upload.
@@ -168,7 +176,12 @@ func (s *Store) Begin(ctx context.Context, tx pgx.Tx, in NewFile) (File, error) 
 	}
 	f := File{
 		ID: id, WorkspaceID: in.WorkspaceID, OwnerType: in.OwnerType, OwnerID: in.OwnerID, Name: CleanName(in.Name), ContentType: anyFile,
-		CreatedBy: &in.CreatedBy, location: s.target,
+		CreatedBy: &in.CreatedBy, location: s.target, replaces: in.replaces,
+	}
+	if in.WorkspaceID != uuid.Nil && !in.replaces {
+		if err := s.Limits.CheckRoom(ctx, tx, in.WorkspaceID, quota.Storage); err != nil {
+			return File{}, err
+		}
 	}
 	if in.WorkspaceID == uuid.Nil {
 		err = tx.QueryRow(ctx, "INSERT INTO user_files (id, user_id, name, location) VALUES ($1, $2, $3, $4) RETURNING created_at",
@@ -213,8 +226,27 @@ func (s *Store) Receive(ctx context.Context, f File, body io.Reader) (_ File, er
 		if err == nil && found.RowsAffected() == 0 {
 			err = pgx.ErrNoRows
 		}
-		return err
+		if err != nil || f.WorkspaceID == uuid.Nil {
+			return err
+		}
+		return s.count(ctx, tx, f)
 	})
+}
+
+// count adds a new file to the sum of its workspace. The lock on the sum comes after all others, here
+// and in Remove.
+func (s *Store) count(ctx context.Context, tx pgx.Tx, f File) error {
+	if f.replaces {
+		return quota.Add(ctx, tx, f.WorkspaceID, quota.Storage, f.Size)
+	}
+	held, err := s.Limits.Hold(ctx, tx, f.WorkspaceID, quota.Storage)
+	if err != nil {
+		return err
+	}
+	if err := quota.Add(ctx, tx, f.WorkspaceID, quota.Storage, f.Size); err != nil {
+		return err
+	}
+	return held.Check(ctx)
 }
 
 // Discard deletes a file that its owner does not take after all. It works when ctx has ended, and
@@ -252,6 +284,7 @@ func (s *Store) Take(ctx context.Context, tx pgx.Tx, from NewFile, ids ...uuid.U
 // old one. begin and take run in transactions of the owner: begin checks that it may be
 // uploaded, and take remembers the new file and returns the ID of the one from before, if any.
 func (s *Store) Replace(ctx context.Context, in NewFile, content []byte, begin func(tx pgx.Tx) error, take func(tx pgx.Tx, f File) (before *uuid.UUID, err error)) (err error) {
+	in.replaces = true
 	var f File
 	if err := s.in(ctx, in.WorkspaceID, func(tx pgx.Tx) (err error) {
 		if err := begin(tx); err != nil {
@@ -324,14 +357,16 @@ func (s *Store) Remove(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, id
 		return nil
 	}
 	sc := scopeOf(workspaceID)
-	rows, err := tx.Query(ctx, "DELETE FROM "+sc.table+" WHERE "+sc.where+" AND id = ANY ($1) RETURNING id, location", ids)
+	rows, err := tx.Query(ctx, "DELETE FROM "+sc.table+" WHERE "+sc.where+" AND id = ANY ($1) RETURNING id, location, size", ids)
 	if err != nil {
 		return err
 	}
 	var id uuid.UUID
 	var location string
+	var size, removed int64
 	contents := map[string][]string{}
-	if _, err := pgx.ForEachRow(rows, []any{&id, &location}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &location, &size}, func() error {
+		removed += size
 		contents[location] = append(contents[location], File{ID: id, WorkspaceID: workspaceID}.content())
 		return nil
 	}); err != nil {
@@ -342,7 +377,10 @@ func (s *Store) Remove(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, id
 			return err
 		}
 	}
-	return nil
+	if workspaceID == uuid.Nil || removed == 0 {
+		return nil
+	}
+	return quota.Add(ctx, tx, workspaceID, quota.Storage, -removed)
 }
 
 func known(id uuid.UUID) *uuid.UUID {
