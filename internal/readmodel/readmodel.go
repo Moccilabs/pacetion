@@ -80,6 +80,7 @@ func (s *Service) Register(members huma.API) {
 	s.registerOverview(members)
 	s.registerCycles(members)
 	s.registerViews(members)
+	s.registerDocs(members)
 	s.registerArchive(members)
 	s.registerInbox(members)
 	s.registerYourWork(members)

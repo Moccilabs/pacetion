@@ -28,7 +28,8 @@ type UnreadNotification struct {
 	Kind        string
 	InApp       bool
 	Actor       string     // empty when the account is gone, or when nobody did it
-	Code, Title string     // of the work item, or only the name of a cycle
+	PageID      *uuid.UUID // of the page, when it is about one
+	Code, Title string     // of the work item, or only the name of a cycle or a page
 	Project     string     // its identifier
 	Open        int        // how many work items the recipient still has in a cycle
 	Comment     string     // how it begins
@@ -72,6 +73,12 @@ func (Directory) Unread(ctx context.Context, tx pgx.Tx, actor authz.Actor, kinds
 		u := UnreadNotification{ID: row.ID, Kind: row.Reason, InApp: row.InApp, Actor: row.ActorName, Project: row.Identifier, DueDate: row.DueDate}
 		if body.WorkItem != nil {
 			u.Code, u.Title = body.WorkItem.Code, body.WorkItem.Title
+		}
+		if body.Page != nil {
+			u.PageID, u.Title = &body.Page.ID, body.Page.Title
+			if u.Title == "" {
+				u.Title = untitled
+			}
 		}
 		if body.Cycle != nil {
 			u.Title, u.Open = body.Cycle.Name, body.Cycle.OpenCount

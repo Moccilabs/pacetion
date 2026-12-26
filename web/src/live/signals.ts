@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
-import { archiveKey, cyclesKey, homeKey, inboxKey, overviewKey, pagesKey, viewsKey, workItemKey, workItemsKey, yourWorkKey } from "../api/queries";
+import { archiveKey, cyclesKey, docsKey, homeKey, inboxKey, overviewKey, pagesKey, referencesKey, viewsKey, workItemKey, workItemsKey, yourWorkKey } from "../api/queries";
 import type { components } from "../api/schema";
 
 /** Says that something changed, with names and IDs but without content (AD-5). */
@@ -25,7 +25,7 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "work_item":
       // The projects show how much of them is done, and the settings how often a label is used.
       // Pages of other work items may mention it: their parent, sub-tasks, links and history.
-      return { queries: [workItemsKey(slug, project), workItemKey(slug), overviewKey(slug, project), archiveKey(slug), about("projects"), about("labels", "type"), about("labels", "area"), cyclesKey(slug, project), inboxKey(slug), ...own] };
+      return { queries: [workItemsKey(slug, project), workItemKey(slug), overviewKey(slug, project), archiveKey(slug), about("projects"), about("labels", "type"), about("labels", "area"), cyclesKey(slug, project), inboxKey(slug), referencesKey(slug), ...own] };
     case "comment":
       // Lists show how many there are, and the inbox how they begin.
       return { queries: [workItemsKey(slug, project), workItemKey(slug), inboxKey(slug), ...own] };
@@ -46,17 +46,21 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [workItemKey(slug), homeKey(slug)] };
     case "document":
       // A page says who has changed its text, and when.
-      return { queries: [about("documents"), workItemKey(slug), homeKey(slug), pagesKey(slug)] };
+      return { queries: [about("documents"), workItemKey(slug), homeKey(slug), pagesKey(slug), docsKey(slug)] };
     case "page":
+      // Whoever is mentioned in it has it in the inbox.
+      return { queries: [pagesKey(slug), docsKey(slug), archiveKey(slug), inboxKey(slug)] };
+    case "favorites":
+      // Only the person whose favorites they are hears of it.
       return { queries: [pagesKey(slug)] };
     case "project_status":
-      return { queries: [about("project", project), overviewKey(slug, project), workItemsKey(slug, project), workItemKey(slug), about("projects"), cyclesKey(slug, project), ...own] };
+      return { queries: [about("project", project), overviewKey(slug, project), workItemsKey(slug, project), workItemKey(slug), about("projects"), cyclesKey(slug, project), referencesKey(slug), ...own] };
     case "project":
       // Codes of work items start with the identifier of the project.
-      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug), cyclesKey(slug, project), viewsKey(slug, project), inboxKey(slug), pagesKey(slug), ...own], route: true };
+      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug), cyclesKey(slug, project), viewsKey(slug, project), inboxKey(slug), pagesKey(slug), docsKey(slug), referencesKey(slug), ...own], route: true };
     case "project_member":
       // A filter by someone who has left finds nobody, and only their role lets some people change a view.
-      return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), cyclesKey(slug, project), viewsKey(slug, project), workItemsKey(slug, project), inboxKey(slug), ...own] };
+      return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), cyclesKey(slug, project), viewsKey(slug, project), workItemsKey(slug, project), inboxKey(slug), docsKey(slug), referencesKey(slug), ...own] };
     case "label":
       return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug), workItemKey(slug), yourWorkKey(slug)] : [])] };
     case "import":
@@ -64,7 +68,7 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "export":
       return { queries: [about("exports")] };
     case "member":
-      return { queries: [about("members"), about("project"), about("pictures"), overviewKey(slug), archiveKey(slug), cyclesKey(slug), viewsKey(slug), workItemsKey(slug), inboxKey(slug), ...own] };
+      return { queries: [about("members"), about("project"), about("pictures"), overviewKey(slug), archiveKey(slug), cyclesKey(slug), viewsKey(slug), workItemsKey(slug), inboxKey(slug), referencesKey(slug), ...own] };
     case "invite":
       return { queries: [about("invites")] };
     case "join_link":

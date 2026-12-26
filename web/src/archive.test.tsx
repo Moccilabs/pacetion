@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { heading, open, press } from "./test/open";
+import { page } from "./test/pages";
 import { project } from "./test/projects";
 import { acme, acmeAs, fakeServer, problem, rafi } from "./test/server";
 import { workItem } from "./test/work-items";
@@ -51,6 +52,30 @@ describe("the archive", () => {
     await userEvent.click(screen.getByRole("tab", { name: /items/i }));
     await waitFor(async () => expect(await rows()).toEqual(["WEB-3 Second", "WEB-2 First"]));
     expect(app.search()).toBe("?tab=work-items");
+  });
+
+  // E10-REQ-07
+  test("has the pages that were archived, without those that went along", async () => {
+    const site = project("WEB", "Website");
+    const server = fakeServer({
+      user: { ...rafi, timezone: "UTC" },
+      workspaces: [acme],
+      projects: [site],
+      workItems: [workItem("WEB-2", "First", { archived: true })],
+      written: [page("p1", "Planning notes", site, [], { archived: "p1", edited_at: daysAgo(3) }), page("p2", "Details", site, [], { parent_id: "p1", archived: "p1" }), page("p3", "", site, [], { archived: "p3", can_edit: false, edited_at: daysAgo(5) })],
+    });
+    const app = open("/acme/archive");
+    await rows();
+    expect(screen.getByRole("heading", { name: "Archive" }).nextElementSibling!.textContent).toBe("3");
+    await userEvent.click(screen.getByRole("tab", { name: "Pages" }));
+    await waitFor(async () => expect(await rows()).toEqual(["Planning notes", "Untitled"]));
+    expect(app.search()).toBe("?tab=pages");
+    expect(screen.getAllByRole("button", { name: /^Restore/ })).toHaveLength(1);
+    await press("Restore Planning notes");
+    await screen.findByText("“Planning notes” and what was archived with it are back in the project.");
+    await waitFor(async () => expect(await rows()).toEqual(["Untitled"]));
+    expect(server.state.written[1]!.archived).toBeUndefined();
+    expect(document.activeElement).toBe(screen.getByRole("list", { name: "Archived" }));
   });
 
   test("restores a work item and a project", async () => {

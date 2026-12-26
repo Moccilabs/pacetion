@@ -38,11 +38,11 @@ func TestNames(t *testing.T) {
 		if got := CleanName(given); got != want.clean {
 			t.Errorf("CleanName(%q) = %q, want %q", given, got, want.clean)
 		}
-		if got := nameInFolder(given); got != want.inFolder {
-			t.Errorf("nameInFolder(%q) = %q, want %q", given, got, want.inFolder)
+		if got := NameInFolder(given); got != want.inFolder {
+			t.Errorf("NameInFolder(%q) = %q, want %q", given, got, want.inFolder)
 		}
 	}
-	name := nameInFolder(strings.Repeat("資", 300) + ".pdf")
+	name := NameInFolder(strings.Repeat("資", 300) + ".pdf")
 	if len(name) > 240 || !utf8.ValidString(name) || !strings.HasSuffix(name, "資.pdf") {
 		t.Errorf("%d bytes: %q", len(name), name)
 	}

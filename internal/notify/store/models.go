@@ -33,4 +33,5 @@ type Notification struct {
 	AwaitsEmail  bool
 	EmailedAt    *time.Time
 	CycleID      *uuid.UUID
+	PageID       *uuid.UUID
 }

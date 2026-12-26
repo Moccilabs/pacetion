@@ -14,6 +14,7 @@ import { ArchiveScreen } from "./screens/archive";
 import { CompletedCycleScreen } from "./screens/cycles/completed-cycle";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
 import { DemoScreen } from "./screens/demo";
+import { DocsScreen } from "./screens/docs";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
@@ -461,10 +462,19 @@ const workItemRoute = createRoute({
 const archiveRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/archive",
-  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" } => (tab === "projects" || tab === "work-items" ? { tab } : {}),
+  validateSearch: ({ tab }: Record<string, unknown>): { tab?: "projects" | "work-items" | "pages" } => (tab === "projects" || tab === "work-items" || tab === "pages" ? { tab } : {}),
   component: function Archive() {
     const { user, workspace } = archiveRoute.useRouteContext();
     return <ArchiveScreen key={workspace.id} user={user} workspace={workspace} tab={archiveRoute.useSearch().tab ?? "all"} />;
+  },
+});
+
+const docsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/docs",
+  component: function Docs() {
+    const { user, workspace } = docsRoute.useRouteContext();
+    return <DocsScreen key={workspace.id} user={user} workspace={workspace} />;
   },
 });
 
@@ -692,6 +702,7 @@ const routeTree = rootRoute.addChildren([
     pageRoute,
     workItemRoute,
     archiveRoute,
+    docsRoute,
     inboxRoute,
     generalRoute,
     profileRoute,

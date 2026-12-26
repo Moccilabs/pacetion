@@ -1,0 +1,20 @@
+[
+  {
+    "id": "a",
+    "type": "paragraph",
+    "props": {
+      "textColor": "default",
+      "backgroundColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "mention",
+        "props": {
+          "user": "0199c1f0-0000-7000-8000-000000000002"
+        }
+      }
+    ],
+    "children": []
+  }
+]

@@ -3,10 +3,10 @@ import { type Block, schemaVersion } from "@pacetion/editor-schema";
 import { plainText } from "@pacetion/editor-schema/convert";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Page, Project, User, Workspace } from "../../api/client";
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { api, type Page, type Project, type User, type Workspace } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
-import { pageQuery, pageTextQuery } from "../../api/queries";
+import { docsKey, pageQuery, pageTextQuery } from "../../api/queries";
 import type { Snapshot } from "../../collab/shared-text";
 import { useOthers, useSharedText } from "../../collab/use-shared-text";
 import { AppShell } from "../../components/app-shell";
@@ -14,19 +14,22 @@ import { Avatar } from "../../components/avatar";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
+import type { TextPlace } from "../../editor/embeds";
 import { shortTimeAgo } from "../../time";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
-import { Blocks } from "../work-item/blocks";
+import { ReadableText } from "../work-item/blocks";
 import { Discard, UnsavedGuard, useUnsaved } from "../work-item/unsaved";
 import { StatusBar } from "./bars";
-import { PagesPanel, untitled } from "./panel";
+import { PageBar } from "./page-bar";
+import { PagesPanel } from "./panel";
 import { Title, useTitle } from "./title";
+import { untitled } from "./tree";
 
 /** The text without its editor, for as long as that is on its way, or when it cannot come. */
-const Reading = ({ blocks }: { blocks: Block[] }) => (
+const Reading = ({ place, blocks }: { place: TextPlace; blocks: Block[] }) => (
   <div className="flex flex-col gap-4 text-[15px] leading-[26px] break-words">
-    <Blocks blocks={blocks} />
+    <ReadableText place={place} blocks={blocks} />
   </div>
 );
 
@@ -59,6 +62,8 @@ const quiet = 20_000;
 
 function OpenPage({ user, workspace, project, page }: Props & { page: Page }) {
   const { slug } = workspace;
+  const place = { slug, project: page.project };
+  const textPlace = useMemo((): TextPlace => ({ slug, owner: { type: "page", id: page.id } }), [slug, page.id]);
   const router = useRouter();
   const queryClient = useQueryClient();
   const { text, snapshot, discard } = useSharedText(slug, page.id, user);
@@ -79,6 +84,14 @@ function OpenPage({ user, workspace, project, page }: Props & { page: Page }) {
   useEffect(() => {
     if (status === "ended" || hasOtherProject) checkAccess();
   }, [status, hasOtherProject]);
+
+  // For the list of those that were opened last. Nothing here waits for it.
+  useEffect(() => {
+    api.POST("/api/v1/workspaces/{slug}/pages/{page}/visit", { params: { path: { slug, page: page.id } } }).then(
+      () => loadAgain(queryClient, docsKey(slug)),
+      () => {},
+    );
+  }, [queryClient, slug, page.id]);
 
   useSaying(isSaved, () => {
     void loadAgain(queryClient, pageQuery(slug, page.id).queryKey);
@@ -103,13 +116,16 @@ function OpenPage({ user, workspace, project, page }: Props & { page: Page }) {
     >
       <title>{`${title.value || untitled} · ${page.project.name} · Pacetion`}</title>
       <div className="flex min-h-0 flex-1">
-        <PagesPanel place={{ slug, project: page.project }} current={page.id} />
+        <PagesPanel place={place} current={page.id} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border px-4 md:pl-6">
-            <p className="min-w-0 flex-1 truncate text-[13px] font-medium">{title.value || untitled}</p>
-            {canEdit && <span className="shrink-0 text-[13px] text-muted-foreground">{stateOf(snapshot, title)}</span>}
-            {status === "online" && <Others people={others} />}
-          </div>
+          <PageBar
+            place={place}
+            id={page.id}
+            title={title.value}
+            canEdit={canEdit}
+            state={canEdit ? stateOf(snapshot, title) : undefined}
+            others={status === "online" ? others : []}
+          />
           <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-6">
             <article className="mx-auto flex w-full max-w-[680px] flex-col pt-10 pb-40">
               <span className="mb-4 flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-info-muted text-info">
@@ -119,10 +135,12 @@ function OpenPage({ user, workspace, project, page }: Props & { page: Page }) {
               <About page={page} blocks={blocks} />
               {stored.data || shared ? (
                 isNewer ? (
-                  <Reading blocks={blocks} />
+                  <Reading place={textPlace} blocks={blocks} />
                 ) : (
-                  <Suspense fallback={<Reading blocks={blocks} />}>
+                  <Suspense fallback={<Reading place={textPlace} blocks={blocks} />}>
                     <PageText
+                      place={textPlace}
+                      project={page.project.id}
                       blocks={blocks}
                       shared={shared}
                       canEdit={canWrite}
@@ -169,23 +187,6 @@ function stateOf({ status, isSaved, isKept }: Snapshot, title: ReturnType<typeof
   if (title.hasFailed || title.conflict || status === "too_large") return "Not saved";
   if (status === "online" || status === "connecting") return "Saving…";
   return isKept && title.isSaved ? "Saved in this browser" : "Not saved";
-}
-
-/** Everyone else who has the page open. */
-function Others({ people }: { people: { id: string; name: string }[] }) {
-  if (people.length === 0) return null;
-  const shown = people.slice(0, 4);
-  return (
-    <ul aria-label="Also here" className="flex shrink-0 pl-1.5">
-      {shown.map(({ id, name }) => (
-        <li key={id} title={name} className="-ml-1.5 rounded-full border-2 border-violet bg-background">
-          <Avatar id={id} name={name} size={26} />
-          <span className="sr-only">{name}</span>
-        </li>
-      ))}
-      {people.length > shown.length && <li className="ml-1.5 self-center text-[12px] text-muted-foreground">+{people.length - shown.length}</li>}
-    </ul>
-  );
 }
 
 /** Words that somebody reads in a minute. */

@@ -75,6 +75,8 @@ type Imports interface {
 type Pages interface {
 	// DeletePages deletes some of the pages of a project for good, and says whether there may be more.
 	DeletePages(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (more bool, err error)
+	// DeleteExpired does the same for pages of any project that were archived long enough ago.
+	DeleteExpired(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) (more bool, err error)
 }
 
 // Service manages projects and labels.

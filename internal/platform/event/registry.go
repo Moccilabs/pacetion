@@ -94,8 +94,13 @@ var workspaceKinds = map[Type]Kind{
 	ViewUpdated: {Fields: viewFields},
 	ViewDeleted: {Fields: viewFields},
 
-	PageCreated: {Fields: "title"},
-	PageUpdated: {Fields: "title"},
+	PageCreated:   {Fields: "title"},
+	PageUpdated:   {Fields: "title"},
+	PageMoved:     {Fields: "parent_id rank"},
+	PageArchived:  {Fields: "archived_at page_ids"},
+	PageRestored:  {Fields: "archived_at page_ids parent_id"},
+	PageDeleted:   {},
+	PageMentioned: {Fields: "mentioned_ids"},
 
 	ImportStarted:   {Fields: importFields},
 	ImportCompleted: {Fields: importFields},

@@ -283,6 +283,11 @@ func (s *Service) keep(ctx context.Context, workspaceID, id uuid.UUID, in change
 			return err
 		}
 		version = saved.Version
+		if shared, ok := s.shared[saved.OwnerType]; ok && params.Blocks != nil {
+			if err := shared.TextKept(ctx, tx, workspaceID, saved.OwnerID, in.UserIDs, editorschema.EmbedsOf(in.Content)); err != nil {
+				return err
+			}
+		}
 		return s.tell(ctx, tx, workspaceID, id, in, saved)
 	})
 	return version, err

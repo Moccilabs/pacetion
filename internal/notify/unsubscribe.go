@@ -44,6 +44,9 @@ func (l *Links) about(slug string, u Unread) string {
 	if !u.InApp && u.Kind == cycleEnds {
 		return l.base.JoinPath(slug, "projects", u.Project, "cycles").String()
 	}
+	if !u.InApp && u.PageID != nil {
+		return l.base.JoinPath(slug, "pages", u.PageID.String()).String()
+	}
 	if !u.InApp {
 		return l.base.JoinPath(slug, "work-items", u.Code).String()
 	}

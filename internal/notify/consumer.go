@@ -82,7 +82,7 @@ var only = map[event.Type][]string{event.WorkItemUpdated: {"assignee_id", "statu
 // out when something happens to them later.
 func wants(t event.Type, imported bool) bool {
 	switch t {
-	case event.WorkItemCreated, event.WorkItemUpdated, event.CommentCreated, event.CommentUpdated:
+	case event.WorkItemCreated, event.WorkItemUpdated, event.CommentCreated, event.CommentUpdated, event.PageMentioned:
 		return !imported
 	}
 	return false
@@ -95,7 +95,15 @@ type consumer struct {
 
 func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 	reasons := map[uuid.UUID][]string{} // of people who are meant themselves
-	news := ""                          // the reason of those who only follow
+	if e.Type == event.PageMentioned {
+		// Nobody follows a page, so only those who are mentioned hear of it.
+		for _, id := range ids(e.Changes["mentioned_ids"].New) {
+			reasons[id] = []string{mention}
+		}
+		delete(reasons, e.ActorID)
+		return c.tell(ctx, tx, notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, PageID: &e.SubjectID, EventID: e.ID, ActorID: actorOf(e)}, reasons)
+	}
+	news := "" // the reason of those who only follow
 	following := []uuid.UUID{e.ActorID}
 	var former []uuid.UUID
 	switch e.Type {
@@ -156,21 +164,25 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		}
 	}
 	delete(reasons, e.ActorID)
-	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: &e.SubjectID, EventID: e.ID}
-	if e.ActorID != uuid.Nil {
-		about.ActorID = &e.ActorID
-	}
+	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: &e.SubjectID, EventID: e.ID, ActorID: actorOf(e)}
 	if comments := ids(e.Changes["comment_id"].New); len(comments) > 0 {
 		about.CommentID = &comments[0]
 	}
 	return c.tell(ctx, tx, about, reasons)
 }
 
+func actorOf(e event.Event) *uuid.UUID {
+	if e.ActorID == uuid.Nil {
+		return nil
+	}
+	return &e.ActorID
+}
+
 // notice is what one notification is about.
 type notice struct {
 	WorkspaceID, ProjectID uuid.UUID
-	// One of them: only the reminder that a cycle ends is about no work item.
-	WorkItemID, CycleID *uuid.UUID
+	// One of them. Only the reminder that a cycle ends is about a cycle, and only a mention can be about a page.
+	WorkItemID, CycleID, PageID *uuid.UUID
 	// EventID is the event, or stands for something that nobody did. Nobody hears of it twice.
 	EventID            uuid.UUID
 	ActorID, CommentID *uuid.UUID
@@ -274,7 +286,7 @@ func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, 
 		return false, err
 	}
 	added, err := q.CreateNotification(ctx, store.CreateNotificationParams{
-		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CycleID: about.CycleID, CommentID: about.CommentID, ActorID: about.ActorID,
+		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CycleID: about.CycleID, PageID: about.PageID, CommentID: about.CommentID, ActorID: about.ActorID,
 		Reason: reason, EventID: about.EventID, DueDate: about.DueDate, InApp: wanted.InApp != "", EmailReason: emailReason,
 	})
 	return added > 0, err

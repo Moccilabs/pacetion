@@ -114,3 +114,51 @@
 .pacetion-editor .selectedCell::after {
   background: color-mix(in srgb, var(--info) 20%, transparent);
 }
+.pacetion-editor .bn-block-content[data-content-type="callout"] {
+  margin: 5px 0;
+  padding: 0;
+}
+.pacetion-editor .text-callout {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--warning-border);
+  border-radius: 12px;
+  background: var(--warning-muted);
+  padding: 14px 16px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 22px;
+}
+.pacetion-editor .text-callout > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning);
+}
+.pacetion-editor .text-callout > p {
+  flex: 1;
+  min-width: 0;
+}
+.pacetion-editor .text-callout strong {
+  color: var(--foreground);
+}
+/* A work item with a line for itself takes the whole width. The editor puts things around it that would be lines of their own. */
+.pacetion-editor .bn-block-content:has(.item-card) {
+  padding-block: 8px;
+}
+.pacetion-editor .bn-inline-content:has(.item-card) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.pacetion-editor .bn-inline-content > [data-inline-content-type]:has(> .item-card) {
+  flex: 1;
+  min-width: 0;
+}
+.pacetion-editor .bn-block-content[data-content-type="image"] > div {
+  max-width: 100%;
+}
+.pacetion-editor .bn-block-content[data-content-type="image"].ProseMirror-selectednode img {
+  outline: 2px solid var(--info);
+}

@@ -6,8 +6,8 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(workspace_id)::uuid::text
 
 -- name: CreateNotification :execrows
 -- Nothing happens for an event that the person was already told about.
-INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, shown_at)
-VALUES (@id, @workspace_id, @user_id, @project_id, @work_item_id, @cycle_id, @comment_id, @actor_id, @reason, @event_id, @event_id, sqlc.narg(due_date)::date, @in_app, sqlc.narg(email_reason)::text, sqlc.narg(email_reason)::text IS NOT NULL, clock_timestamp())
+INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, page_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, shown_at)
+VALUES (@id, @workspace_id, @user_id, @project_id, @work_item_id, @cycle_id, @page_id, @comment_id, @actor_id, @reason, @event_id, @event_id, sqlc.narg(due_date)::date, @in_app, sqlc.narg(email_reason)::text, sqlc.narg(email_reason)::text IS NOT NULL, clock_timestamp())
 ON CONFLICT ON CONSTRAINT notifications_user_event_key DO NOTHING;
 
 -- name: LockStatusNotifications :many

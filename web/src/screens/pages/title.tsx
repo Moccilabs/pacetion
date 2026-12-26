@@ -7,7 +7,7 @@ import { Button } from "../../components/button";
 import { Notice } from "../../components/feedback";
 import { useToast } from "../../components/toast";
 import { useAccessCheck } from "../members/table-parts";
-import { untitled } from "./panel";
+import { untitled } from "./tree";
 
 /** Milliseconds without a key after which the title is saved, and after which it is tried again. */
 const pause = 800;

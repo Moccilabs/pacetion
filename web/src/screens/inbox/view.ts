@@ -47,9 +47,16 @@ function openIn({ state, open_count: open }: NonNullable<Notification["cycle"]>)
   return open === 0 ? "All your work items in it are done." : `You have ${count(open, "open work item")} in it.`;
 }
 
+/** The title, which is missing when somebody has deleted the page. */
+export const nameOfPage = ({ title, state }: NonNullable<Notification["page"]>) => title || (state === "deleted" ? "Deleted page" : "Untitled");
+
+/** What became of a page, if it is not there any more. */
+export const pageLeft = { open: "", archived: "It was archived.", deleted: "It was deleted for good." };
+
 /** One line about it, below the title of the work item. */
-export function detail({ reason, comment, status, due_date: due, work_item: item, cycle }: Notification, timezone: string): string {
+export function detail({ reason, comment, status, due_date: due, work_item: item, cycle, page }: Notification, timezone: string): string {
   if (cycle) return openIn(cycle);
+  if (page) return pageLeft[page.state] || `Page in ${page.project}`;
   if (!item) return ""; // from a newer version
   if (item.state === "deleted") return "It was deleted for good.";
   switch (reason) {

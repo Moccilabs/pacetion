@@ -22,6 +22,7 @@ export const kinds = {
   checkListItem: { name: "Checklist", type: "checkListItem", props: {} },
   quote: { name: "Quote", type: "quote", props: {} },
   codeBlock: { name: "Code block", type: "codeBlock", props: {} },
+  callout: { name: "Callout", type: "callout", props: {} },
 } as const;
 export type Kind = keyof typeof kinds;
 

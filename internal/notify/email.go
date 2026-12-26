@@ -67,7 +67,8 @@ type Unread struct {
 	Kind        string
 	InApp       bool
 	Actor       string     // empty when the account is gone, or for a reminder
-	Code, Title string     // of the work item, or only the name of a cycle
+	PageID      *uuid.UUID // of the page, when it is about one
+	Code, Title string     // of the work item, or only the name of a cycle or a page
 	Project     string     // its identifier
 	Open        int        // how many work items the recipient still has in a cycle
 	Comment     string     // how it begins
@@ -287,7 +288,7 @@ type emailData struct {
 	Settings string
 }
 
-// emailEntry is one notification: what happened, to which work item or cycle, and one more line.
+// emailEntry is one notification: what happened, to which work item, cycle or page, and one more line.
 type emailEntry struct{ Lead, Item, Detail, URL string }
 
 // emailStop is a link that turns off emails about one kind.
@@ -322,6 +323,9 @@ func (l *letter) words(u Unread) (lead, detail string) {
 	}
 	switch u.Kind {
 	case mention:
+		if u.PageID != nil {
+			return actor + " mentioned you in a page", ""
+		}
 		return actor + " mentioned you", u.Comment
 	case comment:
 		return actor + " commented", u.Comment
