@@ -89,6 +89,15 @@ func TestRestoreMessages(t *testing.T) {
 	if text := restoreSummary(backup.Manifest{DatabaseOnly: true}, "key"); !strings.Contains(text, "local files stayed") {
 		t.Errorf("the summary does not mention the local files: %s", text)
 	}
+	for count, mentioned := range map[int64]bool{0: false, 2: true} {
+		m := backup.Manifest{S3Files: count}
+		if text := restoreSummary(m, "key"); strings.Contains(text, "2 files are in S3") != mentioned {
+			t.Errorf("the summary with %d files in S3: %s", count, text)
+		}
+		if text := m.S3Reminder(); strings.Contains(text, "the 2 files that are in S3") != mentioned || (text != "") != mentioned {
+			t.Errorf("the reminder with %d files in S3: %s", count, text)
+		}
+	}
 	const suffix = "Nothing was restored"
 	if err := explainFailure(errors.New("damaged")); !strings.Contains(err.Error(), suffix) {
 		t.Errorf("got %v", err)

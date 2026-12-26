@@ -7,7 +7,7 @@ export type Layout = keyof typeof layouts;
 /** The most urgent first, as the server sorts them. */
 export const priorities: Record<Priority, string> = { urgent: "Urgent", high: "High", medium: "Medium", low: "Low", none: "No priority" };
 
-export const groupings = { status: "Status", priority: "Priority", assignee: "Assignee" };
+export const groupings = { status: "Status", priority: "Priority", assignee: "Assignee", cycle: "Cycle" };
 export type Grouping = keyof typeof groupings;
 
 export const orders = { due_date: "Due date", priority: "Priority", created: "Created", updated: "Last updated", manual: "Manual" };
@@ -16,18 +16,30 @@ export type Order = keyof typeof orders;
 /** Stands for work items without an assignee, for the server too. */
 export const nobody = "none";
 
-const filterNames = ["status", "priority", "assignee", "label"] as const;
+/** Stand for work items without a cycle, and in one that is active, for the server too. */
+export const noCycle = "none";
+export const activeCycle = "active";
+
+/** The scope of the work items that came into a cycle after its first day. Any other scope is the earlier cycle that they come from. */
+export const addedLater = "added";
+
+const filterNames = ["status", "priority", "assignee", "label", "cycle"] as const;
 export type FilterName = (typeof filterNames)[number];
 
 /** What the page shows, as it stands in the URL. Everything that is missing is as usual. */
-export type ListSearch = { layout?: Layout; group?: Grouping; sort?: Order; title?: string; completed?: false } & Partial<Record<FilterName, string>>;
+export type ListSearch = { layout?: Layout; group?: Grouping; sort?: Order; title?: string; completed?: false; /** Only together with one cycle. */ scope?: string } & Partial<Record<FilterName, string>>;
 
 /** The same with all values, for the page. A board always has statuses as columns, in the order that people choose. */
-export type View = { layout: Layout; group: Grouping; sort: Order; title: string; completed: boolean } & Record<FilterName, string[]>;
+export type View = { layout: Layout; group: Grouping; sort: Order; title: string; completed: boolean; scope: string } & Record<FilterName, string[]>;
 
 export const maxTitle = 255;
 
 const isKey = <T extends object>(object: T, key: unknown): key is keyof T => typeof key === "string" && Object.hasOwn(object, key);
+
+const isId = /^[\w-]{1,64}$/;
+
+/** Only a single cycle has changes of its scope. */
+const hasScope = (cycle: string | undefined) => cycle !== undefined && !cycle.includes(",") && cycle !== noCycle && cycle !== activeCycle;
 
 /** Reads the URL. What nobody could have chosen on the page is ignored. */
 export function parseSearch(search: Record<string, unknown>): ListSearch {
@@ -37,9 +49,10 @@ export function parseSearch(search: Record<string, unknown>): ListSearch {
   if (isKey(orders, search.sort) && search.sort !== "due_date") parsed.sort = search.sort;
   for (const name of filterNames) {
     const values = typeof search[name] === "string" ? search[name].split(",") : [];
-    const known = values.filter((value) => (name === "priority" ? isKey(priorities, value) : /^[\w-]{1,64}$/.test(value)));
+    const known = values.filter((value) => (name === "priority" ? isKey(priorities, value) : isId.test(value)));
     if (known.length > 0) parsed[name] = [...new Set(known)].join(",");
   }
+  if (hasScope(parsed.cycle) && typeof search.scope === "string" && isId.test(search.scope)) parsed.scope = search.scope;
   // The router reads a title of digits as a number.
   const title = String(search.title ?? "").trim().slice(0, maxTitle);
   if (title) parsed.title = title;
@@ -57,6 +70,8 @@ export const viewOf = (search: ListSearch): View => ({
   priority: search.priority?.split(",") ?? [],
   assignee: search.assignee?.split(",") ?? [],
   label: search.label?.split(",") ?? [],
+  cycle: search.cycle?.split(",") ?? [],
+  scope: search.scope ?? "",
 });
 
 /** The parameters of the URL for a view, without those that are as usual. */
@@ -75,6 +90,8 @@ export const filtersOf = (view: View) => ({
   ...(view.priority.length > 0 && { priority: view.priority as Priority[] }),
   ...(view.assignee.length > 0 && { assignee: view.assignee }),
   ...(view.label.length > 0 && { label: view.label }),
+  ...(view.cycle.length > 0 && { cycle: view.cycle }),
+  ...(view.scope && { scope: view.scope }),
   ...(view.title && { title: view.title }),
   ...(!view.completed && { completed: false }),
 });

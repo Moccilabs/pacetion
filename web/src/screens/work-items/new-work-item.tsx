@@ -2,7 +2,7 @@ import { Calendar03Icon, CubeIcon, Flag02Icon, Tag01Icon, UserIcon } from "@huge
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type FormEvent, type ReactNode, use, useEffect, useRef, useState } from "react";
 import { api, type NewWorkItem, type Project, type User, type Workspace } from "../../api/client";
-import { projectsQuery, statusesQuery, useAllLabels } from "../../api/queries";
+import { projectsQuery, statusesQuery, useAllCycles, useAllLabels } from "../../api/queries";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { TextAreaField, TextField } from "../../components/field";
@@ -13,8 +13,8 @@ import { Switch } from "../../components/switch";
 import { useToast } from "../../components/toast";
 import { required, useFieldErrors } from "../../form";
 import { type Change, isOutdated, reload, useArchive } from "./changes";
-import { Assignee, PriorityIcon } from "./fields";
-import { AssigneePicker, DueDatePicker, existing, LabelPicker, OneOf, PriorityPicker, StatusPicker } from "./pickers";
+import { Assignee, CycleIcon, PriorityIcon } from "./fields";
+import { AssigneePicker, CyclePicker, DueDatePicker, existing, LabelPicker, OneOf, PriorityPicker, StatusPicker } from "./pickers";
 import { maxTitle, priorities, shortDate, today } from "./view";
 
 type OpenNewWorkItem = (defaults?: Change) => void;
@@ -32,7 +32,8 @@ type ProviderProps = {
   children: ReactNode;
 };
 
-const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.matches("input:not([type=checkbox], [type=radio]), textarea, select"));
+/** Whether a key belongs to a text, and is no shortcut. */
+export const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.matches("input:not([type=checkbox], [type=radio]), textarea, select"));
 
 /** Lets every page below open the form, and everyone with the key C. */
 export function NewWorkItemProvider({ user, workspace, project, children }: ProviderProps) {
@@ -86,6 +87,10 @@ function NewWorkItemModal({ user, workspace, project, fixed, defaults, onClose }
   const labelIds = existing(fields.label_ids ?? [], labels);
   const status = statuses.find(({ id }) => id === fields.status_id) ?? statuses.find(({ category }) => category === "open");
   const now = today(user.timezone);
+  const cycles = useAllCycles(slug, place.id);
+  const cycle = cycles.items.find(({ id, state }) => id === fields.cycle_id && state !== "completed");
+  // The server refuses one that was deleted or completed meanwhile.
+  const cycleId = cycle || !cycles.isComplete ? fields.cycle_id : undefined;
 
   const create = useMutation({
     mutationFn: async () => {
@@ -97,6 +102,7 @@ function NewWorkItemModal({ user, workspace, project, fixed, defaults, onClose }
         ...(fields.assignee && { assignee_id: fields.assignee.user_id }),
         ...(labelIds.length > 0 && { label_ids: labelIds }),
         ...(fields.due_date && { due_date: fields.due_date }),
+        ...(cycleId && { cycle_id: cycleId }),
       };
       return (await api.POST("/api/v1/workspaces/{slug}/projects/{project}/work-items", { params: { path: { slug, project: place.id } }, body })).data!;
     },
@@ -127,7 +133,7 @@ function NewWorkItemModal({ user, workspace, project, fixed, defaults, onClose }
   };
   const set = (change: Change, close?: () => void) => {
     setFields((current) => ({ ...current, ...change }));
-    for (const name of ["status_id", "assignee_id", "label_ids", "due_date"]) clear(name);
+    for (const name of ["status_id", "assignee_id", "label_ids", "due_date", "cycle_id"]) clear(name);
     close?.();
   };
 
@@ -191,7 +197,7 @@ function NewWorkItemModal({ user, workspace, project, fixed, defaults, onClose }
                   onPick={(next) => {
                     setPlace(next);
                     // These belong to the project.
-                    set({ status_id: undefined, assignee: undefined }, close);
+                    set({ status_id: undefined, assignee: undefined, cycle_id: undefined }, close);
                   }}
                 />
               )}
@@ -247,6 +253,18 @@ function NewWorkItemModal({ user, workspace, project, fixed, defaults, onClose }
             }
           >
             {(close) => <DueDatePicker value={fields.due_date} onPick={(date) => set({ due_date: date }, close)} />}
+          </Popover>
+          <Popover
+            label={`Cycle: ${cycleId ? (cycle?.name ?? "loading") : "none"}`}
+            triggerClassName={chip}
+            trigger={
+              <>
+                <CycleIcon state={cycle?.state} />
+                <span className="truncate">{cycle?.name ?? "Cycle"}</span>
+              </>
+            }
+          >
+            {(close) => <CyclePicker slug={slug} project={place.id} value={cycleId ?? null} onPick={(id) => set({ cycle_id: id }, close)} />}
           </Popover>
         </div>
         <Switch label="Create another after this one" checked={another} onChange={(event) => setAnother(event.target.checked)} />

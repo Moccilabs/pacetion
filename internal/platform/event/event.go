@@ -85,6 +85,13 @@ const (
 	// that remains of the work item, and names its code.
 	WorkItemDeleted Type = "work_item.deleted"
 
+	// CycleUpdated lists the fields that changed. It is also published when a cycle loses its lead,
+	// because that person no longer sees the project. Work items that lose their cycle with
+	// CycleDeleted have a WorkItemUpdated of their own.
+	CycleCreated Type = "cycle.created"
+	CycleUpdated Type = "cycle.updated"
+	CycleDeleted Type = "cycle.deleted"
+
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.
 	WorkItemSubTaskAdded   Type = "work_item.sub_task_added"
@@ -95,10 +102,17 @@ const (
 	WorkItemUnlinked Type = "work_item.unlinked"
 
 	// The subject of these is the work item. comment_id says which comment it is, and
-	// mentioned_ids lists the people in it. The text is never part of an event.
+	// mentioned_ids lists the people in it. The text is never part of an event. attachment_ids
+	// lists the files that came with a new comment, if there are any.
 	CommentCreated Type = "comment.created"
 	CommentUpdated Type = "comment.updated"
 	CommentDeleted Type = "comment.deleted"
+
+	// AttachmentAdded and AttachmentRemoved are about one file on a work item: attachment_id, and
+	// file_name with the name that it has. comment_id says in which comment it was, if it was in
+	// one. A comment that is deleted takes its files along without events of their own.
+	AttachmentAdded   Type = "attachment.added"
+	AttachmentRemoved Type = "attachment.removed"
 
 	// DocumentUpdated is published for every time that someone saves a formatted text. The
 	// subject is what the text belongs to, such as a work item.
@@ -153,6 +167,9 @@ type Change struct {
 	// were, also when the status, label or person is gone.
 	OldName any `json:"old_name,omitempty"`
 	NewName any `json:"new_name,omitempty"`
+	// The categories that the statuses in Old and New had: a status can get another one later.
+	OldCategory string `json:"old_category,omitempty"`
+	NewCategory string `json:"new_category,omitempty"`
 	// Secret stands instead of all of these in what a Recorder gets.
 	Secret bool `json:"secret,omitempty"`
 }
@@ -176,7 +193,10 @@ type Event struct {
 	// subjects that refuse every change based on an old version, and makes ChangedSince work.
 	SubjectVersion int32
 	Changes        map[string]Change
-	CauseID        uuid.UUID // empty when a person or schedule started it
+	// CycleID is the cycle that a work item came into with this change. It is stored on its own, so
+	// that an index leads to everything that was ever in a cycle.
+	CycleID uuid.UUID
+	CauseID uuid.UUID // empty when a person or schedule started it
 	// ImportID is set when an import did this, as one of many. Nobody is notified of these
 	// events: ImportCompleted and ImportFailed tell the person who started the import.
 	ImportID  uuid.UUID
@@ -228,9 +248,9 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			version = &e.SubjectVersion
 		}
 		rows.Queue(`
-			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID))
+			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID), nullable(e.CycleID))
 		// A page loads the same again, however many work items an import has added to it.
 		if about := (topic{e.ImportID, e.ProjectID, e.Type}); e.ImportID == uuid.Nil || !told[about] {
 			told[about] = true
@@ -337,12 +357,12 @@ func RecordChanges(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.
 
 func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	var e Event
-	var projectID, actorID, causeID, importID, otherProjectID *uuid.UUID
+	var projectID, actorID, causeID, importID, otherProjectID, cycleID *uuid.UUID
 	var version *int32
 	err := tx.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, created_at
+		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, created_at
 		FROM events WHERE id = $1`, id).
-		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &e.CreatedAt)
+		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &cycleID, &e.CreatedAt)
 	if projectID != nil {
 		e.ProjectID = *projectID
 	}
@@ -357,6 +377,9 @@ func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	}
 	if otherProjectID != nil {
 		e.OtherProjectID = *otherProjectID
+	}
+	if cycleID != nil {
+		e.CycleID = *cycleID
 	}
 	if version != nil {
 		e.SubjectVersion = *version

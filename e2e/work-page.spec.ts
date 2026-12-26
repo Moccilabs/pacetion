@@ -156,8 +156,7 @@ test("people talk about a work item, and its page looks like the design", async 
   await page.screenshot({ path: "test-results/screens/work-page-mention-1440-light.png" });
   await page.keyboard.press("Enter");
   await page.keyboard.type("? It already matches the card radius.");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
+  for (const _ of ["Attach files", "Mention someone", "Comment"]) await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Comment", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   // The other page shows it at once, with the name of the person who reads it.

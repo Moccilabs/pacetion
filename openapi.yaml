@@ -45,6 +45,9 @@ components:
         comment:
           $ref: "#/components/schemas/ActivityCommentBody"
           description: Only for the type comment.
+        file_name:
+          description: "Only for attachment.added and attachment.removed: what the file is or was called."
+          type: string
         id:
           type: string
         imported:
@@ -66,6 +69,10 @@ components:
     ActivityCommentBody:
       additionalProperties: false
       properties:
+        attachments:
+          items:
+            $ref: "#/components/schemas/ListedAttachmentBody"
+          type: array
         author:
           $ref: "#/components/schemas/PersonBody"
           description: Missing when the account is gone.
@@ -97,6 +104,7 @@ components:
         - id
         - body
         - mentions
+        - attachments
         - can_edit
         - version
         - created_at
@@ -187,9 +195,115 @@ components:
         - deleted_at
         - can_restore
       type: object
+    AttachmentBody:
+      additionalProperties: false
+      properties:
+        can_delete:
+          description: Whether the signed-in user may delete it.
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        is_image:
+          description: Whether browsers show it. They only save all other files.
+          type: boolean
+        name:
+          examples:
+            - report.pdf
+          type: string
+        size:
+          description: In bytes.
+          format: int64
+          type: integer
+        uploaded_by:
+          $ref: "#/components/schemas/ItemPersonBody"
+          description: Missing when the account is gone.
+      required:
+        - id
+        - name
+        - size
+        - is_image
+        - created_at
+        - can_delete
+      type: object
+    AttachmentListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ListedAttachmentBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    BurndownBody:
+      additionalProperties: false
+      properties:
+        days:
+          description: Every day of the cycle.
+          items:
+            $ref: "#/components/schemas/BurndownDayBody"
+          type: array
+        scope:
+          description: Everything that is in the cycle now, in this unit.
+          format: int64
+          type: integer
+        unit:
+          description: points when every work item of the cycle has an estimate, otherwise items. It holds for all days.
+          enum:
+            - items
+            - points
+          type: string
+      required:
+        - unit
+        - scope
+        - days
+      type: object
+    BurndownDayBody:
+      additionalProperties: false
+      properties:
+        day:
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        ideal:
+          description: "What would remain at the end of the day if every day did the same amount of work: everything on the first day, nothing on the last one."
+          format: double
+          type: number
+        remaining:
+          description: What remained at the end of the day, and for today what remains now. Missing for days that are still to come.
+          format: int64
+          type: integer
+      required:
+        - day
+        - ideal
+      type: object
+    CarriedOverBody:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        from:
+          $ref: "#/components/schemas/CycleRefBody"
+          description: The earlier cycle.
+      required:
+        - from
+        - count
+      type: object
     CommentBody:
       additionalProperties: false
       properties:
+        attachments:
+          items:
+            $ref: "#/components/schemas/AttachmentBody"
+          type: array
         author:
           $ref: "#/components/schemas/ItemPersonBody"
           description: Missing when the account is gone.
@@ -221,13 +335,21 @@ components:
         - id
         - body
         - mentions
+        - attachments
         - can_edit
         - version
         - created_at
       type: object
-    CommentText:
+    CreateCommentInputBody:
       additionalProperties: false
       properties:
+        attachment_ids:
+          description: Files that the signed-in user has uploaded for this work item with draft=true. Upload them again when the answer is 422.
+          items:
+            type: string
+          maxItems: 20
+          type: array
+          uniqueItems: true
         body:
           description: Plain text. Write <@ID of a person> to mention someone who can see the project.
           maxLength: 10000
@@ -248,6 +370,201 @@ components:
           type: array
       required:
         - items
+      type: object
+    CycleBody:
+      additionalProperties: false
+      properties:
+        completed_at:
+          format: date-time
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        description:
+          description: Can be empty.
+          type: string
+        ends_on:
+          description: The last day, which belongs to the cycle.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        id:
+          type: string
+        lead:
+          $ref: "#/components/schemas/CycleLeadBody"
+          description: Missing when nobody leads the cycle.
+        name:
+          type: string
+        starts_on:
+          description: The first day, in the timezone of the workspace.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        state:
+          description: Upcoming until the first day. From then on active, also after the last day, until someone completes the cycle.
+          enum:
+            - upcoming
+            - active
+            - completed
+          type: string
+        version:
+          description: Send it along when you change the cycle.
+          format: int32
+          type: integer
+      required:
+        - id
+        - name
+        - description
+        - starts_on
+        - ends_on
+        - state
+        - version
+        - created_at
+      type: object
+    CycleChangeBody:
+      additionalProperties: false
+      properties:
+        description:
+          description: Empty removes it.
+          maxLength: 500
+          pattern: ^[\n\P{Cc}]*$
+          patternDescription: text
+          type: string
+        ends_on:
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        lead_id:
+          description: Someone who can see the project. null removes the lead.
+          type:
+            - string
+            - "null"
+        name:
+          maxLength: 80
+          minLength: 1
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
+          type: string
+        starts_on:
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        version:
+          description: The version that the change is based on. If the cycle has changed since then, the answer is 409.
+          format: int32
+          type: integer
+      required:
+        - version
+      type: object
+    CycleLeadBody:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - name
+      type: object
+    CycleListBody:
+      additionalProperties: false
+      properties:
+        counts:
+          $ref: "#/components/schemas/CycleListBodyCountsStruct"
+          description: How many cycles the project has, whatever the search.
+        items:
+          items:
+            $ref: "#/components/schemas/ListedCycleBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+        today:
+          description: The day that it is in the timezone of the workspace.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+      required:
+        - items
+        - counts
+        - today
+      type: object
+    CycleListBodyCountsStruct:
+      additionalProperties: false
+      properties:
+        active:
+          format: int32
+          type: integer
+        completed:
+          format: int32
+          type: integer
+        upcoming:
+          format: int32
+          type: integer
+      required:
+        - active
+        - upcoming
+        - completed
+      type: object
+    CycleProgressBody:
+      additionalProperties: false
+      properties:
+        assignees:
+          description: Those with the most work items first, and what is nobody's last. At most 100 people.
+          items:
+            $ref: "#/components/schemas/CycleShareBody"
+          type: array
+        burndown:
+          $ref: "#/components/schemas/BurndownBody"
+        cycle:
+          $ref: "#/components/schemas/ListedCycleBody"
+        scope_changes:
+          $ref: "#/components/schemas/ScopeChangesBody"
+        today:
+          description: The day that it is in the timezone of the workspace.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+      required:
+        - cycle
+        - today
+        - assignees
+        - burndown
+        - scope_changes
+      type: object
+    CycleRefBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    CycleShareBody:
+      additionalProperties: false
+      properties:
+        completed:
+          format: int64
+          type: integer
+        person:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing for the work items of nobody.
+        total:
+          format: int64
+          type: integer
+      required:
+        - total
+        - completed
       type: object
     DocumentBody:
       additionalProperties: false
@@ -366,6 +683,7 @@ components:
             - due_date
             - estimate
             - parent
+            - cycle
           type: string
         from:
           description: The value before, with the names from then. Empty for none, several for labels.
@@ -796,6 +1114,44 @@ components:
         - value
         - status_id
       type: object
+    InboxBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/NotificationBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    InboxCountsBody:
+      additionalProperties: false
+      properties:
+        all:
+          format: int64
+          type: integer
+        assigned:
+          format: int64
+          type: integer
+        mentions:
+          format: int64
+          type: integer
+        newest_at:
+          description: When the latest one arrived. Send it along to mark everything up to it as read.
+          format: date-time
+          type: string
+        unread:
+          format: int64
+          type: integer
+      required:
+        - all
+        - mentions
+        - assigned
+        - unread
+      type: object
     InstanceBody:
       additionalProperties: false
       properties:
@@ -809,6 +1165,12 @@ components:
           items:
             type: string
           type: array
+        max_file_bytes:
+          description: The size of the largest file that people can attach.
+          examples:
+            - 52428800
+          format: int64
+          type: integer
         setup_required:
           description: Whether the first account still has to be created.
           type: boolean
@@ -821,6 +1183,7 @@ components:
         - edition
         - features
         - setup_required
+        - max_file_bytes
       type: object
     InvitationBody:
       additionalProperties: false
@@ -1140,6 +1503,117 @@ components:
       required:
         - item
       type: object
+    ListedAttachmentBody:
+      additionalProperties: false
+      properties:
+        can_delete:
+          description: Whether the signed-in user may delete it.
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        is_image:
+          description: Whether browsers show it. They only save all other files.
+          type: boolean
+        name:
+          examples:
+            - report.pdf
+          type: string
+        size:
+          description: In bytes.
+          format: int64
+          type: integer
+        uploaded_by:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing when the account is gone.
+      required:
+        - id
+        - name
+        - size
+        - is_image
+        - created_at
+        - can_delete
+      type: object
+    ListedCycleBody:
+      additionalProperties: false
+      properties:
+        assignee_count:
+          description: How many people have work items in the cycle.
+          format: int64
+          type: integer
+        assignees:
+          description: The people with the most work items in the cycle, at most 3.
+          items:
+            $ref: "#/components/schemas/PersonBody"
+          type: array
+        completed:
+          $ref: "#/components/schemas/ShareBody"
+          description: Those with a status of the category done.
+        completed_at:
+          format: date-time
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        description:
+          description: Can be empty.
+          type: string
+        ends_on:
+          description: The last day, which belongs to the cycle.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        id:
+          type: string
+        in_progress:
+          $ref: "#/components/schemas/ShareBody"
+        lead:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing when nobody leads the cycle.
+        name:
+          type: string
+        not_started:
+          $ref: "#/components/schemas/ShareBody"
+        starts_on:
+          description: The first day, in the timezone of the workspace.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        state:
+          description: Upcoming until the first day. From then on active, also after the last day, until someone completes the cycle.
+          enum:
+            - upcoming
+            - active
+            - completed
+          type: string
+        total:
+          description: How many work items the cycle has, without archived ones. Each of them counts in exactly one of the three parts, and unless there are none, the percentages add up to 100.
+          format: int64
+          type: integer
+        version:
+          description: Send it along when you change the cycle.
+          format: int32
+          type: integer
+      required:
+        - id
+        - name
+        - description
+        - starts_on
+        - ends_on
+        - state
+        - version
+        - created_at
+        - total
+        - completed
+        - in_progress
+        - not_started
+        - assignees
+        - assignee_count
+      type: object
     ListedImportBody:
       additionalProperties: false
       properties:
@@ -1227,6 +1701,9 @@ components:
         created_by:
           $ref: "#/components/schemas/PersonBody"
           description: Missing when the account is gone.
+        cycle_id:
+          description: The cycle that it belongs to. Missing when it is in none.
+          type: string
         done_sub_task_count:
           description: How many of the sub-tasks have a status that means done.
           format: int32
@@ -1445,6 +1922,40 @@ components:
       required:
         - total
       type: object
+    NewCycleBody:
+      additionalProperties: false
+      properties:
+        description:
+          maxLength: 500
+          pattern: ^[\n\P{Cc}]*$
+          patternDescription: text
+          type: string
+        ends_on:
+          description: The last day. A cycle has up to 366 days.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        lead_id:
+          description: Someone who can see the project. Without it, nobody leads the cycle.
+          type: string
+        name:
+          maxLength: 80
+          minLength: 1
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
+          type: string
+        starts_on:
+          description: The first day. It can be in the past.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+      required:
+        - name
+        - starts_on
+        - ends_on
+      type: object
     NewInviteBody:
       additionalProperties: false
       properties:
@@ -1576,6 +2087,9 @@ components:
         assignee_id:
           description: Someone who can see the project.
           type: string
+        cycle_id:
+          description: A cycle of the project that is not completed.
+          type: string
         description:
           description: Plain text. Every line becomes a paragraph.
           maxLength: 20000
@@ -1663,6 +2177,118 @@ components:
         - name
         - slug
       type: object
+    NotificationBody:
+      additionalProperties: false
+      properties:
+        actor:
+          $ref: "#/components/schemas/PersonBody"
+          description: Who did it. Missing when the account is gone, or when the system did it.
+        at:
+          description: When it arrived, or came back after a snooze.
+          format: date-time
+          type: string
+        comment:
+          $ref: "#/components/schemas/NotifiedCommentBody"
+          description: For the reasons mention and comment. Missing when the comment is deleted.
+        done:
+          type: boolean
+        id:
+          type: string
+        read:
+          type: boolean
+        reason:
+          description: The most important reason for it.
+          enum:
+            - mention
+            - assignment
+            - comment
+            - status
+          type: string
+        snoozed_until:
+          description: Set while it is not in the inbox because of a snooze.
+          format: date-time
+          type: string
+        status:
+          $ref: "#/components/schemas/NotifiedStatusBody"
+          description: For the reason status. Missing when the work item is deleted.
+        work_item:
+          $ref: "#/components/schemas/NotifiedItemBody"
+      required:
+        - id
+        - reason
+        - at
+        - work_item
+        - read
+        - done
+      type: object
+    NotifiedCommentBody:
+      additionalProperties: false
+      properties:
+        excerpt:
+          description: How the comment begins, on one line and with the names of the people in it.
+          type: string
+        id:
+          type: string
+      required:
+        - id
+        - excerpt
+      type: object
+    NotifiedItemBody:
+      additionalProperties: false
+      properties:
+        code:
+          description: Empty when it is not known any more.
+          examples:
+            - WEB-12
+          type: string
+        due_date:
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        id:
+          type: string
+        priority:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - urgent
+          type: string
+        state:
+          description: An archived work item can be restored, a deleted one is gone for good.
+          enum:
+            - open
+            - archived
+            - deleted
+          type: string
+        title:
+          description: Empty when it is deleted.
+          type: string
+      required:
+        - id
+        - code
+        - title
+        - state
+      type: object
+    NotifiedStatusBody:
+      additionalProperties: false
+      properties:
+        completed:
+          description: Whether the work item was completed.
+          type: boolean
+        from:
+          description: The name of the status before.
+          type: string
+        to:
+          description: The name of the status after. The same as before when somebody changed it back.
+          type: string
+      required:
+        - from
+        - to
+        - completed
+      type: object
     PasswordChangeBody:
       additionalProperties: false
       properties:
@@ -1700,6 +2326,30 @@ components:
       required:
         - user_id
         - name
+      type: object
+    PictureBody:
+      additionalProperties: false
+      properties:
+        picture_id:
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - picture_id
+      type: object
+    PictureListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PictureBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
       type: object
     PreviewItemBody:
       additionalProperties: false
@@ -2028,6 +2678,16 @@ components:
         - members
         - member_total
       type: object
+    ReadInboxInputBody:
+      additionalProperties: false
+      properties:
+        until:
+          description: newest_at of the counts that the page shows. What arrived later stays unread.
+          format: date-time
+          type: string
+      required:
+        - until
+      type: object
     RegisterBody:
       additionalProperties: false
       properties:
@@ -2155,6 +2815,22 @@ components:
         - version
         - schema_version
         - content
+      type: object
+    ScopeChangesBody:
+      additionalProperties: false
+      properties:
+        added:
+          description: How many of the work items came into the cycle after its first day. Those that were carried over are not among them.
+          format: int64
+          type: integer
+        carried_over:
+          description: How many came directly from earlier cycles of the project that had started already.
+          items:
+            $ref: "#/components/schemas/CarriedOverBody"
+          type: array
+      required:
+        - added
+        - carried_over
       type: object
     SessionBody:
       additionalProperties: false
@@ -2284,13 +2960,13 @@ components:
       additionalProperties: false
       properties:
         id:
-          description: The ID of the event.
+          description: The ID of the event. inbox.changed has one of its own.
           type: string
         project_id:
           description: Missing for what belongs to no project.
           type: string
         subject_id:
-          description: The work item, project, person and so on that it is about.
+          description: The work item, project, person and so on that it is about. inbox.changed is only sent to the person it is about.
           type: string
         type:
           description: What happened. Clients ignore names they do not know.
@@ -2434,6 +3110,15 @@ components:
         - status_ids
         - order_version
       type: object
+    SubscriptionBody:
+      additionalProperties: false
+      properties:
+        following:
+          description: Whether you are notified of comments and changes of the status. Mentions and assignments arrive anyway.
+          type: boolean
+      required:
+        - following
+      type: object
     TeamMemberBody:
       additionalProperties: false
       properties:
@@ -2479,6 +3164,20 @@ components:
         - version
         - body
       type: object
+    UpdateNotificationInputBody:
+      additionalProperties: false
+      properties:
+        done:
+          description: Whether it is finished. That also marks it as read, and takes it out of the inbox.
+          type: boolean
+        read:
+          description: Whether you have read it. A snoozed one stays unread.
+          type: boolean
+        snoozed_until:
+          description: Takes it out of the inbox until then. It comes back as unread.
+          format: date-time
+          type: string
+      type: object
     UserBody:
       additionalProperties: false
       properties:
@@ -2496,6 +3195,9 @@ components:
           type: string
         password_changed_at:
           format: date-time
+          type: string
+        picture_id:
+          description: Of the picture, for get-picture. Missing when the user has none.
           type: string
         theme:
           description: The appearance of the web app. system follows the device.
@@ -2546,6 +3248,9 @@ components:
         created_by:
           $ref: "#/components/schemas/ItemPersonBody"
           description: Missing when the account is gone.
+        cycle_id:
+          description: The cycle that it belongs to. Missing when it is in none.
+          type: string
         due_date:
           examples:
             - "2026-11-12"
@@ -2602,6 +3307,11 @@ components:
       properties:
         assignee_id:
           description: Someone who can see the project. null leaves it to nobody. Both replace assignee_text.
+          type:
+            - string
+            - "null"
+        cycle_id:
+          description: A cycle of the project that is not completed. It replaces the one that the work item is in. null takes it out.
           type:
             - string
             - "null"
@@ -2681,10 +3391,10 @@ components:
           format: int64
           type: integer
         key:
-          description: The ID of the status, person or label, the priority, or none for work items of nobody.
+          description: The ID of the status, person, cycle or label, the priority, or none for work items of nobody and those without a cycle.
           type: string
         name:
-          description: Empty for nobody.
+          description: Empty for nobody and for no cycle.
           type: string
       required:
         - key
@@ -2801,6 +3511,11 @@ components:
           type:
             - string
             - "null"
+        cycle_id:
+          description: A cycle of the project that is not completed. It replaces the one that the work item is in. null takes it out.
+          type:
+            - string
+            - "null"
         due_date:
           description: null removes it.
           examples:
@@ -2853,6 +3568,9 @@ components:
           description: Shown on the invite page. Can be empty.
           type: string
         id:
+          type: string
+        logo_id:
+          description: Of its logo, for get-workspace-logo. Missing when it has none.
           type: string
         name:
           type: string
@@ -3371,6 +4089,87 @@ paths:
       summary: Change the password
       tags:
         - Account
+  /api/v1/me/picture:
+    delete:
+      operationId: remove-my-picture
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      security:
+        - session: []
+      summary: Remove the picture of the signed-in user
+      tags:
+        - Account
+    put:
+      description: The body is a PNG, JPEG or WebP image of up to 5 MB and 40 megapixels. The server keeps a square from its middle, at most 256 pixels wide, without metadata.
+      operationId: set-my-picture
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              contentMediaType: application/octet-stream
+              format: binary
+              type: string
+        description: The content of the file.
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+        "507":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Insufficient Storage
+      security:
+        - session: []
+      summary: Change the picture of the signed-in user
+      tags:
+        - Account
   /api/v1/me/sessions:
     get:
       description: The current session first, then the newest.
@@ -3840,9 +4639,109 @@ paths:
       summary: Delete a workspace
       tags:
         - Workspaces
+  /api/v1/workspaces/{slug}/attachments/{attachment}:
+    delete:
+      description: For whoever uploaded it, the lead of the project, admins and owners. It is gone for good. Also deletes a file that still waits for its comment.
+      operationId: delete-attachment
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: attachment
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Delete an attachment
+      tags:
+        - Attachments
+  /api/v1/workspaces/{slug}/attachments/{attachment}/file:
+    get:
+      description: For everyone who sees the work item. Browsers show PNG, JPEG, GIF and WebP images, and save everything else. Ranges work, so that a download can go on after a break.
+      operationId: download-attachment
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: attachment
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            "*/*":
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The content of the file
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Get the content of an attachment
+      tags:
+        - Attachments
   /api/v1/workspaces/{slug}/comments/{comment}:
     delete:
-      description: Only for whoever wrote it. Its text is gone for good.
+      description: Only for whoever wrote it. Its text and its files are gone for good.
       operationId: delete-comment
       parameters:
         - description: The workspace's part of the URL.
@@ -4745,6 +5644,235 @@ paths:
       summary: Create the work items of a preview
       tags:
         - Imports
+  /api/v1/workspaces/{slug}/inbox:
+    get:
+      description: The latest first, without those that are done or snoozed. Those of projects that you may no longer see are missing, and come back when you see the project again.
+      operationId: list-inbox
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - explode: false
+          in: query
+          name: tab
+          schema:
+            default: all
+            enum:
+              - all
+              - mentions
+              - assigned
+              - unread
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 200
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboxBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List your notifications
+      tags:
+        - Inbox
+  /api/v1/workspaces/{slug}/inbox/counts:
+    get:
+      description: How many each tab of list-inbox has.
+      operationId: count-inbox
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InboxCountsBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      security:
+        - session: []
+      summary: Count your notifications
+      tags:
+        - Inbox
+  /api/v1/workspaces/{slug}/inbox/read:
+    post:
+      operationId: read-inbox
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReadInboxInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Mark everything in the inbox as read
+      tags:
+        - Inbox
+  /api/v1/workspaces/{slug}/inbox/{notification}:
+    get:
+      description: Also one that is done or snoozed. It does not mark it as read.
+      operationId: get-notification
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the notification.
+          in: path
+          name: notification
+          required: true
+          schema:
+            description: The ID of the notification.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get one of your notifications
+      tags:
+        - Inbox
+    patch:
+      description: Send only what changes. A notification that is done comes back with `done` set to false.
+      operationId: update-notification
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the notification.
+          in: path
+          name: notification
+          required: true
+          schema:
+            description: The ID of the notification.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNotificationInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Read, finish or snooze a notification
+      tags:
+        - Inbox
   /api/v1/workspaces/{slug}/invites:
     get:
       description: The newest first. Expired invites stay until they are renewed or revoked.
@@ -5303,6 +6431,212 @@ paths:
       summary: Change a label
       tags:
         - Labels
+  /api/v1/workspaces/{slug}/logo:
+    delete:
+      description: An outdated version gets 409 with the code `version_conflict`.
+      operationId: remove-workspace-logo
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The version of the settings that the change is based on.
+          explode: false
+          in: query
+          name: version
+          required: true
+          schema:
+            description: The version of the settings that the change is based on.
+            format: int32
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Remove the logo of a workspace
+      tags:
+        - Workspaces
+    put:
+      description: The body is a PNG, JPEG or WebP image of up to 5 MB and 40 megapixels. The server keeps a square from its middle, at most 256 pixels wide, without metadata. An outdated version gets 409 with the code `version_conflict`.
+      operationId: set-workspace-logo
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The version of the settings that the change is based on.
+          explode: false
+          in: query
+          name: version
+          required: true
+          schema:
+            description: The version of the settings that the change is based on.
+            format: int32
+            type: integer
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              contentMediaType: application/octet-stream
+              format: binary
+              type: string
+        description: The content of the file.
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+        "507":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Insufficient Storage
+      security:
+        - session: []
+      summary: Change the logo of a workspace
+      tags:
+        - Workspaces
+  /api/v1/workspaces/{slug}/logo/{logo}:
+    get:
+      description: A new logo has a new address, so browsers may keep this one.
+      operationId: get-workspace-logo
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: logo_id of the workspace.
+          in: path
+          name: logo
+          required: true
+          schema:
+            description: logo_id of the workspace.
+            type: string
+      responses:
+        "200":
+          content:
+            "*/*":
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The content of the file
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Get the logo of a workspace
+      tags:
+        - Workspaces
   /api/v1/workspaces/{slug}/members:
     get:
       description: In the order in which they joined.
@@ -5492,6 +6826,122 @@ paths:
       security:
         - session: []
       summary: Change a member's role
+      tags:
+        - Members
+  /api/v1/workspaces/{slug}/pictures:
+    get:
+      description: Guests find the people of the projects that they see. Everyone who is missing has no picture.
+      operationId: list-pictures
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PictureListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List who has a picture
+      tags:
+        - Members
+  /api/v1/workspaces/{slug}/pictures/{picture}:
+    get:
+      description: For those who find it in list-pictures. A new picture has a new address, so browsers may keep this one.
+      operationId: get-picture
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - in: path
+          name: picture
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            "*/*":
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The content of the file
+        "410":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Gone
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Get the picture of someone
       tags:
         - Members
   /api/v1/workspaces/{slug}/projects:
@@ -5786,6 +7236,378 @@ paths:
       summary: Archive a project
       tags:
         - Projects
+  /api/v1/workspaces/{slug}/projects/{project}/cycles:
+    get:
+      description: The active one first, then the next ones, then the completed ones, the last one first.
+      operationId: list-cycles
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - explode: false
+          in: query
+          name: state
+          schema:
+            enum:
+              - active
+              - upcoming
+              - completed
+            type: string
+        - description: Part of a name.
+          explode: false
+          in: query
+          name: search
+          schema:
+            description: Part of a name.
+            maxLength: 80
+            pattern: ^[^\p{Cc}]*$
+            patternDescription: text on one line
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 2000
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the cycles of a project
+      tags:
+        - Cycles
+    post:
+      description: For everyone who sees the project but guests. Days that another cycle of the project has already get 409 with the code `cycle_overlap`.
+      operationId: create-cycle
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewCycleBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleBody"
+          description: Created
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Plan a cycle
+      tags:
+        - Cycles
+  /api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}:
+    delete:
+      description: For everyone who sees the project but guests. Its work items stay, without a cycle. A completed cycle gets 409 with the code `cycle_completed`.
+      operationId: delete-cycle
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: cycle
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Delete a cycle
+      tags:
+        - Cycles
+    get:
+      operationId: get-cycle
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: cycle
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get a cycle
+      tags:
+        - Cycles
+    patch:
+      description: For everyone who sees the project but guests. Fields that are missing stay as they are. Days that another cycle of the project has already get 409 with the code `cycle_overlap`. An outdated version gets 409 with the code `version_conflict`, and a completed cycle 409 with the code `cycle_completed`.
+      operationId: update-cycle
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: cycle
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CycleChangeBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Change a cycle
+      tags:
+        - Cycles
+  /api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress:
+    get:
+      description: How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment.
+      operationId: get-cycle-progress
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: cycle
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleProgressBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the progress of a cycle
+      tags:
+        - Cycles
   /api/v1/workspaces/{slug}/projects/{project}/export:
     get:
       description: "For everyone who sees the project. A CSV file with all work items that are not archived, which create-import understands. Assignees are email addresses, or names for guests. Values that a spreadsheet would run as a formula start with an apostrophe, which an import removes again. An import takes up to 10,000 rows and 10 MB: split a larger file first."
@@ -6656,6 +8478,24 @@ paths:
               type: string
             maxItems: 100
             type: array
+        - description: IDs of cycles, active for the cycle that is active now, or none for work items without a cycle.
+          explode: false
+          in: query
+          name: cycle
+          schema:
+            description: IDs of cycles, active for the cycle that is active now, or none for work items without a cycle.
+            items:
+              type: string
+            maxItems: 100
+            type: array
+        - description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
+          explode: false
+          in: query
+          name: scope
+          schema:
+            description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
+            maxLength: 100
+            type: string
         - description: Part of the title.
           explode: false
           in: query
@@ -6685,6 +8525,7 @@ paths:
               - status
               - priority
               - assignee
+              - cycle
               - label
             type: string
       responses:
@@ -6776,6 +8617,24 @@ paths:
               type: string
             maxItems: 100
             type: array
+        - description: IDs of cycles, active for the cycle that is active now, or none for work items without a cycle.
+          explode: false
+          in: query
+          name: cycle
+          schema:
+            description: IDs of cycles, active for the cycle that is active now, or none for work items without a cycle.
+            items:
+              type: string
+            maxItems: 100
+            type: array
+        - description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
+          explode: false
+          in: query
+          name: scope
+          schema:
+            description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
+            maxLength: 100
+            type: string
         - description: Part of the title.
           explode: false
           in: query
@@ -6804,6 +8663,7 @@ paths:
               - status
               - priority
               - assignee
+              - cycle
             type: string
         - description: The key of a group from list-work-item-groups.
           explode: false
@@ -7426,6 +9286,179 @@ paths:
       summary: List the comments and changes of a work item
       tags:
         - Work items
+  /api/v1/workspaces/{slug}/work-items/{item}/attachments:
+    get:
+      description: "In the order in which they were added. Files in comments are not in it: they come with the activity."
+      operationId: list-attachments
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the work item, or its code.
+          in: path
+          name: item
+          required: true
+          schema:
+            description: The ID of the work item, or its code.
+            examples:
+              - WEB-12
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttachmentListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the files of a work item
+      tags:
+        - Attachments
+    post:
+      description: For everyone who sees the project. The body is the file itself. get-instance says how large it may be; a larger one gets 413 with the code `file_too_large` as soon as that is known. Other codes are `disk_full`, `storage_unavailable` and `upload_interrupted`.
+      operationId: create-attachment
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the work item, or its code.
+          in: path
+          name: item
+          required: true
+          schema:
+            description: The ID of the work item, or its code.
+            examples:
+              - WEB-12
+            maxLength: 200
+            type: string
+        - description: What the file is called. Folders and characters that nobody can see are left out, and very long names are shortened.
+          explode: false
+          in: query
+          name: name
+          required: true
+          schema:
+            description: What the file is called. Folders and characters that nobody can see are left out, and very long names are shortened.
+            examples:
+              - report.pdf
+            maxLength: 1000
+            type: string
+        - description: "Keep it for a comment: nobody sees it before create-comment gets its ID. It is deleted after 7 days without one."
+          explode: false
+          in: query
+          name: draft
+          schema:
+            description: "Keep it for a comment: nobody sees it before create-comment gets its ID. It is deleted after 7 days without one."
+            type: boolean
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              contentMediaType: application/octet-stream
+              format: binary
+              type: string
+        description: The content of the file.
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttachmentBody"
+          description: Created
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request Entity Too Large
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+        "507":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Insufficient Storage
+      security:
+        - session: []
+      summary: Attach a file to a work item
+      tags:
+        - Attachments
   /api/v1/workspaces/{slug}/work-items/{item}/comments:
     post:
       description: For everyone who sees the project.
@@ -7453,7 +9486,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CommentText"
+              $ref: "#/components/schemas/CreateCommentInputBody"
         required: true
       responses:
         "201":
@@ -7844,6 +9877,24 @@ paths:
               type: string
             maxItems: 100
             type: array
+        - description: IDs of cycles, active for the cycle that is active now, or none for work items without a cycle.
+          explode: false
+          in: query
+          name: cycle
+          schema:
+            description: IDs of cycles, active for the cycle that is active now, or none for work items without a cycle.
+            items:
+              type: string
+            maxItems: 100
+            type: array
+        - description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
+          explode: false
+          in: query
+          name: scope
+          schema:
+            description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
+            maxLength: 100
+            type: string
         - description: Part of the title.
           explode: false
           in: query
@@ -7871,6 +9922,7 @@ paths:
               - status
               - priority
               - assignee
+              - cycle
               - none
             type: string
         - explode: false
@@ -7909,3 +9961,102 @@ paths:
       summary: Find the work items before and after one in a list
       tags:
         - Work items
+  /api/v1/workspaces/{slug}/work-items/{item}/subscription:
+    get:
+      description: Whoever creates, gets or comments on a work item follows it, until they choose something else.
+      operationId: get-subscription
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the work item, or its code.
+          in: path
+          name: item
+          required: true
+          schema:
+            description: The ID of the work item, or its code.
+            examples:
+              - WEB-12
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Find out whether you follow a work item
+      tags:
+        - Inbox
+    put:
+      description: The choice stays, also when you comment on the work item or get it later.
+      operationId: set-subscription
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the work item, or its code.
+          in: path
+          name: item
+          required: true
+          schema:
+            description: The ID of the work item, or its code.
+            examples:
+              - WEB-12
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubscriptionBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Follow a work item, or stop following it
+      tags:
+        - Inbox

@@ -42,6 +42,12 @@ UPDATE workspaces SET name = @name, slug = @slug, description = @description, ti
 WHERE id = @id
 RETURNING *;
 
+-- name: SetLogo :one
+UPDATE workspaces SET logo_id = @logo_id, version = version + 1, updated_at = now() WHERE id = @id RETURNING *;
+
+-- name: GetLogo :one
+SELECT logo_id FROM workspaces WHERE id = @id;
+
 -- name: ArchiveWorkspace :one
 UPDATE workspaces SET archived_at = now(), updated_at = now() WHERE id = @id RETURNING archived_at;
 
@@ -137,6 +143,10 @@ RETURNING expires_at;
 
 -- name: DeleteJoinLink :one
 DELETE FROM join_links WHERE workspace_id = @workspace_id RETURNING id;
+
+-- name: GetToday :one
+-- The day that it is in the timezone of the workspace.
+SELECT (now() AT TIME ZONE timezone)::date AS today FROM workspaces WHERE id = @id;
 
 -- name: ShareWorkspace :one
 -- Roles cannot change until the transaction ends, because that needs LockWorkspace.

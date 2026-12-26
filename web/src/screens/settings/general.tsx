@@ -3,7 +3,9 @@ import type { User, Workspace } from "../../api/client";
 import { TimezoneOptions } from "../../components/timezone-select";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
+import { WorkspaceLogo } from "../../components/brand";
 import { TextAreaField, TextField } from "../../components/field";
+import { PictureControls, pictureHint, PictureProblem } from "../../components/picture-controls";
 import { Select } from "../../components/select";
 import { required, useFieldErrors } from "../../form";
 import { can } from "../../roles";
@@ -52,7 +54,38 @@ export function GeneralScreen({ user, workspace }: { user: User; workspace: Work
 
 type Settings = ReturnType<typeof useWorkspaceSettings>;
 
-function ProfileCard({ settings: { saved, draft, edit, profile, conflict } }: { settings: Settings }) {
+/** The logo is saved as soon as it is chosen, apart from the texts below it. */
+function LogoRow({ settings: { saved, logo, conflict } }: { settings: Settings }) {
+  const [refused, setRefused] = useState<string>();
+  const start = (file?: File) => {
+    setRefused(undefined);
+    logo.mutate(file);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex gap-4 max-sm:flex-col max-sm:gap-3 sm:items-center">
+        <WorkspaceLogo workspace={saved} size={64} radius={14} />
+        <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
+          <h3 className="text-[14px] font-medium">Workspace logo</h3>
+          <p className="text-[13px] text-muted-foreground">{pictureHint}</p>
+        </div>
+        <PictureControls
+          of="logo"
+          small
+          hasPicture={saved.logo_id !== undefined}
+          pending={logo.isPending ? (logo.variables ? "upload" : "remove") : undefined}
+          onUpload={start}
+          onRemove={start}
+          onRefuse={setRefused}
+        />
+      </div>
+      <PictureProblem message={refused ?? (conflict ? undefined : logo.error?.message)} />
+    </div>
+  );
+}
+
+function ProfileCard({ settings }: { settings: Settings }) {
+  const { saved, draft, edit, profile, conflict } = settings;
   const [typing, setTyping] = useState(false); // since the last time it was saved
   const slugChanged = draft.slug !== saved.slug;
   const availability = useSlugAvailability(slugChanged ? draft.slug : "");
@@ -83,6 +116,7 @@ function ProfileCard({ settings: { saved, draft, edit, profile, conflict } }: { 
       <form noValidate onSubmit={submit}>
         <div className="flex flex-col gap-[18px] px-4 pt-4 pb-5 sm:px-6">
           {formError && <Alert title="Couldn't save the changes">{formError.message}</Alert>}
+          <LogoRow settings={settings} />
           <div className="flex flex-col gap-[18px] sm:flex-row sm:gap-4">
             <TextField
               label="Workspace name"

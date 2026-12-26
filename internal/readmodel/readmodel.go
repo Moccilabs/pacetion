@@ -13,17 +13,19 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/readmodel/store"
 )
 
 // Service reads across modules.
 type Service struct {
-	db *tenancy.DB
+	db    *tenancy.DB
+	files *storage.Store
 }
 
 // New returns the service.
-func New(db *tenancy.DB) *Service { return &Service{db: db} }
+func New(db *tenancy.DB, files *storage.Store) *Service { return &Service{db: db, files: files} }
 
 type listMembersInput struct {
 	Slug   string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
@@ -72,9 +74,12 @@ func (s *Service) Register(members huma.API) {
 	s.registerLabels(members)
 	s.registerWorkItems(members)
 	s.registerDetails(members)
+	s.registerFiles(members)
 	s.registerImports(members)
 	s.registerOverview(members)
+	s.registerCycles(members)
 	s.registerArchive(members)
+	s.registerInbox(members)
 }
 
 func (s *Service) listMembers(ctx context.Context, actor authz.Actor, in *listMembersInput) (memberListBody, error) {

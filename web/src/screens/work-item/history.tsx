@@ -1,7 +1,9 @@
 import {
   Add01Icon,
   Archive02Icon,
+  Attachment01Icon,
   Calendar03Icon,
+  CalendarSyncIcon,
   Delete02Icon,
   Download01Icon,
   Flag02Icon,
@@ -24,7 +26,7 @@ import { ItemLink } from "./item-link";
 type Entry = { icon: IconSvgElement; text: ReactNode };
 
 /** What an entry of the history says, after the name of whoever did it. An event can have changed several fields. */
-export function entriesOf({ type, imported, changes, work_item: other }: Activity, slug: string): Entry[] {
+export function entriesOf({ type, imported, changes, work_item: other, file_name: file }: Activity, slug: string): Entry[] {
   const named = other && (
     <ItemLink slug={slug} code={other.code} className="rounded-[2px] font-medium text-foreground hover:underline">
       {other.code} {other.title}
@@ -51,6 +53,10 @@ export function entriesOf({ type, imported, changes, work_item: other }: Activit
       return [{ icon: PencilEdit02Icon, text: "changed the description" }];
     case "comment.deleted":
       return [{ icon: Delete02Icon, text: "deleted a comment" }];
+    case "attachment.added":
+      return [{ icon: Attachment01Icon, text: `attached ${file ?? "a file"}` }];
+    case "attachment.removed":
+      return [{ icon: Delete02Icon, text: `deleted the file ${file ?? ""}` }];
     default:
       return []; // from a newer version
   }
@@ -65,6 +71,7 @@ const icons: Record<FieldChange["field"], IconSvgElement> = {
   due_date: Calendar03Icon,
   estimate: HourglassIcon,
   parent: GitBranchIcon,
+  cycle: CalendarSyncIcon,
 };
 
 const entryOf = (change: FieldChange): Entry => ({ icon: icons[change.field], text: sentence(change) });
@@ -90,6 +97,10 @@ function sentence({ field, from, to }: FieldChange): string {
     return after ? `assigned ${after}` : `unassigned ${before ?? "someone"}`;
   }
   if (field === "parent") return after ? `made this a sub-task of ${after}` : `removed this from ${before ?? "its parent"}`;
+  if (field === "cycle") {
+    if (before && after) return `moved this from ${before} to ${after}`;
+    return after ? `added this to ${after}` : `took this out of ${before ?? "its cycle"}`;
+  }
   const name = { title: "title", status: "status", priority: "priority", due_date: "due date", estimate: "estimate" }[field];
   if (before && after) return `changed ${name} from ${before} to ${after}`;
   return after ? `set the ${name} to ${after}` : `removed the ${name}${before ? ` ${before}` : ""}`;

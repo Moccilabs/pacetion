@@ -1,6 +1,6 @@
 -- name: CreateItem :one
-INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by, parent_id)
-VALUES (@id, @workspace_id, @project_id, @number, @title, @status_id, @priority, @assignee_id, @assignee_text, @due_date, @estimate, @document_id, @rank, @created_by, @parent_id)
+INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by, parent_id, cycle_id)
+VALUES (@id, @workspace_id, @project_id, @number, @title, @status_id, @priority, @assignee_id, @assignee_text, @due_date, @estimate, @document_id, @rank, @created_by, @parent_id, @cycle_id)
 RETURNING *;
 
 -- name: LastRank :one
@@ -42,7 +42,8 @@ SELECT * FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.a
 
 -- name: UpdateItem :one
 UPDATE work_items SET title = @title, status_id = @status_id, priority = @priority, assignee_id = @assignee_id,
-    assignee_text = @assignee_text, due_date = @due_date, estimate = @estimate, rank = @rank, parent_id = @parent_id, version = version + 1, updated_at = now()
+    assignee_text = @assignee_text, due_date = @due_date, estimate = @estimate, rank = @rank, parent_id = @parent_id,
+    cycle_id = @cycle_id, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
@@ -87,6 +88,11 @@ SELECT count(*) FROM work_items WHERE workspace_id = @workspace_id AND project_i
 -- name: ReplaceStatus :many
 UPDATE work_items SET status_id = @to_status, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND status_id = @from_status
+RETURNING id, version;
+
+-- name: ClearCycle :many
+UPDATE work_items SET cycle_id = NULL, version = version + 1, updated_at = now()
+WHERE workspace_id = @workspace_id AND project_id = @project_id AND cycle_id = sqlc.arg(cycle_id)::uuid
 RETURNING id, version;
 
 -- name: ListAssignees :many
@@ -134,6 +140,19 @@ INSERT INTO work_item_comment_mentions (workspace_id, comment_id, user_id)
 SELECT @workspace_id::uuid, @comment_id::uuid, unnest(sqlc.arg(user_ids)::uuid[])
 ON CONFLICT DO NOTHING;
 
+-- name: Attach :exec
+INSERT INTO work_item_attachments (file_id, workspace_id, work_item_id, comment_id)
+SELECT unnest(sqlc.arg(file_ids)::uuid[]), @workspace_id, @work_item_id, @comment_id;
+
+-- name: GetAttachment :one
+SELECT * FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_id = @file_id;
+
+-- name: ListCommentFiles :many
+SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND comment_id = @comment_id ORDER BY file_id;
+
+-- name: ListNeededFiles :many
+SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_id = ANY (sqlc.arg(ids)::uuid[]);
+
 -- name: FindExpired :one
 -- A project with a work item that was archived long enough ago.
 SELECT project_id FROM work_items WHERE workspace_id = @workspace_id AND archived_at <= now() - sqlc.arg(retention)::interval ORDER BY archived_at LIMIT 1;
@@ -156,3 +175,11 @@ RETURNING w.id, w.version, p.id AS parent_id, p.number AS parent_number;
 
 -- name: DeleteItems :exec
 DELETE FROM work_items WHERE workspace_id = @workspace_id AND id = ANY (sqlc.arg(ids)::uuid[]);
+
+-- name: ListInvolved :many
+-- Who created a work item, has it, or has commented on it. Nobody once it is deleted.
+SELECT w.created_by::uuid AS user_id FROM work_items w WHERE w.workspace_id = @workspace_id AND w.id = @id AND w.created_by IS NOT NULL
+UNION
+SELECT a.assignee_id::uuid FROM work_items a WHERE a.workspace_id = @workspace_id AND a.id = @id AND a.assignee_id IS NOT NULL
+UNION
+SELECT c.created_by::uuid FROM work_item_comments c WHERE c.workspace_id = @workspace_id AND c.work_item_id = @id AND c.created_by IS NOT NULL;

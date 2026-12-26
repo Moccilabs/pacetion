@@ -27,7 +27,9 @@ func RegisterExport(r *export.Registry) {
 				UNION SELECT created_by FROM work_items WHERE workspace_id = $1 UNION SELECT invited_by FROM invites WHERE workspace_id = $1
 				UNION SELECT created_by FROM imports WHERE workspace_id = $1 UNION SELECT started_by FROM imports WHERE workspace_id = $1
 				UNION SELECT created_by FROM work_item_links WHERE workspace_id = $1 UNION SELECT created_by FROM work_item_comments WHERE workspace_id = $1
-				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1)
+				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1
+				UNION SELECT created_by FROM files WHERE workspace_id = $1 UNION SELECT user_id FROM notifications WHERE workspace_id = $1
+				UNION SELECT actor_id FROM notifications WHERE workspace_id = $1 UNION SELECT user_id FROM subscriptions WHERE workspace_id = $1)
 			ORDER BY u.id`,
 	})
 	r.AddSheet(export.Sheet{
@@ -101,6 +103,16 @@ func itemCells(row store.ListWorkItemsToExportRow) []export.Cell {
 // mention is how a comment names a person.
 var mention = regexp.MustCompile(`<@([0-9a-fA-F-]{36})>`)
 
+// withNames puts names in the place of mentions. The keys are IDs in lower case.
+func withNames(text string, names map[string]string) string {
+	return mention.ReplaceAllStringFunc(text, func(found string) string {
+		if name, ok := names[strings.ToLower(found[2:len(found)-1])]; ok {
+			return "@" + name
+		}
+		return found
+	})
+}
+
 func commentRows(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, write func(cells ...export.Cell) error) error {
 	page := store.ListCommentsToExportParams{WorkspaceID: workspaceID, ProjectID: projectID, MaxRows: exportedAtOnce}
 	for {
@@ -113,13 +125,7 @@ func commentRows(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUI
 			if err := json.Unmarshal(c.Mentions, &names); err != nil {
 				return err
 			}
-			text := mention.ReplaceAllStringFunc(c.Body, func(found string) string {
-				if name, ok := names[strings.ToLower(found[2:len(found)-1])]; ok {
-					return "@" + name
-				}
-				return found
-			})
-			if err := write(export.Text(fmt.Sprintf("%s-%d", c.Identifier, c.Number)), export.Text(c.Author), moment(&c.CreatedAt), moment(c.EditedAt), export.Text(text)); err != nil {
+			if err := write(export.Text(fmt.Sprintf("%s-%d", c.Identifier, c.Number)), export.Text(c.Author), moment(&c.CreatedAt), moment(c.EditedAt), export.Text(withNames(c.Body, names))); err != nil {
 				return err
 			}
 			page.After = c.ID

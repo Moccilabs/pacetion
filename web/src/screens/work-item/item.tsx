@@ -13,11 +13,13 @@ import { Menu, MenuItem } from "../../components/menu";
 import { Modal } from "../../components/modal";
 import { useToast } from "../../components/toast";
 import { shortTimeAgo } from "../../time";
+import { SubscribeButton } from "../inbox/subscription";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
 import { useArchive, useItemChange, useRestore } from "../work-items/changes";
 import { filtersOf, type ListSearch, priorities, viewOf } from "../work-items/view";
 import { Activity } from "./activity";
+import { Attachments } from "./attachments";
 import { Description } from "./description";
 import { ItemLink, useListState } from "./item-link";
 import { ItemSearch } from "./item-search";
@@ -82,6 +84,7 @@ function TopBar({ slug, project, details, list }: TopBarProps) {
       <div className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0.5">
         {list && !details.archived_at && <Pager slug={slug} id={item.id} list={list} />}
         <CopyLinkIcon text={`${window.location.origin}/${slug}/work-items/${item.code}`} icon={Link01Icon} />
+        {!details.archived_at && <SubscribeButton key={item.id} slug={slug} item={item.id} />}
         {!details.archived_at && <ItemActions slug={slug} project={project.id} item={item} />}
       </div>
     </div>
@@ -200,6 +203,7 @@ function Content({ user, slug, details }: { user: User; slug: string; details: W
             <Description slug={slug} id={item.id} readOnly={readOnly} />
           </div>
           <SubTasks place={place} item={item} statuses={statuses} readOnly={readOnly} />
+          <Attachments slug={slug} id={item.id} readOnly={readOnly} />
           <Activity place={place} id={item.id} timezone={user.timezone} readOnly={readOnly} />
         </div>
       </div>

@@ -10,6 +10,7 @@ import { type Draft, mention, moved, searchAt } from "./mentions";
 type Props = {
   place: { slug: string; project: string };
   label: string;
+  placeholder?: string;
   draft: Draft;
   onChange: (draft: Draft) => void;
   onSend: () => void;
@@ -18,6 +19,10 @@ type Props = {
   error: Error | null;
   /** Begins to write at once. */
   focused?: boolean;
+  /** What goes with the text. */
+  files?: ReactNode;
+  /** The buttons at the beginning. */
+  tools?: ReactNode;
   /** The buttons at the end. */
   children: ReactNode;
 };
@@ -25,7 +30,7 @@ type Props = {
 const maxShown = 6;
 
 /** A field for the text of a comment. After an @ it offers the people who see the project. */
-export function CommentForm({ place, label, draft, onChange, onSend, onCancel, pending, error, focused = false, children }: Props) {
+export function CommentForm({ place, label, placeholder = "Leave a comment… use @ to mention", draft, onChange, onSend, onCancel, pending, error, focused = false, files, tools, children }: Props) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState<number>();
@@ -108,7 +113,7 @@ export function CommentForm({ place, label, draft, onChange, onSend, onCancel, p
           aria-autocomplete="list"
           aria-controls={chosen && `${id}-people`}
           aria-activedescendant={chosen && `${id}-${chosen.user_id}`}
-          placeholder="Leave a comment… use @ to mention"
+          placeholder={placeholder}
           value={draft.text}
           readOnly={pending}
           onChange={(event) => change({ ...draft, text: event.target.value }, event.target.selectionStart)}
@@ -142,10 +147,12 @@ export function CommentForm({ place, label, draft, onChange, onSend, onCancel, p
           {isOpen && (matches.length > 0 ? `${matches.length} people, use the arrow keys` : "")}
         </span>
       </div>
+      {files}
       <p id={`${id}-error`} role="alert" className="text-[12px] break-words text-destructive empty:hidden">
         {message}
       </p>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {tools}
         <button
           type="button"
           aria-label="Mention someone"
@@ -153,11 +160,11 @@ export function CommentForm({ place, label, draft, onChange, onSend, onCancel, p
           disabled={pending}
           onMouseDown={(event) => event.preventDefault()}
           onClick={start}
-          className="-ml-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+          className="flex size-7 first:-ml-1.5 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
         >
           <Icon icon={AtIcon} />
         </button>
-        <div className="ml-auto flex gap-2">{children}</div>
+        <div className="ml-auto flex items-center gap-2">{children}</div>
       </div>
     </form>
   );

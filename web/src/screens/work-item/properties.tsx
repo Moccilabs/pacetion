@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { api, ApiError, type Status, type User, type WorkItem, type WorkItemRef } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
-import { useAllLabels, useWorkItemLinks, workItemKey } from "../../api/queries";
+import { useAllCycles, useAllLabels, useWorkItemLinks, workItemKey } from "../../api/queries";
 import { Avatar } from "../../components/avatar";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
@@ -12,8 +12,8 @@ import { Popover } from "../../components/popover";
 import { useToast } from "../../components/toast";
 import { count } from "../../time";
 import type { Change } from "../work-items/changes";
-import { Assignee, LabelPills, NoAccount, PriorityIcon, refStatus, StatusIcon } from "../work-items/fields";
-import { AssigneePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "../work-items/pickers";
+import { Assignee, CycleIcon, LabelPills, NoAccount, PriorityIcon, refStatus, StatusIcon } from "../work-items/fields";
+import { AssigneePicker, CyclePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "../work-items/pickers";
 import { dayOf, fullDate, priorities, today } from "../work-items/view";
 import { ItemLink } from "./item-link";
 import { ItemSearch } from "./item-search";
@@ -32,6 +32,8 @@ export function Properties({ user, place, item, statuses, readOnly, onSet }: Pro
   const labels = useAllLabels(place.slug);
   const itsLabels = item.label_ids.flatMap((id) => labels.items.find((label) => label.id === id) ?? []);
   const status = statuses.find(({ id }) => id === item.status_id);
+  const cycles = useAllCycles(place.slug, place.project, item.cycle_id !== undefined);
+  const cycle = cycles.items.find(({ id }) => id === item.cycle_id);
   const isOverdue = item.due_date !== undefined && status?.category !== "done" && item.due_date < today(user.timezone);
   const none = <span className="font-normal text-muted-foreground">None</span>;
   return (
@@ -133,6 +135,19 @@ export function Properties({ user, place, item, statuses, readOnly, onSet }: Pro
         readOnly={readOnly}
       >
         {(close) => <EstimatePicker value={item.estimate} onPick={(estimate) => (close(), onSet({ estimate }))} />}
+      </Property>
+      <Property
+        name="Cycle"
+        value={item.cycle_id === undefined ? "none" : (cycle?.name ?? "loading")}
+        shown={
+          <>
+            <CycleIcon state={cycle?.state} />
+            {item.cycle_id === undefined ? none : <span className="truncate">{cycle?.name}</span>}
+          </>
+        }
+        readOnly={readOnly}
+      >
+        {(close) => <CyclePicker {...place} value={item.cycle_id ?? null} onPick={(id) => (close(), id !== item.cycle_id && onSet({ cycle_id: id }))} />}
       </Property>
       <hr className="my-2.5 border-border" />
       <Row name="Created by">

@@ -387,6 +387,30 @@ func (q *Queries) ListAccess(ctx context.Context, arg ListAccessParams) ([]ListA
 	return items, nil
 }
 
+const listArchivedProjects = `-- name: ListArchivedProjects :many
+SELECT id FROM projects WHERE workspace_id = $1 AND archived_at IS NOT NULL
+`
+
+func (q *Queries) ListArchivedProjects(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listArchivedProjects, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEveryProject = `-- name: ListEveryProject :many
 SELECT id, identifier FROM projects WHERE workspace_id = $1 ORDER BY identifier
 `

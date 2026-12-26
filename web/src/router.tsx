@@ -3,12 +3,14 @@ import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet
 import { ApiError, type Project, type WorkItemDetails } from "./api/client";
 import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
+import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
 import { installationParts, ssoOf, ssoPage, workspacePage } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
+import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
 import { DashboardScreen } from "./screens/dashboard";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
@@ -16,6 +18,8 @@ import { GetStartedScreen } from "./screens/get-started";
 import { ChooseFileScreen } from "./screens/imports/choose-file";
 import { ImportScreen } from "./screens/imports/import";
 import { ImportExportScreen } from "./screens/imports/import-export";
+import { InboxScreen } from "./screens/inbox/inbox";
+import { parseInboxSearch } from "./screens/inbox/view";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
@@ -189,11 +193,12 @@ const workspaceRoute = createRoute({
     return { user, workspace };
   },
   component: function InWorkspace() {
+    const { user, workspace } = workspaceRoute.useRouteContext();
     return (
-      <>
-        <LiveUpdates {...workspaceRoute.useRouteContext()} />
+      <PicturesProvider slug={workspace.slug}>
+        <LiveUpdates user={user} workspace={workspace} />
         <Outlet />
-      </>
+      </PicturesProvider>
     );
   },
 });
@@ -216,10 +221,10 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
-async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch = {}) {
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch | CyclesSearch = {}) {
   let project: Project;
   try {
     project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
@@ -259,6 +264,17 @@ const workItemsRoute = createRoute({
   },
 });
 
+const cyclesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/cycles",
+  validateSearch: parseCyclesSearch,
+  beforeLoad: async ({ context, params, search }) => ({ project: await requireProject(context, params, "/$slug/projects/$project/cycles", search) }),
+  component: function Cycles() {
+    const { user, workspace, project } = cyclesRoute.useRouteContext();
+    return <CyclesScreen key={project.id} user={user} workspace={workspace} project={project} state={cyclesRoute.useSearch().state} />;
+  },
+});
+
 const workItemRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/work-items/$item",
@@ -290,6 +306,18 @@ const archiveRoute = createRoute({
   component: function Archive() {
     const { user, workspace } = archiveRoute.useRouteContext();
     return <ArchiveScreen key={workspace.id} user={user} workspace={workspace} tab={archiveRoute.useSearch().tab ?? "all"} />;
+  },
+});
+
+const inboxRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/inbox",
+  validateSearch: parseInboxSearch,
+  component: function Inbox() {
+    const { user, workspace } = inboxRoute.useRouteContext();
+    // The router keeps rejected parameters.
+    const { tab = "all", notification } = parseInboxSearch(inboxRoute.useSearch());
+    return <InboxScreen key={workspace.id} user={user} workspace={workspace} tab={tab} open={notification} />;
   },
 });
 
@@ -485,8 +513,10 @@ const routeTree = rootRoute.addChildren([
     projectsRoute,
     projectRoute,
     workItemsRoute,
+    cyclesRoute,
     workItemRoute,
     archiveRoute,
+    inboxRoute,
     generalRoute,
     profileRoute,
     preferencesRoute,

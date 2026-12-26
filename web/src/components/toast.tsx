@@ -3,7 +3,14 @@ import { createContext, type ReactNode, use, useEffect, useEffectEvent, useState
 import { Button } from "./button";
 import { Icon } from "./icon";
 
-type Toast = { title: string; description: string; failed?: boolean; action?: { label: string; run: () => void } };
+type Toast = {
+  title: string;
+  description: string;
+  failed?: boolean;
+  action?: { label: string; run: () => void };
+  /** Takes the place of the one before about the same thing, when many can follow each other quickly. */
+  topic?: string;
+};
 
 const ShowToast = createContext<(toast: Toast) => void>(() => {});
 
@@ -17,7 +24,7 @@ let lastId = 0;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<(Toast & { id: number })[]>([]);
-  const [show] = useState(() => (toast: Toast) => setToasts((current) => [...current, { ...toast, id: ++lastId }]));
+  const [show] = useState(() => (toast: Toast) => setToasts((current) => [...current.filter(({ topic }) => !topic || topic !== toast.topic), { ...toast, id: ++lastId }]));
   return (
     <ShowToast value={show}>
       {children}

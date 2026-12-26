@@ -30,6 +30,7 @@ type workItemBody struct {
 	DueDate      *httpapi.Date   `json:"due_date,omitempty"`
 	Estimate     *int32          `json:"estimate,omitempty" minimum:"0" maximum:"100" doc:"In points."`
 	ParentID     *uuid.UUID      `json:"parent_id,omitempty" doc:"The work item that this one is a sub-task of. That one may be archived."`
+	CycleID      *uuid.UUID      `json:"cycle_id,omitempty" doc:"The cycle that it belongs to. Missing when it is in none."`
 	CreatedBy    *itemPersonBody `json:"created_by,omitempty" doc:"Missing when the account is gone."`
 	Version      int32           `json:"version" doc:"Send it along when you change the work item."`
 	CreatedAt    time.Time       `json:"created_at"`
@@ -40,7 +41,7 @@ type workItemBody struct {
 func toBody(i Item) workItemBody {
 	body := workItemBody{
 		ID: i.ID, Code: i.Code, Title: i.Title, StatusID: i.StatusID, Priority: i.Priority, AssigneeText: i.AssigneeText, LabelIDs: i.LabelIDs,
-		DueDate: httpapi.NewDate(i.DueDate), Estimate: i.Estimate, ParentID: i.ParentID, Version: i.Version,
+		DueDate: httpapi.NewDate(i.DueDate), Estimate: i.Estimate, ParentID: i.ParentID, CycleID: i.CycleID, Version: i.Version,
 		CreatedAt: i.CreatedAt.UTC(), UpdatedAt: i.UpdatedAt.UTC(), CanArchive: i.CanArchive,
 	}
 	if body.LabelIDs == nil {
@@ -77,6 +78,7 @@ type newWorkItemBody struct {
 	DueDate     *httpapi.Date `json:"due_date,omitempty"`
 	Estimate    *int32        `json:"estimate,omitempty" minimum:"0" maximum:"100"`
 	ParentID    *uuid.UUID    `json:"parent_id,omitempty" doc:"The ID of a work item of the same project. The new one becomes its sub-task."`
+	CycleID     *uuid.UUID    `json:"cycle_id,omitempty" doc:"A cycle of the project that is not completed."`
 }
 
 type createItemInput struct {
@@ -98,11 +100,12 @@ type Change struct {
 	LabelIDs   *[]uuid.UUID                   `json:"label_ids,omitempty" nullable:"false" maxItems:"30" doc:"All labels that it has afterwards. Only one of the group type."`
 	DueDate    httpapi.Optional[httpapi.Date] `json:"due_date,omitempty" required:"false" doc:"null removes it."`
 	Estimate   httpapi.Optional[int32]        `json:"estimate,omitempty" required:"false" minimum:"0" maximum:"100" doc:"null removes it."`
+	CycleID    httpapi.Optional[uuid.UUID]    `json:"cycle_id,omitempty" required:"false" doc:"A cycle of the project that is not completed. It replaces the one that the work item is in. null takes it out."`
 }
 
 func (b Change) fields() fields {
 	return fields{
-		StatusID: b.StatusID, Priority: b.Priority, Assignee: b.AssigneeID, LabelIDs: b.LabelIDs, DueDate: b.DueDate, Estimate: b.Estimate,
+		StatusID: b.StatusID, Priority: b.Priority, Assignee: b.AssigneeID, LabelIDs: b.LabelIDs, DueDate: b.DueDate, Estimate: b.Estimate, CycleID: b.CycleID,
 	}
 }
 
@@ -186,6 +189,7 @@ func (s *Service) Register(members huma.API) {
 			DueDate:  httpapi.Optional[httpapi.Date]{Sent: true, Value: b.DueDate},
 			Estimate: httpapi.Optional[int32]{Sent: true, Value: b.Estimate},
 			ParentID: httpapi.Optional[uuid.UUID]{Sent: true, Value: b.ParentID},
+			CycleID:  httpapi.Optional[uuid.UUID]{Sent: true, Value: b.CycleID},
 		}})
 		return &itemOutput{Body: toBody(item)}, err
 	})
@@ -235,6 +239,7 @@ func (s *Service) Register(members huma.API) {
 
 	s.registerLinks(members)
 	s.registerComments(members)
+	s.registerAttachments(members)
 
 	huma.Register(members, huma.Operation{
 		OperationID: "update-work-items", Method: http.MethodPatch, Path: "/work-items", Tags: tags,

@@ -27,6 +27,9 @@ type fields struct {
 	DueDate  httpapi.Optional[httpapi.Date]
 	Estimate httpapi.Optional[int32]
 	ParentID httpapi.Optional[uuid.UUID] // needs the project to be held alone
+	CycleID  httpapi.Optional[uuid.UUID]
+	// category is the one of StatusID, once check has found the status.
+	category string
 }
 
 // people returns the new assignee, if there is one.
@@ -50,12 +53,24 @@ func (s *Service) check(ctx context.Context, tx pgx.Tx, actor authz.Actor, roles
 	}
 	if in.StatusID != nil {
 		for _, project := range projects {
-			statuses, _, err := s.projects.Statuses(ctx, tx, actor.WorkspaceID, project)
+			categories, err := s.projects.StatusCategories(ctx, tx, actor.WorkspaceID, project)
 			if err != nil {
 				return err
 			}
-			if !slices.Contains(statuses, *in.StatusID) {
+			if in.category = categories[*in.StatusID]; in.category == "" {
 				problems = append(problems, errStatus)
+				break
+			}
+		}
+	}
+	if id := in.CycleID.Value; id != nil {
+		for _, project := range projects {
+			ok, err := s.cycles.TakesItems(ctx, tx, actor.WorkspaceID, project, *id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				problems = append(problems, errCycle)
 				break
 			}
 		}
@@ -239,7 +254,7 @@ func (s *Service) insert(ctx context.Context, c command, projectID uuid.UUID, nu
 	row := store.CreateItemParams{
 		ID: id, WorkspaceID: workspaceID, ProjectID: projectID, Number: number, Title: *in.Title, StatusID: *in.StatusID, Priority: *in.Priority,
 		AssigneeID: in.Assignee.Value, AssigneeText: in.AssigneeText, DueDate: in.DueDate.Value.Stored(), Estimate: in.Estimate.Value,
-		Rank: place, CreatedBy: &c.actor.UserID, ParentID: in.ParentID.Value,
+		Rank: place, CreatedBy: &c.actor.UserID, ParentID: in.ParentID.Value, CycleID: in.CycleID.Value,
 	}
 	if description := strings.TrimSpace(in.Description); description != "" {
 		document, err := s.texts.CreatePlain(ctx, c.tx, workspaceID, subject, id, description)
@@ -255,9 +270,9 @@ func (s *Service) insert(ctx context.Context, c command, projectID uuid.UUID, nu
 		return created, e, err
 	}
 	return created, changed(c.actor, projectID, id, event.WorkItemCreated, created.Version, map[string]event.Change{
-		"title": {New: row.Title}, "status_id": {New: row.StatusID}, "priority": {New: row.Priority}, "assignee_id": {New: row.AssigneeID},
+		"title": {New: row.Title}, "status_id": {New: row.StatusID, NewCategory: in.category}, "priority": {New: row.Priority}, "assignee_id": {New: row.AssigneeID},
 		"assignee_text": {New: row.AssigneeText}, "label_ids": {New: *in.LabelIDs}, "due_date": {New: in.DueDate.Value},
-		"estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID}, "parent_id": {New: row.ParentID},
+		"estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID}, "parent_id": {New: row.ParentID}, "cycle_id": {New: row.CycleID},
 	}), nil
 }
 
@@ -275,6 +290,7 @@ func (in *fields) apply(row *store.WorkItem, labels *[]uuid.UUID) map[string]eve
 	}
 	setOptional(changes, "estimate", &row.Estimate, in.Estimate)
 	setOptional(changes, "parent_id", &row.ParentID, in.ParentID)
+	setOptional(changes, "cycle_id", &row.CycleID, in.CycleID)
 	if in.DueDate.Sent && !sameDay(row.DueDate, in.DueDate.Value.Stored()) {
 		changes["due_date"] = event.Change{Old: httpapi.NewDate(row.DueDate), New: in.DueDate.Value}
 		row.DueDate = in.DueDate.Value.Stored()
@@ -385,7 +401,7 @@ func (s *Service) save(ctx context.Context, c command, row store.WorkItem, label
 	}
 	return c.q.UpdateItem(ctx, store.UpdateItemParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank, ParentID: row.ParentID,
+		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank, ParentID: row.ParentID, CycleID: row.CycleID,
 	})
 }
 

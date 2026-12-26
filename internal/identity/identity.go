@@ -24,6 +24,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
+	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
 
@@ -63,15 +64,16 @@ type Service struct {
 	// sendsEmail tells whether reset links go out by email. Without it, the admin of the
 	// installation makes them with a command.
 	sendsEmail bool
+	files      *storage.Store
 }
 
 // New returns the service. jobs must know the jobs from AddJobs.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], invites Invites, rule *PasswordRule, links *Links, sendsEmail bool) (*Service, error) {
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], invites Invites, rule *PasswordRule, links *Links, sendsEmail bool, files *storage.Store) (*Service, error) {
 	h, err := newHasher()
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, jobs: jobs, hasher: h, invites: invites, rule: rule, links: links, sendsEmail: sendsEmail}, nil
+	return &Service{db: db, jobs: jobs, hasher: h, invites: invites, rule: rule, links: links, sendsEmail: sendsEmail, files: files}, nil
 }
 
 // User is an account.
@@ -84,6 +86,7 @@ type User struct {
 	Timezone          string // an IANA name, or empty while the user has not chosen one
 	Theme             string
 	PasswordChangedAt time.Time
+	PictureID         *uuid.UUID
 	// HasPassword is false for somebody who has only signed in with a Provider.
 	HasPassword bool
 }

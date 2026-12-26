@@ -6,7 +6,7 @@ export PACETION_TEST_DATABASE_URL ?= postgres://postgres:postgres@127.0.0.1:$(TE
 
 SQLC := cd tools && go tool sqlc -f ../sqlc.yaml
 
-.PHONY: setup web build generate check check-go check-ee check-web check-web-core check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade load
+.PHONY: setup web build generate check check-go check-ee check-web check-web-core check-generated check-licenses test test-db test-db-stop e2e e2e-backup e2e-upgrade e2e-storage load
 
 setup:
 	cd web && npm ci
@@ -83,6 +83,11 @@ e2e-backup:
 # Upgrades an old version, first with a migration that fails, and goes back.
 e2e-upgrade:
 	e2e/upgrade.sh
+
+# Attaches files on the disk and in S3, fills the disk, and backs up and restores. It also runs
+# the tests that need S3.
+e2e-storage:
+	e2e/storage.sh
 
 # Measures how fast 50 people can read 100,000 work items. It takes some minutes, and the result
 # only means something on a machine that does nothing else.

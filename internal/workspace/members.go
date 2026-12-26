@@ -47,24 +47,27 @@ func requireToManage(actor authz.Actor, role authz.Role) error {
 // changes take turns within a workspace. The role of the actor is read again after waiting,
 // because the change before may have been about them.
 func (s *Service) change(ctx context.Context, actor authz.Actor, fn func(tx pgx.Tx, q *store.Queries, actor authz.Actor) error) error {
-	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		// The workspace may have been archived since the request started.
-		if _, err := q.LockWorkspace(ctx, actor.WorkspaceID); errors.Is(err, pgx.ErrNoRows) {
-			return httpapi.NotFound()
-		} else if err != nil {
-			return err
-		}
-		self, err := q.GetMember(ctx, store.GetMemberParams{WorkspaceID: actor.WorkspaceID, UserID: actor.UserID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpapi.NotFound()
-		}
-		if err != nil {
-			return err
-		}
-		actor.Role = authz.Role(self.Role)
-		return fn(tx, q, actor)
-	})
+	return s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error { return changeIn(ctx, tx, actor, fn) })
+}
+
+// changeIn does the same in a transaction that is open already and holds no locks yet.
+func changeIn(ctx context.Context, tx pgx.Tx, actor authz.Actor, fn func(tx pgx.Tx, q *store.Queries, actor authz.Actor) error) error {
+	q := store.New(tx)
+	// The workspace may have been archived since the request started.
+	if _, err := q.LockWorkspace(ctx, actor.WorkspaceID); errors.Is(err, pgx.ErrNoRows) {
+		return httpapi.NotFound()
+	} else if err != nil {
+		return err
+	}
+	self, err := q.GetMember(ctx, store.GetMemberParams{WorkspaceID: actor.WorkspaceID, UserID: actor.UserID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpapi.NotFound()
+	}
+	if err != nil {
+		return err
+	}
+	actor.Role = authz.Role(self.Role)
+	return fn(tx, q, actor)
 }
 
 // changeRole gives a member another role. version is the one the actor has seen.

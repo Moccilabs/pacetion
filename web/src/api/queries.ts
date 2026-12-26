@@ -1,7 +1,7 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Role } from "../roles";
-import { api, ApiError, type Label } from "./client";
+import { api, ApiError, type Cycle, type Label } from "./client";
 import type { operations } from "./schema";
 
 export const instanceQuery = queryOptions({
@@ -72,7 +72,7 @@ function useAllPages<T>({ data, error, hasNextPage, isFetching, fetchNextPage }:
   useEffect(() => {
     if (hasNextPage && !isFetching && !error) void fetchNextPage();
   }, [hasNextPage, isFetching, error, fetchNextPage]);
-  return { items: data?.pages.flatMap((page) => page.items) ?? [], error, isComplete: data !== undefined && !hasNextPage };
+  return { pages: data?.pages, items: data?.pages.flatMap((page) => page.items) ?? [], error, isComplete: data !== undefined && !hasNextPage };
 }
 
 /** Every member of the workspace. */
@@ -80,6 +80,23 @@ export function useEveryone(slug: string) {
   const { items, ...rest } = useAllPages(useInfiniteQuery(membersQuery(slug, { search: "", role: "" })));
   return { members: items, ...rest };
 }
+
+const picturesQuery = (slug: string) =>
+  infiniteQueryOptions({
+    queryKey: ["workspaces", "pictures", slug],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/pictures", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** The pictures of everyone in the workspace who has one. */
+export const usePictures = (slug: string) => useAllPages(useInfiniteQuery(picturesQuery(slug)));
+
+/** The size of the largest file that people can attach. Undefined until it is known. */
+export const useMaxFileSize = (): number | undefined => useQuery({ ...instanceQuery, staleTime: 60_000 }).data?.max_file_bytes;
 
 export const rolesQuery = (slug: string) =>
   queryOptions({
@@ -185,6 +202,35 @@ export const overviewQuery = (slug: string, project: string) =>
     },
   });
 
+/** Everything about the cycles of a workspace, or of one project. */
+export const cyclesKey = (slug: string, ...project: [] | [string]) => ["workspaces", "cycles", slug, ...project];
+
+export type CycleFilter = { state?: Cycle["state"] | undefined; search?: string; limit?: number };
+
+/** The active cycles, then the upcoming ones from the next on, then the completed ones from the last on. */
+export const cyclesQuery = (slug: string, project: string, { state, search = "", limit = 50 }: CycleFilter = {}) =>
+  infiniteQueryOptions({
+    queryKey: [...cyclesKey(slug, project), "list", { state, search, limit }],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit, ...(state && { state }), ...(search && { search }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/cycles", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All cycles of a project, for choosing some of them. */
+export const useAllCycles = (slug: string, project: string, enabled = true) =>
+  useAllPages(useInfiniteQuery({ ...cyclesQuery(slug, project, { limit: 100 }), enabled }));
+
+/** Everything that the page says about one cycle, from one moment. */
+export const cycleProgressQuery = (slug: string, project: string, cycle: string) =>
+  queryOptions({
+    queryKey: [...cyclesKey(slug, project), "progress", cycle],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress", { params: { path: { slug, project, cycle } }, signal })).data!,
+  });
+
 export type ArchiveTab = "all" | "projects" | "work-items";
 
 export const archiveKey = (slug: string) => ["workspaces", "archive", slug];
@@ -199,6 +245,45 @@ export const archiveQuery = (slug: string, tab: ArchiveTab) =>
     },
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor,
+  });
+
+export type InboxTab = "all" | "mentions" | "assigned" | "unread";
+
+/** Everything about the inbox of the user, and what they follow. */
+export const inboxKey = (slug: string, ...part: string[]) => ["workspaces", "inbox", slug, ...part];
+
+/** What is neither done nor snoozed, the latest first. */
+export const inboxQuery = (slug: string, tab: InboxTab) =>
+  infiniteQueryOptions({
+    queryKey: inboxKey(slug, "list", tab),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { tab, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/inbox", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** How many there are in each tab. Every page shows the unread ones, and signals keep them right. */
+export const inboxCountsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "counts"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/inbox/counts", { params: { path: { slug } }, signal })).data!,
+    staleTime: 60_000,
+  });
+
+/** One notification, also when it is done or snoozed. */
+export const notificationQuery = (slug: string, id: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "one", id),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/inbox/{notification}", { params: { path: { slug, notification: id } }, signal })).data!,
+  });
+
+/** Whether the user follows a work item. */
+export const subscriptionQuery = (slug: string, item: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "subscription", item),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/subscription", { params: { path: { slug, item } }, signal })).data!,
   });
 
 /** The projects that the user may import into. */
@@ -318,6 +403,20 @@ const workItemLinksQuery = (slug: string, id: string) =>
 
 /** All work items that one is linked to. */
 export const useWorkItemLinks = (slug: string, id: string) => useAllPages(useInfiniteQuery(workItemLinksQuery(slug, id)));
+
+const attachmentsQuery = (slug: string, id: string) =>
+  infiniteQueryOptions({
+    queryKey: [...workItemKey(slug, id), "attachments"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/attachments", { params: { path: { slug, item: id }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All files of a work item, without those in its comments. */
+export const useAttachments = (slug: string, id: string) => useAllPages(useInfiniteQuery(attachmentsQuery(slug, id)));
 
 type NeighborQuery = NonNullable<operations["get-work-item-neighbors"]["parameters"]["query"]>;
 

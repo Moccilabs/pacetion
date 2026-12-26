@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,44 @@ func TestLoadAppReadsSMTP(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "hunter2") {
 				t.Errorf("the error shows the password: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadAppReadsFileSettings(t *testing.T) {
+	m := validApp()
+	cfg, err := loadApp(env(m))
+	if err != nil || cfg.MaxFileBytes != 50<<20 || cfg.S3 != nil {
+		t.Fatalf("by default %d bytes, %+v, %v", cfg.MaxFileBytes, cfg.S3, err)
+	}
+	m["PACETION_MAX_FILE_MB"] = "200"
+	m["PACETION_S3_ENDPOINT"], m["PACETION_S3_BUCKET"] = "https://minio.example.com:9000/", "files"
+	m["PACETION_S3_ACCESS_KEY"], m["PACETION_S3_SECRET_KEY"] = "access", "hunter2"
+	if cfg, err = loadApp(env(m)); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxFileBytes != 200<<20 || cfg.S3.Endpoint.String() != "https://minio.example.com:9000" || cfg.S3.Region != "us-east-1" || cfg.S3.Bucket != "files" || cfg.S3.SecretKey != "hunter2" {
+		t.Errorf("got %d bytes, %+v", cfg.MaxFileBytes, cfg.S3)
+	}
+	for name, tc := range map[string]struct{ key, value, names string }{
+		"no size":        {"PACETION_MAX_FILE_MB", "0", "PACETION_MAX_FILE_MB"},
+		"unit":           {"PACETION_MAX_FILE_MB", "50MB", "PACETION_MAX_FILE_MB"},
+		"huge":           {"PACETION_MAX_FILE_MB", "99999999999", "PACETION_MAX_FILE_MB"},
+		"no bucket":      {"PACETION_S3_BUCKET", "", "PACETION_S3_BUCKET"},
+		"no key":         {"PACETION_S3_SECRET_KEY", "", "PACETION_S3_SECRET_KEY"},
+		"no scheme":      {"PACETION_S3_ENDPOINT", "minio.example.com:9000", "PACETION_S3_ENDPOINT"},
+		"bucket in path": {"PACETION_S3_ENDPOINT", "https://minio.example.com/files", "PACETION_S3_ENDPOINT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := maps.Clone(m)
+			changed[tc.key] = tc.value
+			_, err := loadApp(env(changed))
+			if err == nil || !strings.Contains(err.Error(), tc.names) {
+				t.Fatalf("want an error naming %s, got %v", tc.names, err)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("the error shows the key: %v", err)
 			}
 		})
 	}

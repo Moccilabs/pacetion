@@ -14,8 +14,8 @@ import (
 )
 
 // Upkeep keeps work items right when their project changes. It works inside the transactions
-// of the project module, which holds the lock on the project or on the whole workspace, and
-// has checked that the actor may do it. Archived items change too, because they can come back.
+// of the modules project and planning, which hold the lock on the project or on the whole workspace, and
+// have checked that the actor may do it. Archived items change too, because they can come back.
 type Upkeep struct {
 	events   *event.Publisher
 	users    Users
@@ -27,6 +27,7 @@ type Upkeep struct {
 // methods.
 type Surroundings interface {
 	StatusNames(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)
+	StatusCategories(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error)
 	HoldArchived(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, archived bool, err error)
 }
 
@@ -56,10 +57,29 @@ func (u *Upkeep) ChangeStatus(ctx context.Context, tx pgx.Tx, actor authz.Actor,
 	if err != nil {
 		return err
 	}
-	change := event.Change{Old: from, New: to, OldName: names[from], NewName: names[to]}
+	categories, err := u.projects.StatusCategories(ctx, tx, actor.WorkspaceID, projectID)
+	if err != nil {
+		return err
+	}
+	change := event.Change{
+		Old: from, New: to, OldName: names[from], NewName: names[to], OldCategory: categories[from], NewCategory: categories[to],
+	}
 	events := make([]event.Event, len(rows))
 	for n, row := range rows {
 		events[n] = changed(actor, projectID, row.ID, event.WorkItemUpdated, row.Version, map[string]event.Change{"status_id": change})
+	}
+	return u.events.Publish(ctx, tx, events...)
+}
+
+// ClearCycle takes all work items out of a cycle that is about to be deleted.
+func (u *Upkeep) ClearCycle(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, cycleID uuid.UUID, name string) error {
+	rows, err := store.New(tx).ClearCycle(ctx, store.ClearCycleParams{WorkspaceID: actor.WorkspaceID, ProjectID: projectID, CycleID: cycleID})
+	if err != nil {
+		return err
+	}
+	events := make([]event.Event, len(rows))
+	for n, row := range rows {
+		events[n] = changed(actor, projectID, row.ID, event.WorkItemUpdated, row.Version, map[string]event.Change{"cycle_id": {Old: cycleID, OldName: name}})
 	}
 	return u.events.Publish(ctx, tx, events...)
 }

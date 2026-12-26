@@ -9,7 +9,7 @@ import (
 
 // labels has the name of each field as people see it in the settings.
 var labels = map[string]string{
-	"name": "Name", "slug": "Workspace URL", "description": "Description", "timezone": "Timezone", "week_start": "Week starts on",
+	"name": "Name", "slug": "Workspace URL", "description": "Description", "timezone": "Timezone", "week_start": "Week starts on", "logo_id": "Logo",
 	"identifier": "Identifier", "lead_id": "Lead", "visibility": "Visibility", "role": "Role", "expires_at": "Valid until",
 	"key": "License key", "valid_until": "Valid until", "features": "Features",
 	"metadata": "Metadata", "metadata_url": "Metadata URL", "id_attribute": "ID attribute", "session_hours": "Session length",
@@ -91,7 +91,7 @@ func describe(c auditChange) string {
 	if !known {
 		label = c.Field
 	}
-	if c.Secret {
+	if c.Secret || c.Field == "logo_id" {
 		return label + " changed"
 	}
 	before, after := c.Old, c.New

@@ -1,5 +1,7 @@
 import { vi } from "vitest";
-import type { Instance, Invite, Label, Member, Session, User, Workspace } from "../api/client";
+import type { Instance, Invite, Label, Member, Notification, Session, User, Workspace } from "../api/client";
+import { answerInbox } from "./inbox";
+import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
 import type { Page } from "./work-item-page";
 import type { FakeWorkItem } from "./work-items";
@@ -19,8 +21,8 @@ export const rafi: User = {
   has_password: true,
 };
 export const permissions = {
-  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "audit_log.view", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
-  admin: ["workspace.view", "workspace.manage", "audit_log.view", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
+  admin: ["workspace.view", "workspace.manage", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage"],
   member: ["workspace.view", "project.create", "member.view"],
   guest: ["workspace.view"],
 };
@@ -75,8 +77,8 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
-/** An in-memory Pacetion. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; pages?: Record<string, Page> } = {}) {
+/** An in-memory Pacetion. `pictures` are those of other people, by their ID. Tests replace single operations with `on`. */
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; pages?: Record<string, Page>; inbox?: Notification[]; pictures?: Record<string, string> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -88,19 +90,32 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     projects: initial.projects ?? [],
     labels: initial.labels ?? [],
     workItems: initial.workItems ?? [],
+    cycles: initial.cycles ?? [],
     pages: initial.pages ?? {},
+    inbox: initial.inbox ?? [],
+    following: {} as Record<string, boolean>,
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];
+  let pictures = 0;
   const signedIn = (answer: () => Answer) => () => (state.user ? answer() : problem(401, "unauthenticated"));
 
   const handlers: Record<string, Handler> = {
     "GET /api/v1/instance": () => {
-      const body: Instance = { version: "0.1.0", edition: "core", features: initial.sendsEmail ? ["email"] : [], setup_required: state.setupRequired };
+      const body: Instance = { version: "0.1.0", edition: "core", features: initial.sendsEmail ? ["email"] : [], setup_required: state.setupRequired, max_file_bytes: 50 << 20 };
       return { body };
     },
     "GET /api/v1/me": signedIn(() => ({ body: state.user })),
     "PATCH /api/v1/me": ({ body }) => {
       state.user = { ...state.user!, ...(body as Partial<User>) };
+      return { body: state.user };
+    },
+    "PUT /api/v1/me/picture": () => {
+      state.user = { ...state.user!, picture_id: `picture-${++pictures}` };
+      return { body: state.user };
+    },
+    "DELETE /api/v1/me/picture": () => {
+      const { picture_id: _, ...user } = state.user!;
+      state.user = user;
       return { body: state.user };
     },
     "POST /api/v1/me/password": () => ({ status: 204 }),
@@ -145,6 +160,20 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
   const inWorkspace = (operation: string, { url, body }: { url: URL; body: unknown }): Answer | undefined => {
     const [, id] = /\/(?:members|invites)\/([^/]+)$/.exec(operation) ?? [];
     switch (id ? operation.replace(id, "{id}") : operation) {
+      case "GET /pictures": {
+        const { id: user, picture_id: own } = state.user!;
+        const others = Object.entries(initial.pictures ?? {}).map(([user_id, picture_id]) => ({ user_id, picture_id }));
+        return { body: { items: own ? [...others, { user_id: user, picture_id: own }] : others } };
+      }
+      case "PUT /logo":
+      case "DELETE /logo": {
+        const found = state.workspaces.find((w) => url.pathname.startsWith(`/api/v1/workspaces/${w.slug}/`))!;
+        if (Number(url.searchParams.get("version")) !== found.version) return problem(409, "version_conflict", "Someone else changed these settings in the meantime.");
+        const { logo_id: _, ...rest } = found;
+        const next = { ...rest, version: found.version + 1, ...(operation.startsWith("PUT") && { logo_id: `logo-${++pictures}` }) };
+        state.workspaces = state.workspaces.map((w) => (w === found ? next : w));
+        return { body: next };
+      }
       case "GET /members": {
         const search = url.searchParams.get("search") ?? "";
         const role = url.searchParams.get("role");
@@ -185,7 +214,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
         if (operation.endsWith("reset")) state.joinToken = "fresh-token";
         return { body: { url: `http://localhost:3000/join/${state.joinToken}`, expires_at: new Date(Date.now() + 6.5 * 86_400_000).toISOString() } };
       default:
-        return answerProjects(state, operation, url, body);
+        return answerInbox(state, operation.split(" ")[0]!, operation.split("/").slice(1), url, body) ?? answerProjects(state, operation, url, body);
     }
   };
 

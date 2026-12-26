@@ -30,6 +30,7 @@ const labels: Record<string, string> = {
   description: "Description",
   timezone: "Timezone",
   week_start: "Week starts on",
+  logo_id: "Logo",
   identifier: "Identifier",
   lead_id: "Lead",
   visibility: "Visibility",
@@ -97,7 +98,7 @@ const isEmpty = (value: unknown) => value === null || value === undefined || val
 /** How one field changed, such as "Session length: 12 → 8 hours". */
 function describe(change: Change): string {
   const label = own(labels, change.field) ?? change.field;
-  if (change.secret) return `${label} changed`;
+  if (change.secret || change.field === "logo_id") return `${label} changed`;
   const before = change.old_name || change.old;
   const after = change.new_name || change.new;
   const unit = change.field !== "session_hours" ? "" : after === 1 ? " hour" : " hours";

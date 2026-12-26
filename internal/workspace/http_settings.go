@@ -60,6 +60,8 @@ func (s *Service) registerSettings(members huma.API) {
 		return &workspaceOutput{Body: toBody(w)}, nil
 	})
 
+	s.registerLogo(members)
+
 	huma.Register(members, huma.Operation{
 		OperationID: "transfer-workspace", Method: http.MethodPost, Path: "/transfer", Tags: tags,
 		Summary:       "Make another member the owner",

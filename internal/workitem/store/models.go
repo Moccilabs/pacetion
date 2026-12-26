@@ -30,6 +30,15 @@ type WorkItem struct {
 	ArchivedAt   *time.Time
 	AssigneeText *string
 	ParentID     *uuid.UUID
+	CycleID      *uuid.UUID
+}
+
+type WorkItemAttachment struct {
+	FileID      uuid.UUID
+	WorkspaceID uuid.UUID
+	WorkItemID  uuid.UUID
+	CommentID   *uuid.UUID
+	CreatedAt   time.Time
 }
 
 type WorkItemComment struct {

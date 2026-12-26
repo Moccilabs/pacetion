@@ -39,10 +39,16 @@ const (
 	WorkItemEdit Permission = "work_item.edit"
 	// WorkItemArchive allows archiving work items and bringing them back.
 	WorkItemArchive Permission = "work_item.archive"
+	// CycleManage allows planning the cycles of a project. Putting work items into them only needs WorkItemEdit.
+	CycleManage Permission = "cycle.manage"
 	// CommentCreate allows adding comments to work items.
 	CommentCreate Permission = "comment.create"
 	// CommentEdit allows changing and deleting comments. No role has it: it is for whoever wrote them.
 	CommentEdit Permission = "comment.edit"
+	// AttachmentCreate allows adding files to work items and to new comments.
+	AttachmentCreate Permission = "attachment.create"
+	// AttachmentDelete allows deleting files from work items and comments.
+	AttachmentDelete Permission = "attachment.delete"
 	// LabelManage allows changing the labels that all projects share.
 	LabelManage Permission = "label.manage"
 	// MemberView allows seeing who belongs to the workspace.
@@ -70,20 +76,22 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CommentCreate, LabelManage, MemberView, MemberManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
 
 var (
 	// projectGrants hold for everyone in the projects that they may see.
-	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate}
+	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, AttachmentCreate}
+	// memberGrants also hold for everyone but guests there.
+	memberGrants = []Permission{CycleManage}
 	// leadGrants also hold for the lead of a project.
-	leadGrants = []Permission{ProjectManage, WorkItemArchive}
+	leadGrants = []Permission{ProjectManage, WorkItemArchive, AttachmentDelete}
 	// creatorGrants also hold for whoever created something, as long as they see its project.
-	creatorGrants = []Permission{WorkItemArchive, CommentEdit}
+	creatorGrants = []Permission{WorkItemArchive, CommentEdit, AttachmentDelete}
 )
 
 // Grants returns the permissions that a role has in the whole workspace. Clients use
@@ -103,7 +111,7 @@ func RolesWith(permission Permission) (roles []string) {
 // GrantsIn returns the permissions that the actor has in one project, wherever they come from.
 func GrantsIn(actor Actor, resource Resource) []Permission {
 	granted := []Permission{}
-	for _, permission := range slices.Concat(projectGrants, leadGrants) {
+	for _, permission := range slices.Concat(projectGrants, memberGrants, leadGrants) {
 		if Can(actor, permission, resource) {
 			granted = append(granted, permission)
 		}
@@ -182,7 +190,7 @@ func Scope(actor Actor, permission Permission) ProjectScope {
 		return ProjectScope{}
 	}
 	switch {
-	case slices.Contains(projectGrants, permission):
+	case slices.Contains(projectGrants, permission), slices.Contains(memberGrants, permission) && actor.Role != Guest:
 		return ProjectScope{Projects: slices.Clone(actor.Projects)}
 	case slices.Contains(leadGrants, permission):
 		return ProjectScope{Projects: slices.Clone(actor.Leads)}

@@ -2,24 +2,25 @@ import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from
 import { useRef } from "react";
 import { api, ApiError, type SavedWorkItem, type WorkItem, type WorkItemDetails } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
-import { archiveKey, overviewKey, workItemDetailsKey, workItemKey, workItemsKey } from "../../api/queries";
+import { archiveKey, cyclesKey, overviewKey, workItemDetailsKey, workItemKey, workItemsKey } from "../../api/queries";
 import { useToast } from "../../components/toast";
 import { count } from "../../time";
 import { isDenied } from "../members/table-parts";
 
-type Removable = "assignee" | "due_date" | "estimate" | "parent_id";
+type Removable = "assignee" | "due_date" | "estimate" | "parent_id" | "cycle_id";
 
 /** The new values of some fields. One that is there but undefined is removed, if the work item can be without it. */
 export type Change = Partial<Pick<WorkItem, "title" | "status_id" | "priority" | "label_ids">> & { [Field in Removable]?: WorkItem[Field] | undefined };
 
 function bodyOf(change: Change) {
-  const { assignee, due_date: dueDate, estimate, parent_id: parentId, ...rest } = change;
+  const { assignee, due_date: dueDate, estimate, parent_id: parentId, cycle_id: cycleId, ...rest } = change;
   return {
     ...rest,
     ...("assignee" in change && { assignee_id: assignee?.user_id ?? null }),
     ...("due_date" in change && { due_date: dueDate ?? null }),
     ...("estimate" in change && { estimate: estimate ?? null }),
     ...("parent_id" in change && { parent_id: parentId ?? null }),
+    ...("cycle_id" in change && { cycle_id: cycleId ?? null }),
   };
 }
 
@@ -58,9 +59,9 @@ function edit(queryClient: QueryClient, { slug, project }: Place, change: (item:
   }
 }
 
-/** Loads what other pages say about work items too: their number, how much of a project is done, and what is archived. */
+/** Loads what other pages say about work items too: their number, how much of a project or a cycle is done, and what is archived. */
 export const reload = (queryClient: QueryClient, slug: string) =>
-  Promise.all([workItemsKey(slug), workItemKey(slug), overviewKey(slug), archiveKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
+  Promise.all([workItemsKey(slug), workItemKey(slug), overviewKey(slug), cyclesKey(slug), archiveKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
 
 /** Shows what the server has saved. A list that was being loaded meanwhile may have missed it. */
 function show(queryClient: QueryClient, place: Place, saved: SavedWorkItem[]) {
@@ -73,19 +74,20 @@ function show(queryClient: QueryClient, place: Place, saved: SavedWorkItem[]) {
   if (queryClient.isFetching({ queryKey }) > 0) void loadAgain(queryClient, queryKey);
   // Their pages also have a history of changes, and what a parent says about its sub-tasks.
   void loadAgain(queryClient, workItemKey(place.slug));
+  void loadAgain(queryClient, cyclesKey(place.slug, place.project));
 }
 
 /** What is stored now, if someone else changed it first. */
 const conflicting = (error: Error) => (error instanceof ApiError && error.code === "version_conflict" ? error.current : undefined);
 
-/** Whether the server refused because something on the page is gone or out of reach, such as a deleted label. */
-export const isOutdated = (error: Error) => isDenied(error) || (error instanceof ApiError && "label_ids" in error.fields);
+/** Whether the server refused because something on the page is gone or out of reach, such as a deleted label or cycle. */
+export const isOutdated = (error: Error) => isDenied(error) || (error instanceof ApiError && ("label_ids" in error.fields || "cycle_id" in error.fields));
 
 /** Whether two states of a work item are the same apart from the fields in `change`. */
 function sameExcept(change: Change, a: WorkItem, b: WorkItem): boolean {
   const [one, other] = [a, b].map((item) => {
-    const { title, status_id, priority, assignee, assignee_text, label_ids, due_date, estimate, parent_id } = changed(item, change);
-    return JSON.stringify({ ...bodyOf({ title, status_id, priority, assignee, label_ids, due_date, estimate, parent_id }), assignee_text });
+    const { title, status_id, priority, assignee, assignee_text, label_ids, due_date, estimate, parent_id, cycle_id } = changed(item, change);
+    return JSON.stringify({ ...bodyOf({ title, status_id, priority, assignee, label_ids, due_date, estimate, parent_id, cycle_id }), assignee_text });
   });
   return one === other;
 }

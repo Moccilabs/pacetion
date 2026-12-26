@@ -10,7 +10,7 @@ import (
 type Kind struct {
 	// Audited says whether a Recorder gets the event: it changes who may do what, a setting that
 	// others rely on, or the security of an account or of the installation. Work itself, such as
-	// work items, their labels and statuses, is not audited.
+	// work items, their files, labels and statuses, and cycles, is not audited.
 	Audited bool
 	// Fields names everything that Changes can hold, separated by spaces.
 	Fields string
@@ -29,14 +29,16 @@ const (
 	projectFields  = "name identifier description lead_id visibility"
 	statusFields   = "name category color"
 	labelFields    = "group name description color"
-	workItemFields = "title status_id priority assignee_id assignee_text label_ids due_date estimate document_id parent_id rank"
+	workItemFields = "title status_id priority assignee_id assignee_text label_ids due_date estimate document_id parent_id cycle_id rank"
+	cycleFields    = "name description starts_on ends_on lead_id"
+	fileFields     = "attachment_id file_name comment_id"
 	importFields   = "file_name row_count created_count left_out_count"
 	signInFields   = "method reason"
 )
 
 var workspaceKinds = map[Type]Kind{
 	WorkspaceCreated:  {Audited: true, Fields: "name slug"},
-	WorkspaceUpdated:  {Audited: true, Fields: "name slug description timezone week_start"},
+	WorkspaceUpdated:  {Audited: true, Fields: "name slug description timezone week_start logo_id"},
 	WorkspaceArchived: {Audited: true, Fields: "archived_at"},
 	WorkspaceRestored: {Audited: true, Fields: "archived_at"},
 
@@ -75,10 +77,16 @@ var workspaceKinds = map[Type]Kind{
 	WorkItemSubTaskRemoved: {Fields: "work_item_id"},
 	WorkItemLinked:         {Fields: "work_item_id"},
 	WorkItemUnlinked:       {Fields: "work_item_id"},
-	CommentCreated:         {Fields: "comment_id mentioned_ids"},
-	CommentUpdated:         {Fields: "comment_id mentioned_ids"},
-	CommentDeleted:         {Fields: "comment_id mentioned_ids"},
+	CommentCreated:         {Fields: "comment_id mentioned_ids attachment_ids"},
+	CommentUpdated:         {Fields: "comment_id mentioned_ids attachment_ids"},
+	CommentDeleted:         {Fields: "comment_id mentioned_ids attachment_ids"},
+	AttachmentAdded:        {Fields: fileFields},
+	AttachmentRemoved:      {Fields: fileFields},
 	DocumentUpdated:        {Fields: "document_id document_version"},
+
+	CycleCreated: {Fields: cycleFields},
+	CycleUpdated: {Fields: cycleFields},
+	CycleDeleted: {Fields: cycleFields},
 
 	ImportStarted:   {Fields: importFields},
 	ImportCompleted: {Fields: importFields},

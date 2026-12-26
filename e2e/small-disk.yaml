@@ -1,0 +1,7 @@
+# A folder for files that is soon full.
+volumes:
+  data:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=6m,uid=10001,gid=10001,mode=0700
