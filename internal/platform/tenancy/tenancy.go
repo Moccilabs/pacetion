@@ -47,6 +47,31 @@ func (db *DB) in(ctx context.Context, workspaceID uuid.UUID, options pgx.TxOptio
 	})
 }
 
+// Visit calls fn inside one workspace after the other, in a transaction that is about several of
+// them, such as what happened to an account or to the installation. Afterwards the transaction is
+// where it was before.
+func Visit(ctx context.Context, tx pgx.Tx, workspaceIDs []uuid.UUID, fn func(workspaceID uuid.UUID) error) error {
+	enter := func(id string) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.workspace_id', $1, true)", id); err != nil {
+			return fmt.Errorf("enter workspace: %w", err)
+		}
+		return nil
+	}
+	var before string
+	if err := tx.QueryRow(ctx, "SELECT coalesce(current_setting('app.workspace_id', true), '')").Scan(&before); err != nil {
+		return fmt.Errorf("read the workspace of the transaction: %w", err)
+	}
+	for _, id := range workspaceIDs {
+		if err := enter(id.String()); err != nil {
+			return err
+		}
+		if err := fn(id); err != nil {
+			return err
+		}
+	}
+	return enter(before)
+}
+
 // InGlobal runs fn in one transaction for tables listed in migrations/global_tables.txt.
 // Workspace tables return no rows inside it.
 func (db *DB) InGlobal(ctx context.Context, fn func(tx pgx.Tx) error) error {

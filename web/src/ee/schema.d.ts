@@ -132,10 +132,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries of the audit log
+         * @description For owners and admins. Who changed access, settings and security, the newest first. Names are those from the time of the entry. Nobody can change or delete an entry. After the end of the license, recording and reading go on.
+         */
+        get: operations["list-audit-log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/audit-log/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the audit log
+         * @description For owners and admins. A CSV file with all entries that match the filter, the newest first. Times are in UTC. Values that a spreadsheet would run as a formula start with an apostrophe.
+         */
+        get: operations["export-audit-log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/audit-log/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List who is in the audit log
+         * @description For owners and admins. Everyone who did something that is in the log, also people who have left.
+         */
+        get: operations["list-audit-log-people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AuditChange: {
+            /** @example role */
+            field: string;
+            new: unknown;
+            new_name?: string;
+            /** @description null if there was nothing before. */
+            old: unknown;
+            /** @description The name of the person whose ID is in old. */
+            old_name?: string;
+            /** @description The value changed, but it is not recorded. */
+            secret?: boolean;
+        };
+        AuditEntry: {
+            /** @description Missing when nobody did it, but Pacetion itself. */
+            actor?: components["schemas"]["AuditPerson"];
+            changes: components["schemas"]["AuditChange"][];
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * @description Clients show entries with types that they do not know too.
+             * @example member.role_changed
+             */
+            event: string;
+            id: string;
+            project?: components["schemas"]["AuditProject"];
+            subject: components["schemas"]["AuditSubject"];
+        };
+        AuditLicenseBody: {
+            /**
+             * Format: date-time
+             * @description Missing if the license is valid, but has no audit log.
+             */
+            ended_at?: string;
+            /**
+             * @description ended: everything here goes on as before.
+             * @enum {string}
+             */
+            state: "active" | "ended";
+        };
+        AuditLogBody: {
+            /** @description Whether nothing has been recorded in this workspace yet, whatever the filter. */
+            empty: boolean;
+            items: components["schemas"]["AuditEntry"][];
+            license: components["schemas"]["AuditLicenseBody"];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /**
+             * Format: date-time
+             * @description When this installation got its first license with the audit log. There are no entries from before.
+             */
+            recording_since: string;
+        };
+        AuditPeopleBody: {
+            items: components["schemas"]["AuditPersonBody"][];
+        };
+        AuditPerson: {
+            id: string;
+            name: string;
+        };
+        AuditPersonBody: {
+            /** @description The name in the latest entry. */
+            name: string;
+            /** @description The ID of the person, or pacetion. This is what the filter takes. */
+            ref: string;
+        };
+        AuditProject: {
+            id: string;
+            name: string;
+        };
+        AuditSubject: {
+            /** @description Only of a person. */
+            email?: string;
+            /** @description Missing for the installation. */
+            id?: string;
+            name: string;
+            /** @example person */
+            type: string;
+        };
         ChangeBody: {
             /** @description An attribute with an ID that never moves to another person. Without it, the identity provider has to send a NameID in the format persistent. */
             id_attribute?: string;
@@ -795,6 +933,188 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-audit-log": {
+        parameters: {
+            query?: {
+                /** @description The ID of who did it. Several stand with commas between them. pacetion stands for what nobody did, but Pacetion itself. */
+                person?: string[];
+                /** @description What it is about. Several stand with commas between them. */
+                group?: ("members" | "invites" | "project_access" | "security" | "workspace_settings" | "integrations" | "saml" | "license" | "exports" | "archive")[];
+                /** @description Only the last days, and all time without it. */
+                days?: number;
+                /** @description The next_cursor of the page before. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "export-audit-log": {
+        parameters: {
+            query?: {
+                /** @description The ID of who did it. Several stand with commas between them. pacetion stands for what nobody did, but Pacetion itself. */
+                person?: string[];
+                /** @description What it is about. Several stand with commas between them. */
+                group?: ("members" | "invites" | "project_access" | "security" | "workspace_settings" | "integrations" | "saml" | "license" | "exports" | "archive")[];
+                /** @description Only the last days, and all time without it. */
+                days?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-audit-log-people": {
+        parameters: {
+            query?: {
+                /** @description Only these, in the form that list-audit-log takes. Several stand with commas between them. */
+                id?: string[];
+                /** @description Finds names that people have now or had before. */
+                search?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPeopleBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

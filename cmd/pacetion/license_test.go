@@ -30,6 +30,17 @@ const (
 // makeKey runs the command of the product owner, with the key that only test builds accept.
 func makeKey(t *testing.T, holder string, until time.Time) string {
 	t.Helper()
+	return createLicense(t, "-holder", holder, "-until", until.UTC().Format(time.DateOnly))
+}
+
+// makeKeyWith returns a key with only some of the paid features.
+func makeKeyWith(t *testing.T, features string, until time.Time) string {
+	t.Helper()
+	return createLicense(t, "-holder", "Acme", "-features", features, "-until", until.UTC().Format(time.DateOnly))
+}
+
+func createLicense(t *testing.T, args ...string) string {
+	t.Helper()
 	private, err := os.ReadFile("../../ee/license/testdata/test-private-key.pem")
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +50,7 @@ func makeKey(t *testing.T, holder string, until time.Time) string {
 		t.Fatal(err)
 	}
 	var key bytes.Buffer
-	if err := run(t.Context(), []string{"license", "create", "-private-key", path, "-holder", holder, "-until", until.UTC().Format(time.DateOnly)}, &key, io.Discard); err != nil {
+	if err := run(t.Context(), append([]string{"license", "create", "-private-key", path}, args...), &key, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(key.String())
@@ -416,6 +427,7 @@ func TestOperationsThatNeedALicense(t *testing.T) {
 	t.Parallel()
 	want := map[string]entitlement.Feature{
 		"get-saml": entitlement.SAML, "save-saml": entitlement.SAML, "test-saml": entitlement.SAML, "switch-saml": entitlement.SAML,
+		"list-audit-log": entitlement.AuditLog, "list-audit-log-people": entitlement.AuditLog, "export-audit-log": entitlement.AuditLog,
 	}
 	i := start(t)
 	all := httpapi.NewAPI(chi.NewRouter(), i.app.register).OpenAPI()

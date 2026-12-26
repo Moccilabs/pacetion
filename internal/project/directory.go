@@ -31,6 +31,16 @@ func (Directory) Names(ctx context.Context, tx pgx.Tx, workspaceID, projectID uu
 	return p.Name, p.Identifier, orNotFound(err)
 }
 
+// NamesOf returns the names of several projects, also of archived ones.
+func (Directory) NamesOf(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListProjectNames(ctx, store.ListProjectNamesParams{WorkspaceID: workspaceID, Ids: ids})
+	names := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, err
+}
+
 // Hold does the same as Identifier for a command: the project, its statuses and who sees it stay as they
 // are until the transaction ends. Others can hold it at the same time. Call it after
 // HoldRoles, and for several projects in the order of their IDs.

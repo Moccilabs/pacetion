@@ -191,6 +191,12 @@ Everything that this file describes is free, for any number of users. Paid featu
 
 Admins of the installation see a reminder 30 days before a license ends, and get one email if the installation sends email. After the end, paid features that are set up keep running, but their settings are locked. Your data stays and can be exported.
 
+### Audit log
+
+With a license, owners and admins of a workspace see under **Settings > Audit log** who changed members, access to projects, settings and security, and when. They can filter it and export it as a CSV file. It starts to record with the first license and goes on after its end. Nobody can change an entry, and there is no limit for how long they are kept: only the final deletion of a workspace takes them along. Entries about the installation, such as a new license, are in the log of every workspace.
+
+Whoever has the password of the database owner can still change everything in the database. Export the log regularly if you have to prove that nobody did.
+
 ### Sign in with SSO
 
 With a license, people can sign in with the company account that they already have, through an identity provider that supports SAML 2.0. This needs [HTTPS](#https).
@@ -258,7 +264,7 @@ The same goes for archived projects and work items. The page **Archive** shows t
 
 ## Take your data out
 
-An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments and the email addresses of members, but no passwords, sessions or invite links. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
+An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments and the email addresses of members, but no passwords, sessions or invite links. If the installation has an audit log, its entries are in the file too. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
 
 Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 

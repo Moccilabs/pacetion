@@ -45,3 +45,14 @@ func (Directory) Owners(ctx context.Context, tx pgx.Tx, createdBefore time.Time)
 func (Directory) IDs(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 	return store.New(tx).ListWorkspaceIDs(ctx)
 }
+
+// Lasting returns all workspaces but those that are archived for too long to come back: whoever
+// writes to one of them waits for its purge, and fails. It works outside of them.
+func (Directory) Lasting(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+	return store.New(tx).ListLastingWorkspaceIDs(ctx, retention)
+}
+
+// LastingOfUser returns those of them that an account belongs to.
+func (Directory) LastingOfUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]uuid.UUID, error) {
+	return store.New(tx).ListLastingWorkspaceIDsOfUser(ctx, store.ListLastingWorkspaceIDsOfUserParams{UserID: userID, Retention: retention})
+}

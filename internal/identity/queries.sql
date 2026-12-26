@@ -46,6 +46,9 @@ SELECT id, email FROM users WHERE email = ANY (sqlc.arg(emails)::text[]);
 -- name: ListUserNames :many
 SELECT id, name FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
 
+-- name: ListAccounts :many
+SELECT id, name, email FROM users WHERE id = ANY (sqlc.arg(ids)::uuid[]);
+
 -- name: ListInstanceAdmins :many
 SELECT id, email FROM users WHERE is_instance_admin ORDER BY id;
 
@@ -87,7 +90,7 @@ LIMIT sqlc.arg(max_rows)::int;
 -- name: DeleteSession :execrows
 DELETE FROM sessions WHERE id = @id AND user_id = @user_id;
 
--- name: DeleteOtherSessions :exec
+-- name: DeleteOtherSessions :execrows
 DELETE FROM sessions WHERE user_id = @user_id AND id <> sqlc.arg(kept)::uuid;
 
 -- name: DeleteExpiredSessions :execrows

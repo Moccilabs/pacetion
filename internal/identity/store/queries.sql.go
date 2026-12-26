@@ -233,7 +233,7 @@ func (q *Queries) DeleteOldLoginAttempts(ctx context.Context, timeWindow time.Du
 	return result.RowsAffected(), nil
 }
 
-const deleteOtherSessions = `-- name: DeleteOtherSessions :exec
+const deleteOtherSessions = `-- name: DeleteOtherSessions :execrows
 DELETE FROM sessions WHERE user_id = $1 AND id <> $2::uuid
 `
 
@@ -242,9 +242,12 @@ type DeleteOtherSessionsParams struct {
 	Kept   uuid.UUID
 }
 
-func (q *Queries) DeleteOtherSessions(ctx context.Context, arg DeleteOtherSessionsParams) error {
-	_, err := q.db.Exec(ctx, deleteOtherSessions, arg.UserID, arg.Kept)
-	return err
+func (q *Queries) DeleteOtherSessions(ctx context.Context, arg DeleteOtherSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOtherSessions, arg.UserID, arg.Kept)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSession = `-- name: DeleteSession :execrows
@@ -508,6 +511,36 @@ SELECT pg_advisory_xact_lock_shared(hashtext('pacetion.sign_in_rule'))
 func (q *Queries) HoldSignInRule(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, holdSignInRule)
 	return err
+}
+
+const listAccounts = `-- name: ListAccounts :many
+SELECT id, name, email FROM users WHERE id = ANY ($1::uuid[])
+`
+
+type ListAccountsRow struct {
+	ID    uuid.UUID
+	Name  string
+	Email string
+}
+
+func (q *Queries) ListAccounts(ctx context.Context, ids []uuid.UUID) ([]ListAccountsRow, error) {
+	rows, err := q.db.Query(ctx, listAccounts, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAccountsRow
+	for rows.Next() {
+		var i ListAccountsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listInstanceAdmins = `-- name: ListInstanceAdmins :many

@@ -8,6 +8,7 @@ Everything here and in `web/src/ee/` has a [commercial license](LICENSE). The re
 | `billing` | The boundary to the payment provider, with a fake one for tests |
 | `sales` | The sales mode, which turns a payment into a license key and an email |
 | `saml` | Sign-in with SAML 2.0. It only proves who somebody is; accounts, sessions and roles stay in `internal/identity`. `samltest` is a fake identity provider for tests |
+| `audit` | The [audit log](#audit-log): who changed access, settings and security, and when |
 | `openapi.yaml` | The operations that only builds with this code have. `make generate` writes it |
 
 ## License keys
@@ -101,6 +102,17 @@ docker compose exec app pacetion license retry <payment id>
 ```
 
 `list` counts the active licenses and shows all of them, and below that the payments that you should look at. It does not count licenses that you made with `pacetion license create`, and says so: those are only in `licenses.jsonl`. Backups of this server have the names, the addresses and the license keys of all customers.
+
+## Audit log
+
+The modules publish an event with everything that they change, in the same transaction. `audit` writes the entry in that transaction too, so there is never one without the other. The core only knows that a recorder may exist (`event.Recorder`).
+
+- **A new type of event** needs an entry in the registry of `internal/platform/event`: whether it is audited, which fields it has, and which of them are secret. If it is audited, it also needs a kind in `audit/audit.go`, which gives it a group and a sentence, and the same in `web/src/ee/audit-log-text.ts`. Tests fail until all of this is there. `audit/testdata/sentences.json` has examples that both sides have to answer in the same way.
+- A secret field is stored as changed, without its values. The same goes for a field that the registry does not know.
+- Recording starts with the first license that has the audit log, and never stops again. Without such a license, nothing is written.
+- Names stand in the entry itself, so it can be read after somebody has left.
+- The app cannot change or delete an entry: the database refuses it. Only the final deletion of a workspace takes its entries along.
+- After 20 failed sign-ins of one person within an hour, the rest of that hour becomes one entry with their number. Refused changes of a password are counted the same way, on their own.
 
 ## Paid operations of the API
 

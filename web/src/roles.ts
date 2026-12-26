@@ -10,10 +10,11 @@ export const roles: Record<Role, { name: string; phrase: string }> = {
   guest: { name: "Guest", phrase: "a Guest" },
 };
 
-type Permission =
+export type Permission =
   | "workspace.manage"
   | "workspace.delete"
   | "workspace.export"
+  | "audit_log.view"
   | "project.create"
   | "project.manage"
   | "label.manage"

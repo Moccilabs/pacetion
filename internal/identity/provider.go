@@ -140,13 +140,16 @@ func (r *PasswordRule) endPasswordSessions(ctx context.Context, tx pgx.Tx) error
 	if err != nil {
 		return err
 	}
-	told := map[uuid.UUID]bool{}
+	ended := map[uuid.UUID]int64{}
 	for _, id := range users {
-		if !told[id] {
-			told[id] = true
-			if err := event.AnnounceSessionEnded(ctx, tx, id); err != nil {
-				return err
-			}
+		ended[id]++
+	}
+	for id, count := range ended {
+		if err := recordEnded(ctx, tx, id, uuid.Nil, reasonSSORequired, count); err != nil {
+			return err
+		}
+		if err := event.AnnounceSessionEnded(ctx, tx, id); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -249,11 +252,12 @@ func (s *Service) signIn(ctx context.Context, proof Proof) (SignedIn, error) {
 	provider := s.rule.provider.Name()
 	email, validEmail := mail.ParseAddress(proof.Email)
 	unknown := false
+	var taken uuid.UUID
 	err := s.db.InGlobal(ctx, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		userID, err := q.GetIdentityUser(ctx, store.GetIdentityUserParams{Issuer: proof.Issuer, Subject: proof.Subject})
 		if err == nil {
-			result.Session, err = createSession(ctx, q, userID, provider, proof.UserAgent, proof.Lifetime)
+			result.Session, err = createSession(ctx, tx, userID, provider, proof.UserAgent, proof.Lifetime)
 			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -271,6 +275,7 @@ func (s *Service) signIn(ctx context.Context, proof Proof) (SignedIn, error) {
 			return err
 		}
 		if user.PasswordHash == "" {
+			taken = user.ID
 			return ErrAccountTaken
 		}
 		result.ConnectToken = newToken()
@@ -279,6 +284,11 @@ func (s *Service) signIn(ctx context.Context, proof Proof) (SignedIn, error) {
 			Lifetime: proof.Lifetime, Target: proof.Target, ValidFor: ConnectLifetime,
 		})
 	})
+	if errors.Is(err, ErrAccountTaken) {
+		if err := s.recordRefused(ctx, taken, event.SignInFailed, provider, reasonOtherIdentity); err != nil {
+			return result, err
+		}
+	}
 	if err != nil || !unknown {
 		return result, err
 	}
@@ -306,11 +316,11 @@ func (s *Service) signIn(ctx context.Context, proof Proof) (SignedIn, error) {
 		if err := s.invites.Join(ctx, tx, token, user.ID, email); err != nil {
 			return inviteGone(err)
 		}
-		if err := saveIdentity(ctx, q, user.ID, provider, proof.Issuer, proof.Subject); err != nil {
+		if err := saveIdentity(ctx, tx, user.ID, provider, proof.Issuer, proof.Subject); err != nil {
 			return err
 		}
 		result.Created = true
-		result.Session, err = createSession(ctx, q, user.ID, provider, proof.UserAgent, proof.Lifetime)
+		result.Session, err = createSession(ctx, tx, user.ID, provider, proof.UserAgent, proof.Lifetime)
 		return err
 	})
 	if err != nil {
@@ -328,12 +338,15 @@ func inviteGone(err error) error {
 	return err
 }
 
-func saveIdentity(ctx context.Context, q *store.Queries, userID uuid.UUID, provider, issuer, subject string) error {
+func saveIdentity(ctx context.Context, tx pgx.Tx, userID uuid.UUID, provider, issuer, subject string) error {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return err
 	}
-	return q.SaveIdentity(ctx, store.SaveIdentityParams{ID: id, UserID: userID, Provider: provider, Issuer: issuer, Subject: subject})
+	if err := store.New(tx).SaveIdentity(ctx, store.SaveIdentityParams{ID: id, UserID: userID, Provider: provider, Issuer: issuer, Subject: subject}); err != nil {
+		return err
+	}
+	return record(ctx, tx, event.IdentityConnected, userID, map[string]event.Change{"method": {New: provider}})
 }
 
 // maxNameLength is the same as in the API.
@@ -376,8 +389,14 @@ func (s *Service) Connect(ctx context.Context, token, password, userAgent string
 	if err != nil {
 		return NewSession{}, "", err
 	}
+	refuse := func() error {
+		if err := s.recordRefused(ctx, checked.userID, event.SignInFailed, pending.Provider, reasonWrongPassword); err != nil {
+			return err
+		}
+		return errPasswordOfAccount
+	}
 	if !checked.ok {
-		return NewSession{}, "", errPasswordOfAccount
+		return NewSession{}, "", refuse()
 	}
 	var session NewSession
 	var target string
@@ -400,13 +419,16 @@ func (s *Service) Connect(ctx context.Context, token, password, userAgent string
 		if err := q.DeleteLoginAttempt(ctx, checked.attemptID); err != nil {
 			return err
 		}
-		if err := saveIdentity(ctx, q, taken.UserID, pending.Provider, taken.Issuer, taken.Subject); err != nil {
+		if err := saveIdentity(ctx, tx, taken.UserID, pending.Provider, taken.Issuer, taken.Subject); err != nil {
 			return err
 		}
 		target = taken.Target
-		session, err = createSession(ctx, q, taken.UserID, pending.Provider, userAgent, taken.Lifetime)
+		session, err = createSession(ctx, tx, taken.UserID, pending.Provider, userAgent, taken.Lifetime)
 		return err
 	})
+	if errors.Is(err, errPasswordOfAccount) {
+		err = refuse()
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "external_identities_subject_key" {
 		return NewSession{}, "", errConnectExpired // connected to another account in the meantime

@@ -101,14 +101,14 @@ func (s *Service) updateSettings(ctx context.Context, actor authz.Actor, in sett
 			return err
 		}
 		w = fromRow(row, actor.Role)
-		return s.publishWorkspace(ctx, tx, event.WorkspaceUpdated, row.ID, actor.UserID, changes)
+		return s.publishWorkspace(ctx, tx, event.WorkspaceUpdated, row.ID, row.Name, actor.UserID, changes)
 	})
 	return w, explainSlugTaken(err)
 }
 
-func (s *Service) publishWorkspace(ctx context.Context, tx pgx.Tx, t event.Type, id, actorID uuid.UUID, changes map[string]event.Change) error {
+func (s *Service) publishWorkspace(ctx context.Context, tx pgx.Tx, t event.Type, id uuid.UUID, name string, actorID uuid.UUID, changes map[string]event.Change) error {
 	return s.events.Publish(ctx, tx, event.Event{
-		WorkspaceID: id, Type: t, ActorID: actorID, SubjectType: "workspace", SubjectID: id, Changes: changes,
+		WorkspaceID: id, Type: t, ActorID: actorID, SubjectType: "workspace", SubjectID: id, SubjectName: name, Changes: changes,
 	})
 }
 
@@ -171,7 +171,7 @@ func (s *Service) archive(ctx context.Context, actor authz.Actor, name string) e
 		if err != nil {
 			return err
 		}
-		return s.publishWorkspace(ctx, tx, event.WorkspaceArchived, row.ID, actor.UserID,
+		return s.publishWorkspace(ctx, tx, event.WorkspaceArchived, row.ID, row.Name, actor.UserID,
 			map[string]event.Change{"archived_at": {New: archivedAt.UTC()}})
 	})
 }
@@ -202,7 +202,7 @@ func (s *Service) Restore(ctx context.Context, slug string) (name string, err er
 		if restored == 0 {
 			return expired
 		}
-		return s.publishWorkspace(ctx, tx, event.WorkspaceRestored, row.ID, uuid.Nil,
+		return s.publishWorkspace(ctx, tx, event.WorkspaceRestored, row.ID, row.Name, uuid.Nil,
 			map[string]event.Change{"archived_at": {Old: row.ArchivedAt.UTC()}})
 	})
 }

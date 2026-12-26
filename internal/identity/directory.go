@@ -38,6 +38,19 @@ func (Directory) Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uui
 	return names, err
 }
 
+// Person is an account as others know it.
+type Person struct{ Name, Email string }
+
+// People returns accounts with their name and address. Unknown ones are missing.
+func (Directory) People(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]Person, error) {
+	rows, err := store.New(tx).ListAccounts(ctx, ids)
+	people := make(map[uuid.UUID]Person, len(rows))
+	for _, row := range rows {
+		people[row.ID] = Person{Name: row.Name, Email: row.Email}
+	}
+	return people, err
+}
+
 // InstanceAdmins returns the addresses of the accounts that manage the installation.
 func (Directory) InstanceAdmins(ctx context.Context, tx pgx.Tx) (map[uuid.UUID]string, error) {
 	rows, err := store.New(tx).ListInstanceAdmins(ctx)

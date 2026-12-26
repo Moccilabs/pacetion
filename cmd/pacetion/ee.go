@@ -13,12 +13,15 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/Moccilabs/pacetion/ee"
+	"github.com/Moccilabs/pacetion/ee/audit"
 	"github.com/Moccilabs/pacetion/ee/license"
 	"github.com/Moccilabs/pacetion/ee/sales"
 	"github.com/Moccilabs/pacetion/ee/saml"
 	"github.com/Moccilabs/pacetion/internal/identity"
+	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/outbound"
+	"github.com/Moccilabs/pacetion/internal/project"
 	"github.com/Moccilabs/pacetion/internal/workspace"
 )
 
@@ -26,6 +29,9 @@ import (
 // are added here.
 func init() {
 	edition = ee.Edition
+	recorder := audit.NewRecorder(identity.Directory{}, workspace.Directory{}, project.Directory{})
+	event.SetRecorder(recorder)
+	exportPaidData = audit.RegisterExport
 	newPaidParts = func(d paidDeps) (paidParts, error) {
 		if license.AcceptsTestKeys {
 			d.log.Warn("this build is for tests only: it accepts license keys that anyone can make")
@@ -42,7 +48,7 @@ func init() {
 		return eeParts{licenses, seller, saml.New(saml.Options{
 			DB: d.db, BaseURL: d.cfg.BaseURL, License: licenses, Owners: workspace.Directory{},
 			Web: outbound.New(d.cfg.PrivateAddresses, nil),
-		})}, nil
+		}), audit.New(d.db, licenses, recorder)}, nil
 	}
 	paidUsage = license.Usage
 	paidCrossOrigin = saml.ACSPath
@@ -79,16 +85,20 @@ type eeParts struct {
 	*license.Service
 	sales *sales.Service
 	saml  *saml.Service
+	audit *audit.Service
 }
 
 func (p eeParts) SignIn() identity.Provider { return p.saml }
+
+func (p eeParts) Features(ctx context.Context) ([]string, error) { return p.audit.Features(ctx) }
 
 func (p eeParts) Register(r paidRoutes) {
 	p.Service.Register(r.authed, r.members)
 	p.sales.Register(r.public)
 	p.saml.Register(r.public, r.authed, r.cookie, r.accounts)
+	p.audit.Register(r.members)
 }
 
 func (p eeParts) AddJobs(cfg *river.Config, baseURL *url.URL, mailer emailSender) error {
-	return errors.Join(p.Service.AddJobs(cfg, identity.Directory{}, baseURL, mailer), p.sales.AddJobs(cfg, mailer), p.saml.AddJobs(cfg))
+	return errors.Join(p.Service.AddJobs(cfg, identity.Directory{}, baseURL, mailer), p.sales.AddJobs(cfg, mailer), p.saml.AddJobs(cfg), p.audit.AddJobs(cfg))
 }

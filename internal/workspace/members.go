@@ -173,7 +173,7 @@ func (s *Service) expireInvites(ctx context.Context, tx pgx.Tx, q *store.Queries
 	}
 	for _, i := range expired {
 		if err := s.events.Publish(ctx, tx, event.Event{
-			WorkspaceID: actor.WorkspaceID, Type: event.InviteExpired, ActorID: actor.UserID, SubjectType: "invite", SubjectID: i.ID,
+			WorkspaceID: actor.WorkspaceID, Type: event.InviteExpired, ActorID: actor.UserID, SubjectType: "invite", SubjectID: i.ID, SubjectName: i.Email,
 			Changes: map[string]event.Change{"expires_at": {Old: i.OldExpiresAt.UTC(), New: i.ExpiresAt.UTC()}},
 		}); err != nil {
 			return err

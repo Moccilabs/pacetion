@@ -154,7 +154,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 		}
 		return s.events.Publish(ctx, tx, event.Event{
 			WorkspaceID: id, Type: event.WorkspaceCreated, ActorID: userID,
-			SubjectType: "workspace", SubjectID: id,
+			SubjectType: "workspace", SubjectID: id, SubjectName: name,
 			Changes: map[string]event.Change{"name": {New: name}, "slug": {New: in.Slug}},
 		})
 	})

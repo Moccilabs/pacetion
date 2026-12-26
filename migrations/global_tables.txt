@@ -25,6 +25,8 @@ saml_connections
 saml_settings
 saml_requests
 saml_used_assertions
+audit_recording
+audit_failures
 webhook_deliveries
 schema_info
 goose_db_version
