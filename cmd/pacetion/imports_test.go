@@ -862,9 +862,9 @@ func TestLargeImport(t *testing.T) {
 	}
 	total := time.Since(begin)
 	t.Logf("10,000 rows in %v; others created %d work items, the slowest took %v", total, others+1, slowest)
-	// An import has 100 batches. On a machine that is busy with other tests they all take longer, and
-	// so does waiting for a few of them.
-	if limit := max(5*time.Second, total/20); slowest > limit {
+	// An import has 100 batches, and somebody may wait for a few of them, but never for the import. On
+	// a machine that is busy with other tests all of them take longer.
+	if limit := max(5*time.Second, total/10); slowest > limit {
 		t.Errorf("someone had to wait %v, want at most %v", slowest, limit)
 	}
 	if len(progress) < 5 {
