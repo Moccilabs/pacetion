@@ -44,3 +44,22 @@ SELECT DISTINCT lead_id::uuid FROM cycles WHERE workspace_id = @workspace_id AND
 UPDATE cycles SET lead_id = NULL, version = version + 1, updated_at = now()
 WHERE workspace_id = @workspace_id AND completed_at IS NULL AND lead_id = sqlc.arg(user_id)::uuid AND project_id <> ALL (sqlc.arg(except_projects)::uuid[])
 RETURNING id, project_id;
+
+-- name: CreateView :one
+INSERT INTO views (id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by)
+VALUES (@id, @workspace_id, @project_id, @name, @owner_id, @settings, sqlc.arg(actor_id)::uuid, sqlc.arg(actor_id)::uuid)
+RETURNING *;
+
+-- name: LockView :one
+SELECT * FROM views WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = @id FOR UPDATE;
+
+-- name: UpdateView :one
+UPDATE views SET name = @name, owner_id = @owner_id, settings = @settings, updated_by = sqlc.arg(actor_id)::uuid, version = version + 1, updated_at = now()
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: DeleteView :exec
+DELETE FROM views WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: GetViewAuthor :one
+SELECT created_by FROM views WHERE workspace_id = @workspace_id AND id = @id;

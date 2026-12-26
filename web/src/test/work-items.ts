@@ -1,6 +1,8 @@
 import type { NewWorkItem, Priority, WorkItem } from "../api/client";
+import { today } from "../screens/work-items/view";
 import type { FakeProject, State } from "./projects";
 import { type Answer, problem } from "./server";
+import { missingIn } from "./views";
 import { withCounts } from "./work-item-page";
 
 /** `project` is its ID. */
@@ -125,12 +127,25 @@ function filtered(state: State, project: FakeProject, { searchParams }: URL): Fa
       (!searchParams.has("parent") || item.parent_id === searchParams.get("parent")) &&
       some("status", item.status_id) &&
       some("priority", item.priority) &&
-      some("assignee", item.assignee?.user_id ?? "none") &&
+      some("assignee", item.assignee?.user_id ?? "none", ...(item.assignee && item.assignee.user_id === state.user?.id ? ["me"] : [])) &&
+      some("due", ...dueOf(state, item, done(item))) &&
       some("label", ...item.label_ids) &&
       some("cycle", item.cycle_id ?? "none", ...state.cycles.filter((c) => c.id === item.cycle_id && c.state === "active").map(() => "active")) &&
       item.title.toLowerCase().includes((searchParams.get("title") ?? "").toLowerCase()) &&
       (searchParams.get("completed") !== "false" || !done(item)),
   );
+}
+
+/** The week of the fake server begins on Monday. */
+function dueOf({ user }: State, { due_date: due }: WorkItem, done: boolean): string[] {
+  if (!due) return ["none"];
+  const now = today(user?.timezone ?? "");
+  const monday = new Date(`${now}T00:00:00Z`);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+  const [first, last] = [monday, sunday].map((day) => day.toISOString().slice(0, 10)) as [string, string];
+  return [...(due < now && !done ? ["overdue"] : []), ...(due >= first && due <= last ? ["this_week"] : [])];
 }
 
 const keysOf = (item: WorkItem, by: string | null): string[] =>
@@ -143,7 +158,10 @@ function list(state: State, project: FakeProject, url: URL): Answer {
     if (url.searchParams.get("sort") === "manual") return 0;
     if (url.searchParams.get("sort") === "created") return state.workItems.indexOf(b) - state.workItems.indexOf(a);
     if (url.searchParams.get("sort") === "priority") return priorities.indexOf(a.priority) - priorities.indexOf(b.priority);
-    return (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
+    const back = url.searchParams.get("order") === "desc" ? -1 : 1;
+    if (url.searchParams.get("sort") === "title") return back * a.title.localeCompare(b.title);
+    if (url.searchParams.get("sort") === "number") return back * (Number(a.code.split("-")[1]) - Number(b.code.split("-")[1]));
+    return back * (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
   });
   const from = Number(url.searchParams.get("cursor") ?? 0);
   const to = from + Number(url.searchParams.get("limit") ?? 50);
@@ -156,6 +174,12 @@ function groups(state: State, project: FakeProject, url: URL): Answer {
   const keys = [...new Set(items.flatMap((item) => keysOf(item, by)))];
   const order = by === "status" ? project.statuses.map((s) => s.id) : by === "priority" ? priorities : keys;
   const nameOf = (key: string) => state.members.find((m) => m.user_id === key)?.name ?? state.cycles.find((c) => c.id === key)?.name ?? key;
-  const found = order.filter((key) => keys.includes(key)).map((key) => ({ key, name: nameOf(key), count: items.filter((item) => keysOf(item, by).includes(key)).length }));
-  return { body: { groups: found, total: state.workItems.filter((item) => item.project === project.id && !item.archived).length } };
+  const found = order
+    .filter((key) => keys.includes(key))
+    .map((key) => {
+      const its = items.filter((item) => keysOf(item, by).includes(key));
+      return { key, name: nameOf(key), count: its.length, estimate: its.reduce((sum, item) => sum + (item.estimate ?? 0), 0) };
+    });
+  const missing = missingIn(state, project, (filter) => url.searchParams.get(filter)?.split(",") ?? []);
+  return { body: { groups: found, missing, total: state.workItems.filter((item) => item.project === project.id && !item.archived).length } };
 }

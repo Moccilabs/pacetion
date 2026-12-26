@@ -5,6 +5,7 @@ services:
     dns: 127.0.0.1
   migrate: *offline
   app: *offline
+  collab: *offline
   backup: *offline
 networks:
   default:

@@ -5,6 +5,21 @@
   font-size: 14px;
   color: var(--foreground);
   caret-color: var(--foreground);
+  /* These two and the next rules are in the styles that createEditor() leaves out. */
+  overflow-wrap: break-word;
+  white-space: break-spaces;
+}
+/* It stands before a line break that the browser needs at the end of a line. */
+.pacetion-editor .ProseMirror-separator {
+  display: inline;
+  width: 0;
+  height: 0;
+}
+.pacetion-editor.ProseMirror-hideselection {
+  caret-color: transparent;
+}
+.pacetion-editor.ProseMirror-hideselection *::selection {
+  background: transparent;
 }
 .pacetion-editor .bn-block-outer {
   line-height: 22px;
@@ -76,4 +91,26 @@
 }
 .pacetion-editor .bn-inline-content a:focus-visible {
   outline-offset: 0;
+}
+/* It keeps room for handles, which nothing here shows. */
+.pacetion-editor .bn-block-content[data-content-type="table"] .tableWrapper {
+  padding: 0;
+}
+.pacetion-editor .bn-block-content[data-content-type="table"] :is(td, th) {
+  min-width: 96px;
+  height: 36px;
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.pacetion-editor .bn-block-content[data-content-type="table"] th {
+  background: var(--muted);
+  font-weight: 600;
+}
+.pacetion-editor .bn-block-content[data-content-type="table"] :is(td, th) > p {
+  min-width: 0;
+}
+.pacetion-editor .selectedCell::after {
+  background: color-mix(in srgb, var(--info) 20%, transparent);
 }

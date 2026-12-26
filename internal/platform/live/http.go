@@ -44,10 +44,10 @@ type eventsInput struct {
 }
 
 type signalBody struct {
-	ID        uuid.UUID  `json:"id" doc:"The ID of the event. inbox.changed has one of its own."`
+	ID        uuid.UUID  `json:"id" doc:"The ID of the event. inbox.changed and subscription.changed have one of their own."`
 	Type      event.Type `json:"type" example:"work_item.updated" doc:"What happened. Clients ignore names they do not know."`
 	ProjectID *uuid.UUID `json:"project_id,omitempty" doc:"Missing for what belongs to no project."`
-	SubjectID uuid.UUID  `json:"subject_id" doc:"The work item, project, person and so on that it is about. inbox.changed is only sent to the person it is about."`
+	SubjectID uuid.UUID  `json:"subject_id" doc:"The work item, project, person and so on that it is about. inbox.changed and subscription.changed are only sent to the person they are about."`
 }
 
 type resetBody struct{}
@@ -209,8 +209,8 @@ func maySee(actor authz.Actor, signal event.Signal) bool {
 	if signal.WorkspaceID != actor.WorkspaceID {
 		return false
 	}
-	if signal.UserID != uuid.Nil {
-		return signal.UserID == actor.UserID
+	if signal.UserID != uuid.Nil && signal.UserID != actor.UserID {
+		return false
 	}
 	if signal.ProjectID != uuid.Nil {
 		if subjectOf(signal.Type) == "import" {
@@ -219,6 +219,9 @@ func maySee(actor authz.Actor, signal event.Signal) bool {
 		visible := authz.Scope(actor, authz.ProjectView)
 		// A link to a project that they do not see stays unknown to them (INV-1).
 		return visible.Includes(signal.ProjectID) && (signal.OtherProjectID == uuid.Nil || visible.Includes(signal.OtherProjectID))
+	}
+	if signal.UserID != uuid.Nil {
+		return true // it belongs to no project, but to them
 	}
 	permission, known := audience[subjectOf(signal.Type)]
 	return known && authz.Can(actor, permission, authz.Resource{WorkspaceID: actor.WorkspaceID})

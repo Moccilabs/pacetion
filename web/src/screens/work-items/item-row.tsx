@@ -1,13 +1,13 @@
 import { Calendar03Icon, MoreHorizontalIcon, Tag01Icon } from "@hugeicons/core-free-icons";
 import { memo } from "react";
-import type { Label, Status, WorkItem } from "../../api/client";
+import type { Label, WorkItem } from "../../api/client";
 import { Checkbox } from "../../components/field";
 import { Icon } from "../../components/icon";
 import { Popover } from "../../components/popover";
 import { type Change, useItemChange } from "./changes";
 import { Assignee, Counts, DueDate, LabelPills, NoAccount, PriorityIcon, roomFor, StatusIcon } from "./fields";
 import { ItemMenu } from "./item-menu";
-import { AssigneePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
+import { AssigneePicker, DueDatePicker, LabelPicker, PriorityPicker, type ShownStatus, StatusPicker } from "./pickers";
 import { type ListSearch, priorities, shortDate } from "./view";
 import { ItemLink } from "../work-item/item-link";
 
@@ -16,19 +16,21 @@ type RowProps = {
   /** For the page that the title leads to. */
   list: ListSearch;
   item: WorkItem;
-  statuses: Status[];
+  statuses: ShownStatus[];
   labels: ReadonlyMap<string, Label>;
   today: string;
   selected: boolean;
   selectable: boolean;
   onSelect: (id: string) => void;
+  /** Where there is room for little, the code and the due date stand below the title. */
+  stacked?: boolean;
 };
 
 /** Larger than what it shows, so that it is easy to hit. */
 const target = "-m-1.5 flex items-center rounded-md p-1.5 hover:bg-accent";
 
 /** One work item. Every field can be changed where it stands. */
-export const ItemRow = memo(function ItemRow({ place, list, item, statuses, labels, today, selected, selectable, onSelect }: RowProps) {
+export const ItemRow = memo(function ItemRow({ place, list, item, statuses, labels, today, selected, selectable, onSelect, stacked = false }: RowProps) {
   const save = useItemChange(place, item.id);
   const { code } = item;
   const status = statuses.find(({ id }) => id === item.status_id);
@@ -43,7 +45,7 @@ export const ItemRow = memo(function ItemRow({ place, list, item, statuses, labe
       <td className={`pl-4 ${roomFor.select}`}>
         <Checkbox label={`Select ${code}`} hideLabel checked={selected} disabled={!selectable} onChange={() => onSelect(item.id)} />
       </td>
-      <td className="@max-[400px]:pl-4">
+      <td className={stacked ? roomFor.stacked : "@max-[400px]:pl-4"}>
         <Popover
           label={`Priority of ${code}: ${priorities[item.priority]}`}
           triggerClassName={`${target} w-fit`}
@@ -52,24 +54,32 @@ export const ItemRow = memo(function ItemRow({ place, list, item, statuses, labe
           {(close) => <PriorityPicker value={item.priority} onPick={(priority) => set({ priority }, close)} />}
         </Popover>
       </td>
-      <td className="font-mono text-[12px] text-muted-foreground">
+      <td className={`font-mono text-[12px] text-muted-foreground ${stacked ? roomFor.stacked : ""}`}>
         <span className="block truncate pr-1">{code}</span>
       </td>
-      <td>
+      <td className={stacked ? "@max-[560px]:pl-4" : ""}>
         <Popover label={`Status of ${code}: ${status?.name ?? ""}`} triggerClassName={`${target} w-fit`} trigger={<StatusIcon status={status} />}>
           {(close) => <StatusPicker statuses={statuses} value={item.status_id} onPick={(id) => set({ status_id: id }, close)} />}
         </Popover>
       </td>
       <td className="py-2.5 pr-3">
         <div className="flex items-center gap-3">
-          <ItemLink
-            slug={place.slug}
-            code={code}
-            list={list}
-            className={`min-w-0 rounded-[2px] text-[14px] leading-[17px] font-medium break-words hover:underline ${done ? "text-muted-foreground" : ""}`}
-          >
-            {item.title}
-          </ItemLink>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <ItemLink
+              slug={place.slug}
+              code={code}
+              list={list}
+              className={`min-w-0 rounded-[2px] text-[14px] leading-[17px] font-medium break-words hover:underline ${done ? "text-muted-foreground" : ""}`}
+            >
+              {item.title}
+            </ItemLink>
+            {stacked && (
+              <span className="text-[12px] text-muted-foreground @min-[560px]:hidden">
+                {code}
+                {item.due_date && ` · ${item.due_date === today ? "Today" : shortDate(item.due_date, today)}`}
+              </span>
+            )}
+          </div>
           <Counts item={item} />
         </div>
       </td>

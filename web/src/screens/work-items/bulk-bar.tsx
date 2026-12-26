@@ -5,14 +5,21 @@ import { Popover } from "../../components/popover";
 import { type Change, useArchive, useBulkChange } from "./changes";
 import { AssigneePicker, CyclePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
 
-type BulkBarProps = { place: { slug: string; project: string }; statuses: Status[]; items: WorkItem[]; onClear: () => void };
+type BulkBarProps = {
+  /** Without a project when the items belong to several: those have no statuses, people or cycles in common. */
+  place: { slug: string; project?: string | undefined };
+  statuses: Status[];
+  items: WorkItem[];
+  onClear: () => void;
+};
 
 const button = "flex h-[30px] shrink-0 items-center rounded-sm border border-current/20 px-2.5 text-[12px] font-medium disabled:opacity-50";
 
 /** Changes all selected work items at once. They stay selected, so that more can follow. */
 export function BulkBar({ place, statuses, items, onClear }: BulkBarProps) {
+  const { slug, project } = place;
   const change = useBulkChange(place);
-  const archive = useArchive(place.slug);
+  const archive = useArchive(slug);
   const busy = change.isPending || archive.isPending;
   const pick = (name: string, children: (set: (next: Change) => void) => ReactNode) => (
     <Popover label={`${name} of the selected work items`} trigger={name} triggerClassName={button} disabled={busy}>
@@ -33,24 +40,21 @@ export function BulkBar({ place, statuses, items, onClear }: BulkBarProps) {
       <p aria-live="polite" className="mr-auto pr-2 text-[13px] font-semibold">
         {items.length} selected
       </p>
-      {pick("Status", (set) => (
-        <StatusPicker statuses={statuses} onPick={(id) => set({ status_id: id })} />
-      ))}
+      {project &&
+        pick("Status", (set) => <StatusPicker statuses={statuses} onPick={(id) => set({ status_id: id })} />)}
       {pick("Priority", (set) => (
         <PriorityPicker onPick={(priority) => set({ priority })} />
       ))}
-      {pick("Assignee", (set) => (
-        <AssigneePicker {...place} onPick={(assignee) => set({ assignee })} />
-      ))}
+      {project &&
+        pick("Assignee", (set) => <AssigneePicker slug={slug} project={project} onPick={(assignee) => set({ assignee })} />)}
       {pick("Labels", (set) => (
-        <SameLabels slug={place.slug} onPick={(ids) => set({ label_ids: ids })} />
+        <SameLabels slug={slug} onPick={(ids) => set({ label_ids: ids })} />
       ))}
       {pick("Due date", (set) => (
         <SameDueDate onPick={(date) => set({ due_date: date })} />
       ))}
-      {pick("Cycle", (set) => (
-        <CyclePicker {...place} onPick={(id) => set({ cycle_id: id })} />
-      ))}
+      {project &&
+        pick("Cycle", (set) => <CyclePicker slug={slug} project={project} onPick={(id) => set({ cycle_id: id })} />)}
       {items.every((item) => item.can_archive) && (
         <button type="button" disabled={busy} onClick={() => archive.mutate(items)} className={button}>
           Archive

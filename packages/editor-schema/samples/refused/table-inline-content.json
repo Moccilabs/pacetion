@@ -1,0 +1,17 @@
+[
+  {
+    "id": "t",
+    "type": "table",
+    "props": {
+      "textColor": "default"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "x",
+        "styles": {}
+      }
+    ],
+    "children": []
+  }
+]

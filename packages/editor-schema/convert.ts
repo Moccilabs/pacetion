@@ -1,4 +1,4 @@
-import { type Block, blockTypes, headingLevels, type Inline, isLink, type StyledText, styleNames } from "@pacetion/editor-schema";
+import { type Block, blockTypes, headingLevels, type Inline, isLink, type StyledText, styleNames, type TableCell, type TableContent } from "./index";
 
 /** A block as an editor has it: pasted text can bring colors, alignments and links that are not allowed. */
 export type EditorBlock = { id: string; type: string; props: Record<string, unknown>; content?: unknown; children: EditorBlock[] };
@@ -13,11 +13,13 @@ export function clean(blocks: EditorBlock[]): Block[] {
   return cleaned;
 }
 
-const isEmpty = ({ type, content, children }: Block) => type === "paragraph" && content.length === 0 && children.length === 0;
+const isEmpty = (block: Block) => block.type === "paragraph" && block.content.length === 0 && block.children.length === 0;
 
 function cleanBlock(block: EditorBlock): Block {
   const { id, props } = block;
   const children = block.children.map(cleanBlock);
+  const table = block.type === "table" ? cleanTable(block.content) : undefined;
+  if (table) return { id, type: "table", props: { textColor: "default" }, content: table, children };
   const content = cleanContent(block.content);
   const type = blockTypes.find((known) => known === block.type) ?? "paragraph";
   switch (type) {
@@ -39,9 +41,33 @@ function cleanBlock(block: EditorBlock): Block {
       const texts = content.flatMap((part) => (part.type === "link" ? part.content : part)).map(({ text }) => text);
       return { id, type, props: { language }, content: texts.length > 0 ? [{ type: "text", text: texts.join(""), styles: {} }] : [], children };
     }
-    default:
+    case "bulletListItem":
       return { id, type, props: aligned, content, children };
+    default:
+      return { id, type: "paragraph", props: aligned, content, children };
   }
+}
+
+type LooseTable = { columnWidths?: unknown; headerRows?: unknown; headerCols?: unknown; rows?: unknown };
+type LooseCell = { content?: unknown; props?: Record<string, unknown> };
+
+function cleanTable(content: unknown): TableContent | undefined {
+  const { columnWidths, headerRows, headerCols, rows } = (content ?? {}) as LooseTable;
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+  return {
+    type: "tableContent",
+    columnWidths: Array.isArray(columnWidths) ? columnWidths.map((width) => (isCount(width, 10_000) ? Math.round(width) : null)) : [],
+    ...(isCount(headerRows) && { headerRows: 1 }),
+    ...(isCount(headerCols) && { headerCols: 1 }),
+    rows: (rows as { cells?: LooseCell[] }[]).map(({ cells = [] }) => ({ cells: cells.map(cleanCell) })),
+  };
+}
+
+const isCount = (value: unknown, most = 1000): value is number => typeof value === "number" && value >= 1 && value <= most;
+
+function cleanCell({ content, props = {} }: LooseCell): TableCell {
+  const span = (value: unknown) => (isCount(value) ? Math.round(value) : 1);
+  return { type: "tableCell", content: cleanContent(content), props: { ...aligned, colspan: span(props.colspan), rowspan: span(props.rowspan) } };
 }
 
 type LooseInline = { type?: unknown; text?: unknown; styles?: Record<string, unknown>; href?: unknown; content?: unknown };
@@ -63,31 +89,36 @@ function cleanText({ text, styles = {} }: LooseInline): StyledText[] {
 
 /** The editor refuses a whole text in which code has another style or is a link. Other programs can write that. */
 export const forEditor = (blocks: Block[]): Block[] =>
-  blocks.map(
-    (block) =>
-      ({
-        ...block,
-        content: block.content.map((part) => (part.type === "link" ? { ...part, content: part.content.map(withoutCode) } : plainCode(part))),
-        children: forEditor(block.children),
-      }) as Block,
-  );
+  blocks.map((block) => {
+    const children = forEditor(block.children);
+    if (block.type !== "table") return { ...block, content: block.content.map(inlineForEditor), children } as Block;
+    const { columnWidths, rows } = block.content;
+    const content = {
+      ...block.content,
+      columnWidths: columnWidths.map((width) => width ?? undefined),
+      rows: rows.map(({ cells }) => ({ cells: cells.map((cell) => ({ ...cell, content: cell.content.map(inlineForEditor) })) })),
+    };
+    return { ...block, content: content as TableContent, children };
+  });
 
+const inlineForEditor = (part: Inline): Inline => (part.type === "link" ? { ...part, content: part.content.map(withoutCode) } : plainCode(part));
 const withoutCode = (text: StyledText): StyledText => ({ ...text, styles: Object.fromEntries(Object.entries(text.styles).filter(([name]) => name !== "code")) });
 const plainCode = (text: StyledText): StyledText => (text.styles.code ? { ...text, styles: { code: true } } : text);
 
-/** The text without its formatting, for the clipboard. Lists keep their signs. */
+/** The text without its formatting, for the clipboard. Lists keep their signs, and the cells of a table have tabs between them. */
 export function plainText(blocks: Block[], indent = ""): string {
   let number = 0;
   return blocks
     .map((block) => {
       number = block.type === "numberedListItem" ? (number === 0 ? (block.props.start ?? 1) : number + 1) : 0;
-      const text = block.content.map((part) => (part.type === "link" ? linkText(part.href, plain(part.content)) : part.text)).join("");
+      const text = block.type === "table" ? block.content.rows.map(({ cells }) => cells.map((cell) => plainInline(cell.content)).join("\t")).join("\n") : plainInline(block.content);
       const line = `${signOf(block, number)}${text}`.replaceAll("\n", `\n${indent}`);
       return `${indent}${line}${block.children.length > 0 ? `\n${plainText(block.children, `${indent}  `)}` : ""}`;
     })
     .join("\n");
 }
 
+const plainInline = (content: Inline[]) => content.map((part) => (part.type === "link" ? linkText(part.href, plain(part.content)) : part.text)).join("");
 const plain = (texts: StyledText[]) => texts.map(({ text }) => text).join("");
 const linkText = (href: string, text: string) => (text === href ? href : `${text} (${href})`);
 

@@ -58,12 +58,12 @@ export function Popover({ label, trigger, triggerClassName, disabled, align = "l
   );
 }
 
-/** The arrow keys go through the choices, as in a menu. Fields that need them keep them. */
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
+/** The arrow keys go through the choices, as in a menu. Fields that need them keep them, and so do buttons that move something. */
+export function moveFocus(event: KeyboardEvent<HTMLElement>) {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   const target = event.target as HTMLElement;
   if (!step || target.matches("select, [type=date]")) return;
-  const choices = [...event.currentTarget.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled)")];
+  const choices = [...event.currentTarget.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled):not([data-moves])")];
   event.preventDefault();
   choices[(choices.indexOf(target) + step + choices.length) % choices.length]?.focus();
 }

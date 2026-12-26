@@ -14,6 +14,7 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
+    "paths": { "@blocknote/core": ["./node_modules/@blocknote/core/types/src/index.d.ts"] },
     "noEmit": true
   },
   "include": ["src", "vite.config.ts"]

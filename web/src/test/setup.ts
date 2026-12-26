@@ -27,6 +27,9 @@ const togglePopover = (panel: HTMLElement, newState: "open" | "closed") => {
   panel.style.display = newState === "open" ? "block" : "";
   announce("toggle");
 };
+HTMLElement.prototype.showPopover = function showPopover() {
+  togglePopover(this, "open");
+};
 HTMLElement.prototype.hidePopover = function hidePopover() {
   togglePopover(this, "closed");
 };

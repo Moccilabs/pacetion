@@ -18,17 +18,19 @@ type TableProps = {
   minWidth: number;
   /** Without a frame of its own, for a table inside a card. */
   plain?: boolean;
+  /** From one side of the page to the other, without a frame. In a narrow place the heading is for screen readers only. */
+  flush?: boolean;
   /** With a quieter heading, and children that are `<tbody>` elements themselves. */
   grouped?: boolean;
   children: ReactNode;
 };
 
-export function Table({ label, columns, minWidth, plain = false, grouped = false, children }: TableProps) {
+export function Table({ label, columns, minWidth, plain = false, flush = false, grouped = false, children }: TableProps) {
   return (
-    <div className={`relative w-full overflow-x-auto ${plain ? "[--inset:16px] sm:[--inset:24px]" : "rounded-lg border border-border bg-background [--inset:16px]"}`}>
+    <div className={`relative w-full overflow-x-auto ${plain ? "[--inset:16px] sm:[--inset:24px]" : flush ? "border-b border-border [--inset:16px]" : "rounded-lg border border-border bg-background [--inset:16px]"}`}>
       <table aria-label={label} className="w-full table-fixed border-collapse text-left text-[13px]" style={{ minWidth }}>
         <thead>
-          <tr className={`${grouped ? "h-[38px]" : "h-10 bg-sidebar"} ${plain ? "border-t border-border" : ""}`}>
+          <tr className={`${grouped ? "h-[38px]" : "h-10 bg-sidebar"} ${flush ? "@max-[560px]:h-0" : ""} ${plain ? "border-t border-border" : ""}`}>
             {columns.map((column) => (
               <th
                 key={column.name}
@@ -36,7 +38,7 @@ export function Table({ label, columns, minWidth, plain = false, grouped = false
                 style={{ width: column.width }}
                 className={`text-[12px] font-medium text-muted-foreground first:pl-(--inset) last:pr-(--inset) ${column.align ? "text-center" : ""} ${column.className ?? ""}`}
               >
-                {column.heading ?? column.name}
+                {column.heading ?? (flush ? <span className="@max-[560px]:sr-only">{column.name}</span> : column.name)}
               </th>
             ))}
           </tr>

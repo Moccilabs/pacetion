@@ -1,9 +1,12 @@
 import { vi } from "vitest";
-import type { Instance, Invite, Label, Member, Notification, Session, User, Workspace } from "../api/client";
+import type { Instance, Invite, Label, LatestActivity, Member, Notification, Session, User, Workspace } from "../api/client";
+import { answerHome } from "./home";
 import { answerInbox, changed, settings } from "./inbox";
 import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
+import type { FakePage } from "./pages";
 import type { Page } from "./work-item-page";
+import type { FakeView } from "./views";
 import type { FakeWorkItem } from "./work-items";
 
 export type Answer = { status?: number; body?: unknown };
@@ -78,7 +81,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. `pictures` are those of other people, by their ID. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; pages?: Record<string, Page>; inbox?: Notification[]; pictures?: Record<string, string> } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; views?: FakeView[]; pages?: Record<string, Page>; written?: FakePage[]; inbox?: Notification[]; latest?: LatestActivity[]; pictures?: Record<string, string> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -91,9 +94,12 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     labels: initial.labels ?? [],
     workItems: initial.workItems ?? [],
     cycles: initial.cycles ?? [],
+    views: initial.views ?? [],
     pages: initial.pages ?? {},
+    written: initial.written ?? [],
     inbox: initial.inbox ?? [],
     following: {} as Record<string, boolean>,
+    latest: initial.latest ?? [],
     settings: settings(initial.sendsEmail ? (initial.user ?? rafi).email : undefined),
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];
@@ -218,7 +224,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
       case "PATCH /notification-settings":
         return { body: (state.settings = changed(state.settings, body)) };
       default:
-        return answerInbox(state, operation.split(" ")[0]!, operation.split("/").slice(1), url, body) ?? answerProjects(state, operation, url, body);
+        return answerHome(state, operation, url) ?? answerInbox(state, operation.split(" ")[0]!, operation.split("/").slice(1), url, body) ?? answerProjects(state, operation, url, body);
     }
   };
 

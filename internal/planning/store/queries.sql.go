@@ -138,6 +138,49 @@ func (q *Queries) CreateCycle(ctx context.Context, arg CreateCycleParams) (Cycle
 	return i, err
 }
 
+const createView = `-- name: CreateView :one
+INSERT INTO views (id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $7::uuid)
+RETURNING id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by, version, created_at, updated_at
+`
+
+type CreateViewParams struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Name        string
+	OwnerID     *uuid.UUID
+	Settings    []byte
+	ActorID     uuid.UUID
+}
+
+func (q *Queries) CreateView(ctx context.Context, arg CreateViewParams) (View, error) {
+	row := q.db.QueryRow(ctx, createView,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Name,
+		arg.OwnerID,
+		arg.Settings,
+		arg.ActorID,
+	)
+	var i View
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.OwnerID,
+		&i.Settings,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteCycle = `-- name: DeleteCycle :exec
 DELETE FROM cycles WHERE workspace_id = $1 AND id = $2
 `
@@ -149,6 +192,20 @@ type DeleteCycleParams struct {
 
 func (q *Queries) DeleteCycle(ctx context.Context, arg DeleteCycleParams) error {
 	_, err := q.db.Exec(ctx, deleteCycle, arg.WorkspaceID, arg.ID)
+	return err
+}
+
+const deleteView = `-- name: DeleteView :exec
+DELETE FROM views WHERE workspace_id = $1 AND id = $2
+`
+
+type DeleteViewParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) DeleteView(ctx context.Context, arg DeleteViewParams) error {
+	_, err := q.db.Exec(ctx, deleteView, arg.WorkspaceID, arg.ID)
 	return err
 }
 
@@ -226,6 +283,22 @@ func (q *Queries) GetCycle(ctx context.Context, arg GetCycleParams) (Cycle, erro
 		&i.Result,
 	)
 	return i, err
+}
+
+const getViewAuthor = `-- name: GetViewAuthor :one
+SELECT created_by FROM views WHERE workspace_id = $1 AND id = $2
+`
+
+type GetViewAuthorParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) GetViewAuthor(ctx context.Context, arg GetViewAuthorParams) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getViewAuthor, arg.WorkspaceID, arg.ID)
+	var created_by *uuid.UUID
+	err := row.Scan(&created_by)
+	return created_by, err
 }
 
 const listCycleNames = `-- name: ListCycleNames :many
@@ -357,6 +430,35 @@ func (q *Queries) LockCycle(ctx context.Context, arg LockCycleParams) (Cycle, er
 	return i, err
 }
 
+const lockView = `-- name: LockView :one
+SELECT id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by, version, created_at, updated_at FROM views WHERE workspace_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE
+`
+
+type LockViewParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) LockView(ctx context.Context, arg LockViewParams) (View, error) {
+	row := q.db.QueryRow(ctx, lockView, arg.WorkspaceID, arg.ProjectID, arg.ID)
+	var i View
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.OwnerID,
+		&i.Settings,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateCycle = `-- name: UpdateCycle :one
 UPDATE cycles SET name = $1, description = $2, starts_on = $3, ends_on = $4, lead_id = $5,
     version = version + 1, updated_at = now()
@@ -400,6 +502,47 @@ func (q *Queries) UpdateCycle(ctx context.Context, arg UpdateCycleParams) (Cycle
 		&i.UpdatedAt,
 		&i.CompletedBy,
 		&i.Result,
+	)
+	return i, err
+}
+
+const updateView = `-- name: UpdateView :one
+UPDATE views SET name = $1, owner_id = $2, settings = $3, updated_by = $4::uuid, version = version + 1, updated_at = now()
+WHERE workspace_id = $5 AND id = $6
+RETURNING id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by, version, created_at, updated_at
+`
+
+type UpdateViewParams struct {
+	Name        string
+	OwnerID     *uuid.UUID
+	Settings    []byte
+	ActorID     uuid.UUID
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) UpdateView(ctx context.Context, arg UpdateViewParams) (View, error) {
+	row := q.db.QueryRow(ctx, updateView,
+		arg.Name,
+		arg.OwnerID,
+		arg.Settings,
+		arg.ActorID,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i View
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.OwnerID,
+		&i.Settings,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

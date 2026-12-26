@@ -17,6 +17,7 @@
 /bin/
 /web/dist/*
 !/web/dist/.gitkeep
+/collab/dist/
 node_modules/
 /e2e/test-results/
 /e2e/playwright-report/

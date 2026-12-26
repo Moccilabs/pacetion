@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
-import { ApiError, type Instance, type Project, type WorkItemDetails } from "./api/client";
-import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
+import { createRootRouteWithContext, createRoute, createRouter, isNotFound, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
+import { ApiError, type Instance, type Page, type Project, type WorkItemDetails } from "./api/client";
+import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, pageQuery, pagesQuery, pageTextQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, viewQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { isDemo } from "./demo";
 import { PicturesProvider } from "./components/pictures";
@@ -13,11 +13,12 @@ import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
 import { CompletedCycleScreen } from "./screens/cycles/completed-cycle";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
-import { DashboardScreen } from "./screens/dashboard";
 import { DemoScreen } from "./screens/demo";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
+import { HomeScreen } from "./screens/home/home";
+import { parseHomeSearch } from "./screens/home/period";
 import { ChooseFileScreen } from "./screens/imports/choose-file";
 import { ImportScreen } from "./screens/imports/import";
 import { ImportExportScreen } from "./screens/imports/import-export";
@@ -28,6 +29,8 @@ import { IntegrationsScreen } from "./screens/integrations/integrations";
 import { InviteTeamScreen } from "./screens/invite-team";
 import { JoinScreen } from "./screens/join";
 import { MembersScreen } from "./screens/members";
+import { PageScreen } from "./screens/pages/page";
+import { PagesScreen } from "./screens/pages/pages";
 import { ProjectOverviewScreen } from "./screens/projects/overview";
 import { ProjectsScreen } from "./screens/projects/projects";
 import { ResetPasswordScreen } from "./screens/reset-password";
@@ -41,9 +44,13 @@ import { SecurityScreen } from "./screens/settings/security";
 import { SetupScreen } from "./screens/setup";
 import { SignInScreen } from "./screens/sign-in";
 import { WorkItemScreen } from "./screens/work-item/item";
+import { isBuiltIn, parseViewSearch, type ViewSearch } from "./screens/views/settings";
+import { ViewsScreen } from "./screens/views/views";
 import { WorkItemsScreen } from "./screens/work-items/list";
 import { type ListSearch, parseSearch } from "./screens/work-items/view";
 import { UnsubscribeScreen } from "./screens/unsubscribe";
+import { parseWorkSearch } from "./screens/your-work/view";
+import { YourWorkScreen } from "./screens/your-work/your-work";
 import { safeNext } from "./session";
 import { applyTheme } from "./theme";
 
@@ -251,9 +258,21 @@ const workspaceRoute = createRoute({
 const dashboardRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/",
-  component: function Dashboard() {
+  validateSearch: parseHomeSearch,
+  component: function Home() {
     const { user, workspace } = dashboardRoute.useRouteContext();
-    return <DashboardScreen user={user} workspace={workspace} />;
+    // The router keeps rejected parameters.
+    return <HomeScreen key={workspace.id} user={user} workspace={workspace} search={parseHomeSearch(dashboardRoute.useSearch())} />;
+  },
+});
+
+const yourWorkRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/your-work",
+  validateSearch: parseWorkSearch,
+  component: function YourWork() {
+    const { user, workspace } = yourWorkRoute.useRouteContext();
+    return <YourWorkScreen key={workspace.id} user={user} workspace={workspace} search={parseWorkSearch(yourWorkRoute.useSearch())} />;
   },
 });
 
@@ -266,10 +285,10 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/projects/$project/views" | "/$slug/projects/$project/views/$view" | "/$slug/projects/$project/pages" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
-async function requireProject({ queryClient }: Context, params: { slug: string; project: string; cycle?: string }, to: ProjectPage, search: ListSearch | CyclesSearch = {}) {
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string; cycle?: string; view?: string }, to: ProjectPage, search: ListSearch | CyclesSearch | ViewSearch = {}) {
   let project: Project;
   try {
     project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
@@ -339,6 +358,81 @@ const completedCycleRoute = createRoute({
   component: function CompletedCycle() {
     const { user, workspace, project, cycle } = completedCycleRoute.useRouteContext();
     return <CompletedCycleScreen key={cycle.id} user={user} workspace={workspace} project={project} cycle={cycle} />;
+  },
+});
+
+const viewsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/views",
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: "/$slug/projects/$project/views/$view", params: { ...params, view: "all-work" }, replace: true });
+  },
+});
+
+const viewRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/views/$view",
+  validateSearch: parseViewSearch,
+  beforeLoad: async ({ context, params, search }) => {
+    const project = await requireProject(context, params, "/$slug/projects/$project/views/$view", search);
+    if (isBuiltIn(params.view)) return { project };
+    try {
+      await context.queryClient.fetchQuery(viewQuery(params.slug, project.id, params.view));
+    } catch (error) {
+      // 422: no ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+    return { project };
+  },
+  component: function View() {
+    const { user, workspace, project } = viewRoute.useRouteContext();
+    // The router keeps rejected parameters.
+    return <ViewsScreen key={project.id} user={user} workspace={workspace} project={project} view={viewRoute.useParams().view} search={parseViewSearch(viewRoute.useSearch())} />;
+  },
+});
+
+/** Also for an archived project, which has no other pages. */
+const pagesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/pages",
+  beforeLoad: async ({ context, params }) => {
+    try {
+      const project = await requireProject(context, params, "/$slug/projects/$project/pages");
+      return { project, about: project };
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+      const list = await context.queryClient.fetchInfiniteQuery(pagesQuery(params.slug, params.project)).catch(() => undefined);
+      const about = list?.pages[0]?.project;
+      if (!about?.archived_at) throw error;
+      return { project: undefined, about };
+    }
+  },
+  component: function Pages() {
+    const { user, workspace, project, about } = pagesRoute.useRouteContext();
+    return <PagesScreen key={about.id} user={user} workspace={workspace} project={project} about={about} />;
+  },
+});
+
+const pageRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/pages/$page",
+  beforeLoad: async ({ context: { queryClient }, params: { slug, page } }) => {
+    let found: Page;
+    try {
+      found = await queryClient.fetchQuery(pageQuery(slug, page));
+    } catch (error) {
+      // 422: not an ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+    void queryClient.prefetchQuery(pageTextQuery(slug, page));
+    return { project: found.project.archived_at ? undefined : await queryClient.fetchQuery(projectQuery(slug, found.project.id)) };
+  },
+  component: function PageOfProject() {
+    const { user, workspace, project } = pageRoute.useRouteContext();
+    const { page } = pageRoute.useParams();
+    return <PageScreen key={page} user={user} workspace={workspace} project={project} id={page} />;
   },
 });
 
@@ -616,11 +710,16 @@ const routeTree = rootRoute.addChildren([
   unsubscribeRoute,
   workspaceRoute.addChildren([
     dashboardRoute,
+    yourWorkRoute,
     projectsRoute,
     projectRoute,
     workItemsRoute,
     cyclesRoute,
     completedCycleRoute,
+    viewsRoute,
+    viewRoute,
+    pagesRoute,
+    pageRoute,
     workItemRoute,
     archiveRoute,
     inboxRoute,

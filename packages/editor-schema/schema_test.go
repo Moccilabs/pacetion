@@ -31,7 +31,7 @@ func TestSamples(t *testing.T) {
 			}
 		}
 	}
-	if Version() != 1 {
+	if Version() != 2 {
 		t.Errorf("version %d: raise it in index.ts too", Version())
 	}
 }

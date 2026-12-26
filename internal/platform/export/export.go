@@ -34,8 +34,19 @@ type Table struct {
 	Order string
 	// Where finds the rows of the workspace $1. Without it, that is workspace_id = $1.
 	Where string
+	// Private says that some rows belong to one person each.
+	Private *Private
 	// When tells whether this installation has such data at all. Without it, it always does.
 	When Condition
+}
+
+// Private is about rows that nobody but one person may see, not even an Owner. The export has those
+// of the person who asked for it, and says of the others only how many there are.
+type Private struct {
+	// Owner is the column with the ID of the person. It is empty in rows that are not private.
+	Owner string
+	// About calls the rows of other people by their name in a sentence such as "3 personal views".
+	About string
 }
 
 // Condition looks at the installation from inside the workspace that is exported.
@@ -107,10 +118,10 @@ type Project struct {
 	Identifier string
 }
 
-// Write writes everything as a ZIP file and returns how many rows each table and view has.
+// Write writes everything that requester may take along as a ZIP file and returns how many rows each table and view has.
 // All numbers fit together when tx is from tenancy.InSnapshot. Rows go straight from the
 // database into the file, so the size of the workspace does not matter for the memory.
-func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceID uuid.UUID, projects []Project, at time.Time) (map[string]int, error) {
+func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceID, requester uuid.UUID, projects []Project, at time.Time) (map[string]int, error) {
 	if _, err := tx.Exec(ctx, "SELECT set_config('TimeZone', 'UTC', true)"); err != nil {
 		return nil, err
 	}
@@ -120,16 +131,27 @@ func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceI
 	}
 	z := &archive{zip: zip.NewWriter(w), at: at}
 	counts := map[string]int{}
-	queries := map[string]string{}
+	queries, args := map[string]string{}, map[string][]any{}
+	var withheld []string
 	for name, t := range r.tables {
-		queries[name] = t.query()
+		queries[name], args[name] = t.query(), []any{workspaceID}
+		if t.Private == nil {
+			continue
+		}
+		args[name] = append(args[name], requester)
+		var others int
+		if err := tx.QueryRow(ctx, t.countOthers(), args[name]...).Scan(&others); err != nil {
+			return nil, fmt.Errorf("count the private rows of %s: %w", name, err)
+		}
+		withheld = append(withheld, fmt.Sprintf("%d %s", others, t.Private.About))
 	}
+	slices.Sort(withheld)
 	for name, v := range r.views {
-		queries[name] = v.Query
+		queries[name], args[name] = v.Query, []any{workspaceID}
 	}
 	for _, name := range slices.Sorted(maps.Keys(queries)) {
 		err := z.file("json/"+name+".json", func(w *bufio.Writer) (int, error) {
-			n, err := writeJSON(ctx, tx, w, queries[name], workspaceID)
+			n, err := writeJSON(ctx, tx, w, queries[name], args[name]...)
 			counts[name] = n
 			return n, err
 		})
@@ -159,7 +181,7 @@ func (r *Registry) Write(ctx context.Context, tx pgx.Tx, w io.Writer, workspaceI
 		missing = append(missing, some...)
 	}
 	files := z.files
-	if err := z.file("README.txt", func(w *bufio.Writer) (int, error) { return 0, r.writeReadme(w, at, files, missing) }); err != nil {
+	if err := z.file("README.txt", func(w *bufio.Writer) (int, error) { return 0, r.writeReadme(w, at, files, withheld, missing) }); err != nil {
 		return nil, err
 	}
 	return counts, z.zip.Close()
@@ -203,9 +225,10 @@ func (t Table) query() string {
 			columns[n] = "(" + value + ") AS " + columns[n]
 		}
 	}
-	where, order := t.Where, t.Order
-	if where == "" {
-		where = "workspace_id = $1"
+	where, order := t.where(), t.Order
+	if t.Private != nil {
+		owner := pgx.Identifier{t.Private.Owner}.Sanitize()
+		where = fmt.Sprintf("(%s) AND (%s IS NULL OR %s = $2)", where, owner, owner)
 	}
 	if order == "" {
 		order = "id"
@@ -213,9 +236,22 @@ func (t Table) query() string {
 	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s", strings.Join(columns, ", "), pgx.Identifier{t.Name}.Sanitize(), where, order)
 }
 
+func (t Table) where() string {
+	if t.Where == "" {
+		return "workspace_id = $1"
+	}
+	return t.Where
+}
+
+// countOthers counts the private rows of everyone but $2.
+func (t Table) countOthers() string {
+	owner := pgx.Identifier{t.Private.Owner}.Sanitize()
+	return fmt.Sprintf("SELECT count(*) FROM %s WHERE (%s) AND %s IS NOT NULL AND %s <> $2", pgx.Identifier{t.Name}.Sanitize(), t.where(), owner, owner)
+}
+
 // writeJSON writes a list with one object per line.
-func writeJSON(ctx context.Context, tx pgx.Tx, w *bufio.Writer, query string, workspaceID uuid.UUID) (count int, err error) {
-	rows, err := tx.Query(ctx, "SELECT row_to_json(r)::text FROM ("+query+") r", workspaceID)
+func writeJSON(ctx context.Context, tx pgx.Tx, w *bufio.Writer, query string, args ...any) (count int, err error) {
+	rows, err := tx.Query(ctx, "SELECT row_to_json(r)::text FROM ("+query+") r", args...)
 	if err != nil {
 		return 0, err
 	}

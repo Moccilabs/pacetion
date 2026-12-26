@@ -1,0 +1,186 @@
+[
+  {
+    "id": "table-1",
+    "type": "table",
+    "props": {
+      "textColor": "default"
+    },
+    "content": {
+      "type": "tableContent",
+      "columnWidths": [
+        120,
+        null
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Name",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            },
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Owner",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Launch",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            },
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Budi ",
+                  "styles": {
+                    "bold": true
+                  }
+                },
+                {
+                  "type": "link",
+                  "href": "https://example.com",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "link",
+                      "styles": {}
+                    }
+                  ]
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            }
+          ]
+        }
+      ],
+      "headerRows": 1
+    },
+    "children": []
+  },
+  {
+    "id": "table-2",
+    "type": "table",
+    "props": {
+      "textColor": "default"
+    },
+    "content": {
+      "type": "tableContent",
+      "columnWidths": [
+        null,
+        null
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Wide",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 2,
+                "rowspan": 1
+              }
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "a",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            },
+            {
+              "type": "tableCell",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "b",
+                  "styles": {}
+                }
+              ],
+              "props": {
+                "textColor": "default",
+                "backgroundColor": "default",
+                "textAlignment": "left",
+                "colspan": 1,
+                "rowspan": 1
+              }
+            }
+          ]
+        }
+      ],
+      "headerCols": 1
+    },
+    "children": []
+  }
+]

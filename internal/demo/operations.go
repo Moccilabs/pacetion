@@ -129,6 +129,18 @@ var Operations = map[string]bool{
 	"get-cycle-progress": true,
 	"complete-cycle":     true,
 
+	"list-views":  true,
+	"create-view": true,
+	"get-view":    true,
+	"update-view": true,
+	"delete-view": true,
+
+	"list-pages":    true,
+	"create-page":   true,
+	"get-page":      true,
+	"update-page":   true,
+	"open-document": true,
+
 	"list-work-items":              true,
 	"list-work-item-groups":        true,
 	"search-work-items":            true,
@@ -152,6 +164,12 @@ var Operations = map[string]bool{
 	"delete-comment":               true,
 	"get-document":                 true,
 	"save-document":                true,
+
+	"get-home":              true,
+	"get-team-performance":  true,
+	"list-latest-activity":  true,
+	"list-your-work":        true,
+	"list-your-work-groups": true,
 
 	"list-inbox":          true,
 	"count-inbox":         true,

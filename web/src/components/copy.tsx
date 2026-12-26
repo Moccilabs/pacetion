@@ -5,8 +5,9 @@ import { TextField } from "./field";
 import { Icon, type IconSvgElement } from "./icon";
 
 /** Browsers offer the clipboard only on https and localhost, so plain http uses the old way. */
-async function copyText(text: string) {
+export async function copyText(text: string) {
   if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const focused = document.activeElement;
   const area = document.createElement("textarea");
   area.value = text;
   area.style.position = "fixed";
@@ -15,6 +16,7 @@ async function copyText(text: string) {
   area.select();
   const copied = document.execCommand("copy");
   area.remove();
+  if (focused instanceof HTMLElement) focused.focus();
   if (!copied) throw new Error("the browser refused to copy");
 }
 

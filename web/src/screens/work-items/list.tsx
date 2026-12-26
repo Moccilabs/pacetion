@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { Cycle, Priority, Project, Status, User, WorkItem, Workspace } from "../../api/client";
-import { statusesQuery, useAllCycles, useAllLabels, workItemGroupsQuery, workItemsKey } from "../../api/queries";
+import { statusesQuery, useAllCycles, useAllLabels, workItemGroupsQuery, workItemsKey, workItemsQuery } from "../../api/queries";
 import { AppShell } from "../../components/app-shell";
 import { Avatar } from "../../components/avatar";
 import { Badge } from "../../components/badge";
@@ -23,13 +23,14 @@ import { Board } from "./board";
 import { BulkBar } from "./bulk-bar";
 import type { Change } from "./changes";
 import { Assignee, CycleIcon, PriorityIcon, roomFor, StatusIcon } from "./fields";
-import { Group, SkeletonRows } from "./group";
+import { Filter, filterLabels, type OnChange, useScopeText } from "./filters";
+import { Group, pageSize, SkeletonRows } from "./group";
+import { ItemRow } from "./item-row";
 import { useLoadedAt } from "./moves";
 import { useNewWorkItem } from "./new-work-item";
-import { AssigneeFilter, CycleFilter, LabelFilter, OneOf, PriorityFilter, StatusFilter } from "./pickers";
+import { OneOf } from "./pickers";
 import {
-  addedLater,
-  type FilterName,
+  filterNames,
   type Grouping,
   groupings,
   filtersOf,
@@ -53,7 +54,10 @@ import {
 type ScreenProps = { user: User; workspace: Workspace; project: Project; search: ListSearch };
 
 /** The most work items that one change can cover. */
-const maxSelected = 100;
+export const maxSelected = 100;
+
+/** Always the same, so that no row is drawn again for it. */
+const noStatuses: Status[] = [];
 
 /** The work items of a project, as a list or a board. What it shows stands in the URL, so that it can be passed on. */
 export function WorkItemsScreen({ user, workspace, project, search }: ScreenProps) {
@@ -129,7 +133,8 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
     if (!collapsed.has(key)) setSelected((current) => new Set([...current].filter((id) => !shown[key]?.some((item) => item.id === id))));
   };
 
-  const statusList = statuses.data?.items ?? [];
+  const statusList = statuses.data?.items ?? noStatuses;
+  const labelsById = useMemo(() => new Map(labels.items.map((label) => [label.id, label])), [labels.items]);
   const now = today(user.timezone);
   const inGroups = Object.values(shown).flat();
   const rows = [...new Map(inGroups.map((item) => [item.id, item])).values()];
@@ -234,23 +239,30 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
                 return (
                   <Group
                     key={`${view.group} ${key}`}
-                    place={place}
-                    view={view}
-                    list={list}
+                    pages={workItemsQuery(slug, project.id, { ...filtersOf(view), group_by: view.group, group: key, sort: view.sort, limit: pageSize })}
                     id={key}
-                    {...heading}
+                    icon={heading.icon}
+                    name={heading.name}
                     count={count}
                     columns={columns.length}
                     open={!collapsed.has(key)}
                     onToggle={toggle}
                     onShow={show}
                     onAdd={openNew && heading.defaults && (() => openNew(heading.defaults))}
-                    statuses={statusList}
-                    labels={labels.items}
-                    today={now}
-                    selected={selected}
-                    onSelect={select}
-                    full={chosen.length >= maxSelected}
+                    renderRow={(item) => (
+                      <ItemRow
+                        key={item.id}
+                        place={place}
+                        list={list}
+                        item={item}
+                        statuses={statusList}
+                        labels={labelsById}
+                        today={now}
+                        selected={selected.has(item.id)}
+                        selectable={chosen.length < maxSelected || selected.has(item.id)}
+                        onSelect={select}
+                      />
+                    )}
                   />
                 );
               })}
@@ -280,12 +292,12 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
 }
 
 /** Returns nothing if the set does not have the key. */
-function without(set: ReadonlySet<string>, key: string): ReadonlySet<string> | undefined {
+export function without(set: ReadonlySet<string>, key: string): ReadonlySet<string> | undefined {
   return set.has(key) ? new Set([...set].filter((other) => other !== key)) : undefined;
 }
 
 /** How a group is shown, and what a new work item in it starts with. Nothing can be added to a group without `defaults`. */
-function headingOf(grouping: Grouping, key: string, name: string, statuses: Status[], cycles: Cycle[]): { icon: ReactNode; name: string; defaults?: Change } {
+export function headingOf(grouping: Grouping, key: string, name: string, statuses: Status[], cycles: Cycle[]): { icon: ReactNode; name: string; defaults?: Change } {
   switch (grouping) {
     case "status": {
       const status = statuses.find(({ id }) => id === key);
@@ -304,8 +316,7 @@ function headingOf(grouping: Grouping, key: string, name: string, statuses: Stat
   }
 }
 
-/** A change that builds on the view gets the one of the URL: `view` may not be there yet after the change before. */
-type ViewProps = { view: View; onChange: (change: Partial<View> | ((current: View) => Partial<View>)) => void };
+type ViewProps = { view: View; onChange: OnChange<View> };
 
 function DisplayMenu({ view, onChange }: ViewProps) {
   return (
@@ -350,8 +361,6 @@ function DisplayMenu({ view, onChange }: ViewProps) {
 
 type ToolbarProps = ViewProps & { slug: string; project: string; statuses: Status[] };
 
-const filterLabels: Record<FilterName, string> = { status: "Status", priority: "Priority", assignee: "Assignee", label: "Labels", cycle: "Cycle" };
-
 function Toolbar(props: ToolbarProps) {
   const { view, onChange } = props;
   return (
@@ -359,7 +368,7 @@ function Toolbar(props: ToolbarProps) {
     <div className="flex h-14 shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-4 md:px-6">
       <LayoutSwitch value={view.layout} onChange={(layout) => onChange({ layout })} />
       <span className="h-5 w-px shrink-0 bg-border" />
-      {(Object.keys(filterLabels) as FilterName[]).map((name) => (
+      {filterNames.filter((name) => name !== "due").map((name) => (
         <Popover
           key={name}
           label={`Filter by ${filterLabels[name].toLowerCase()}${view[name].length > 0 ? `: ${view[name].length} chosen` : ""}`}
@@ -432,48 +441,9 @@ function LayoutSwitch({ value, onChange }: { value: Layout; onChange: (layout: L
   );
 }
 
-function Filter({ slug, project, statuses, view, onChange, name }: ToolbarProps & { name: FilterName }) {
-  // How many there would be with each choice, next to the other filters.
-  const counts = useQuery(workItemGroupsQuery(slug, project, { ...filtersOf({ ...view, [name]: [], ...withoutScope(name) }), group_by: name }));
-  const props = {
-    values: view[name],
-    counts: counts.data && new Map(counts.data.groups.map(({ key, count }) => [key, count])),
-    onChange: (values: string[]) =>
-      onChange((current) => ({
-        // Only what was clicked, so that two quick clicks both count.
-        [name]: [...current[name].filter((value) => values.includes(value) || !view[name].includes(value)), ...values.filter((value) => !view[name].includes(value))],
-        ...withoutScope(name),
-      })),
-  };
-  return (
-    <>
-      <p className="px-2 pt-1.5 pb-1 text-[13px] font-semibold">{filterLabels[name]}</p>
-      {name === "status" && <StatusFilter statuses={statuses} {...props} />}
-      {name === "priority" && <PriorityFilter {...props} />}
-      {name === "assignee" && <AssigneeFilter slug={slug} project={project} {...props} />}
-      {name === "label" && <LabelFilter slug={slug} {...props} />}
-      {name === "cycle" && <CycleFilter slug={slug} project={project} {...props} />}
-      <hr className="-mx-1.5 my-1 border-border" />
-      <button
-        type="button"
-        disabled={view[name].length === 0}
-        onClick={() => onChange({ [name]: [], ...withoutScope(name) })}
-        className="flex h-8 w-full items-center rounded-sm px-2 text-[14px] text-muted-foreground focus-visible:outline-offset-[-2px] enabled:hover:bg-accent disabled:opacity-50"
-      >
-        Clear
-      </button>
-    </>
-  );
-}
-
-/** The scope is about the cycle that is chosen, so it does not outlive it. */
-const withoutScope = (name: FilterName) => (name === "cycle" ? { scope: "" } : {});
-
 /** Says that only a change of the scope of a cycle is listed. The page of the cycles leads here. */
 function ScopeFilter({ slug, project, view, onChange }: ToolbarProps) {
-  const cycles = useAllCycles(slug, project);
-  const name = (id: string | undefined, otherwise: string) => cycles.items.find((cycle) => cycle.id === id)?.name ?? otherwise;
-  const text = view.scope === addedLater ? `Added after ${name(view.cycle[0], "the cycle")} started` : `Carried over from ${name(view.scope, "another cycle")}`;
+  const text = useScopeText({ slug, project, view });
   return (
     <span className="flex h-[30px] shrink-0 items-center gap-1 rounded-md border border-border bg-muted pr-1 pl-2.5 text-[13px] font-medium">
       {text}

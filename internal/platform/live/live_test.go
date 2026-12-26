@@ -218,6 +218,25 @@ func TestAudienceOfTwoProjects(t *testing.T) {
 	}
 }
 
+// INV-1: what is private reaches one person, and them only as long as they see the project.
+func TestAudienceOfPrivateEvents(t *testing.T) {
+	t.Parallel()
+	maya := uuid.New()
+	private := event.Signal{WorkspaceID: workspace, ProjectID: project, UserID: maya, Type: event.ViewUpdated}
+	for name, tc := range map[string]struct {
+		actor authz.Actor
+		want  bool
+	}{
+		"its owner":              {authz.Actor{UserID: maya, WorkspaceID: workspace, Role: authz.Member, Projects: []uuid.UUID{project}}, true},
+		"its owner without it":   {authz.Actor{UserID: maya, WorkspaceID: workspace, Role: authz.Guest}, false},
+		"the owner of the whole": {authz.Actor{UserID: uuid.New(), WorkspaceID: workspace, Role: authz.Owner}, false},
+	} {
+		if got := maySee(tc.actor, private); got != tc.want {
+			t.Errorf("%s learns of it: %v", name, got)
+		}
+	}
+}
+
 func TestClosedHubsEndNewStreams(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

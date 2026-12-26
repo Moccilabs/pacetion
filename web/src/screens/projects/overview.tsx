@@ -189,6 +189,12 @@ function Pages({ slug, project, total }: { slug: string; project: Project; total
       <Link to="/$slug/projects/$project/cycles" params={params} className={page}>
         Cycles
       </Link>
+      <Link to="/$slug/projects/$project/views" params={params} className={page}>
+        Views
+      </Link>
+      <Link to="/$slug/projects/$project/pages" params={params} className={page}>
+        Pages
+      </Link>
       {canManageProject(project) && (
         <Link to="/$slug/settings/projects/$project" params={params} className={page}>
           Settings

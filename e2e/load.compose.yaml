@@ -6,5 +6,8 @@ services:
     memswap_limit: 1g
   postgres:
     cpuset: "0,1"
-    mem_limit: 3g
-    memswap_limit: 3g
+    mem_limit: 2560m
+    memswap_limit: 2560m
+  collab:
+    cpuset: "0,1"
+    memswap_limit: 512m

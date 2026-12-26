@@ -2,14 +2,14 @@ import type { ReactNode } from "react";
 import type { User } from "../api/client";
 import { Brand } from "../components/brand";
 import { Alert } from "../components/feedback";
+import { useSignOut } from "../components/sign-out";
 import { Stepper } from "../components/stepper";
-import { useSignOut } from "../session";
 
 const steps = ["Workspace", "Invite team", "Get started"];
 
 /** The page around the three steps from an empty account to a workspace. */
 export function OnboardingLayout(props: { user: User; step: 1 | 2 | 3; title: string; children: ReactNode }) {
-  const signOut = useSignOut();
+  const signOut = useSignOut(props.user);
   return (
     <div className="bg-onboarding flex min-h-dvh flex-col items-center gap-7 pt-10 sm:pb-10">
       <title>{`${props.title} · Pacetion`}</title>
@@ -17,7 +17,7 @@ export function OnboardingLayout(props: { user: User; step: 1 | 2 | 3; title: st
         <Brand />
         <div className="ml-auto flex min-w-0 items-center gap-2 text-[13px]">
           <span className="truncate text-muted-foreground">{props.user.email}</span>
-          <button type="button" disabled={signOut.isPending} onClick={() => signOut.mutate()} className="shrink-0 rounded-sm font-medium">
+          <button type="button" disabled={signOut.isPending} onClick={signOut.start} className="shrink-0 rounded-sm font-medium">
             Log out
           </button>
         </div>
@@ -26,13 +26,14 @@ export function OnboardingLayout(props: { user: User; step: 1 | 2 | 3; title: st
         <Stepper label="Setting up your workspace" steps={steps} current={props.step} />
       </div>
       <main className="w-full overflow-hidden rounded-[16px] border border-border bg-card shadow-card sm:w-[520px]">
-        {signOut.isError && (
+        {signOut.error && (
           <div className="px-4 pt-6 sm:px-8">
             <Alert title="Couldn't log out">{signOut.error.message}</Alert>
           </div>
         )}
         {props.children}
       </main>
+      {signOut.question}
     </div>
   );
 }

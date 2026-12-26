@@ -104,8 +104,13 @@ func lock(ctx context.Context, pool *pgxpool.Pool, query string, id int64) (func
 		return nil, ErrSchemaLocked
 	}
 	return func() {
-		// Closing the connection releases the lock, whatever state it is in.
-		_ = conn.Hijack().Close(context.WithoutCancel(ctx))
+		// Closing the connection releases the lock, whatever state it is in. But PostgreSQL does that a
+		// moment later, and whoever tries to take the lock right after this must not find it held.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		c := conn.Hijack()
+		_, _ = c.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+		_ = c.Close(ctx)
 	}, nil
 }
 

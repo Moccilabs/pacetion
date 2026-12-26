@@ -1,6 +1,6 @@
-import { Tick02Icon } from "@hugeicons/core-free-icons";
+import { Search01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { type ReactNode, useState } from "react";
-import type { Cycle, Label, Person, Priority, Status } from "../../api/client";
+import type { Cycle, Label, Person, Priority, Status, User } from "../../api/client";
 import { useAllCycles, useAllLabels, useProjectPeople } from "../../api/queries";
 import { Button } from "../../components/button";
 import { ColorDot } from "../../components/color";
@@ -8,7 +8,7 @@ import { Alert } from "../../components/feedback";
 import { Checkbox } from "../../components/field";
 import { Icon } from "../../components/icon";
 import { Assignee, CycleIcon, PriorityIcon, StatusIcon } from "./fields";
-import { activeCycle, noCycle, nobody, priorities } from "./view";
+import { activeCycle, dueDates, me, noCycle, nobody, priorities } from "./view";
 
 /** More choices than this get a field to find one. */
 const manyChoices = 8;
@@ -21,16 +21,49 @@ type ListProps = {
   empty: string;
   /** Offers no field to find one, for choices that are always the same few. */
   searchable?: boolean;
-  children: (choice: Choice) => ReactNode;
+  find?: Find | undefined;
+  /** For Enter in the field, with the first choice that it found. */
+  onEnter?: (choice: Choice) => void;
+  children: (choice: Choice, n: number) => ReactNode;
+};
+
+/** For a picker that begins with a field, however few choices there are. */
+export type Find = {
+  placeholder: string;
+  /** What somebody typed before the field was there. */
+  typed?: string | undefined;
+  /** The keys 1 to 9 pick a choice while the field is empty. */
+  numbered?: boolean;
 };
 
 /** The choices of a picker. Every kind of choice looks the same. */
-function ChoiceList({ choices, empty, searchable = true, children }: ListProps) {
-  const [typed, setTyped] = useState("");
+function ChoiceList({ choices, empty, searchable = true, find, onEnter, children }: ListProps) {
+  const [typed, setTyped] = useState(find?.typed ?? "");
   const found = choices.filter(({ name }) => name.toLowerCase().includes(typed.trim().toLowerCase()));
   return (
     <>
-      {searchable && choices.length > manyChoices && (
+      {find && (
+        <div className="-mx-0.5 mb-0.5 flex h-8 items-center gap-2 border-b border-border px-2 text-[12px]">
+          <Icon icon={Search01Icon} size={14} className="text-muted-foreground" />
+          <input
+            type="text"
+            aria-label={find.placeholder}
+            placeholder={find.placeholder}
+            autoComplete="off"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              const picked = event.key === "Enter" && typed.trim() ? found[0] : find.numbered && !typed && /^[1-9]$/.test(event.key) ? choices[Number(event.key) - 1] : undefined;
+              if (!picked) return;
+              event.preventDefault();
+              onEnter?.(picked);
+            }}
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+      )}
+      {!find && searchable && choices.length > manyChoices && (
         <input
           type="search"
           aria-label="Find"
@@ -42,7 +75,7 @@ function ChoiceList({ choices, empty, searchable = true, children }: ListProps) 
       )}
       <ul className="flex flex-col">
         {found.map((choice) => (
-          <li key={choice.value}>{children(choice)}</li>
+          <li key={choice.value}>{children(choice, choices.indexOf(choice))}</li>
         ))}
       </ul>
       {found.length === 0 && <p className="px-2 py-1.5 text-[13px] text-muted-foreground">{choices.length === 0 ? empty : "Nothing matches."}</p>}
@@ -53,16 +86,26 @@ function ChoiceList({ choices, empty, searchable = true, children }: ListProps) 
 /** For everything in a popover that can be chosen. */
 export const choiceClass = "flex h-8 w-full items-center gap-2 rounded-sm px-2 text-[14px] hover:bg-accent";
 
-type OneOfProps = Pick<ListProps, "choices" | "searchable"> & { value: string | undefined; empty?: string; onPick: (value: string) => void };
+type OneOfProps = Pick<ListProps, "choices" | "searchable" | "find"> & { value: string | undefined; empty?: string; onPick: (value: string) => void };
 
-export function OneOf({ choices, value, empty = "Loading…", searchable, onPick }: OneOfProps) {
+export function OneOf({ choices, value, empty = "Loading…", searchable, find, onPick }: OneOfProps) {
   return (
-    <ChoiceList choices={choices} empty={empty} {...(searchable !== undefined && { searchable })}>
-      {(choice) => (
-        <button type="button" aria-pressed={choice.value === value} onClick={() => onPick(choice.value)} className={`${choiceClass} focus-visible:outline-offset-[-2px]`}>
+    <ChoiceList choices={choices} empty={empty} {...(searchable !== undefined && { searchable })} find={find} onEnter={(choice) => onPick(choice.value)}>
+      {(choice, n) => (
+        <button
+          type="button"
+          aria-pressed={choice.value === value}
+          onClick={() => onPick(choice.value)}
+          className={`${choiceClass} focus-visible:outline-offset-[-2px] ${find ? "text-[13px]! aria-pressed:bg-muted" : ""}`}
+        >
           {choice.icon}
           <span className="min-w-0 flex-1 truncate text-left">{choice.name}</span>
           {choice.value === value && <Icon icon={Tick02Icon} size={14} />}
+          {find?.numbered && n < 9 && (
+            <span aria-hidden className="text-[11px] text-muted-foreground">
+              {n + 1}
+            </span>
+          )}
         </button>
       )}
     </ChoiceList>
@@ -92,31 +135,36 @@ function AnyOf({ choices, values, empty = "Loading…", onChange }: { choices: C
   );
 }
 
-const statusChoices = (statuses: Status[]): Choice[] => statuses.map((status) => ({ value: status.id, name: status.name, icon: <StatusIcon status={status} /> }));
+/** What the choice among statuses needs to know about each. */
+export type ShownStatus = Pick<Status, "id" | "name" | "color" | "category">;
+
+const statusChoices = (statuses: ShownStatus[]): Choice[] => statuses.map((status) => ({ value: status.id, name: status.name, icon: <StatusIcon status={status} /> }));
 
 const priorityChoices: Choice[] = (Object.keys(priorities) as Priority[]).map((value) => ({ value, name: priorities[value], icon: <PriorityIcon priority={value} /> }));
 
 const labelIcon = (label: Label) => <ColorDot color={label.color} size="medium" />;
 
-export const StatusPicker = ({ statuses, value, onPick }: { statuses: Status[]; value?: string | undefined; onPick: (id: string) => void }) => (
-  <OneOf choices={statusChoices(statuses)} value={value} onPick={onPick} />
+type FindProps = { find?: Find | undefined };
+
+export const StatusPicker = ({ statuses, value, find, onPick }: FindProps & { statuses: ShownStatus[]; value?: string | undefined; onPick: (id: string) => void }) => (
+  <OneOf choices={statusChoices(statuses)} value={value} find={find} onPick={onPick} />
 );
 
-export const PriorityPicker = ({ value, onPick }: { value?: Priority | undefined; onPick: (priority: Priority) => void }) => (
-  <OneOf choices={priorityChoices} value={value} onPick={(next) => onPick(next as Priority)} />
+export const PriorityPicker = ({ value, find, onPick }: FindProps & { value?: Priority | undefined; onPick: (priority: Priority) => void }) => (
+  <OneOf choices={priorityChoices} value={value} find={find} onPick={(next) => onPick(next as Priority)} />
 );
 
 type Place = { slug: string; project: string };
 
 /** `value` is null for nobody. */
-export function AssigneePicker({ slug, project, value, onPick }: Place & { value?: string | null | undefined; onPick: (person: Person | undefined) => void }) {
+export function AssigneePicker({ slug, project, value, find, onPick }: Place & FindProps & { value?: string | null | undefined; onPick: (person: Person | undefined) => void }) {
   const people = useProjectPeople(slug, project);
   if (people.error) return <Alert title="Couldn't load the people">{people.error.message}</Alert>;
   const choices = [
     { value: "", name: "Nobody", icon: <Assignee person={undefined} /> },
     ...people.items.map((person) => ({ value: person.user_id, name: person.name, icon: <Assignee person={person} /> })),
   ];
-  return <OneOf choices={choices} value={value === null ? "" : value} onPick={(id) => onPick(people.items.find((person) => person.user_id === id))} />;
+  return <OneOf choices={choices} value={value === null ? "" : value} find={find} onPick={(id) => onPick(people.items.find((person) => person.user_id === id))} />;
 }
 
 /** Leaves out labels that were deleted meanwhile: the server refuses them. */
@@ -151,14 +199,14 @@ export function LabelPicker({ slug, values, onChange }: { slug: string; values: 
 }
 
 /** Leaves out completed cycles, because nothing can be added to them. `value` is null for no cycle. */
-export function CyclePicker({ slug, project, value, onPick }: Place & { value?: string | null | undefined; onPick: (id: string | undefined) => void }) {
+export function CyclePicker({ slug, project, value, find, onPick }: Place & FindProps & { value?: string | null | undefined; onPick: (id: string | undefined) => void }) {
   const cycles = useAllCycles(slug, project);
   if (cycles.error) return <Alert title="Couldn't load the cycles">{cycles.error.message}</Alert>;
   const open = cycles.items.filter((cycle) => cycle.state !== "completed");
   const choices = [{ value: "", name: "No cycle", icon: <CycleIcon /> }, ...open.map(cycleChoice)];
   return (
     <>
-      <OneOf choices={choices} value={value === null ? "" : value} onPick={(id) => onPick(id || undefined)} />
+      <OneOf choices={choices} value={value === null ? "" : value} find={find} onPick={(id) => onPick(id || undefined)} />
       {cycles.isComplete && open.length === 0 && <p className="px-2 py-1.5 text-[13px] text-muted-foreground">This project has no active or upcoming cycle.</p>}
     </>
   );
@@ -209,15 +257,20 @@ export const StatusFilter = ({ statuses, counts, ...rest }: FilterProps & { stat
 
 export const PriorityFilter = ({ counts, ...rest }: FilterProps) => <AnyOf choices={counted(priorityChoices, counts)} {...rest} />;
 
-export function AssigneeFilter({ slug, project, counts, ...rest }: FilterProps & Place) {
+export function AssigneeFilter({ slug, project, me: user, counts, ...rest }: FilterProps & Place & { me?: User | undefined }) {
   const people = useProjectPeople(slug, project);
   if (people.error) return <Alert title="Couldn't load the people">{people.error.message}</Alert>;
   const choices = [
+    ...(user ? [{ value: me, name: "Me", icon: <Assignee person={{ user_id: user.id, name: user.name }} /> }] : []),
     { value: nobody, name: "Nobody", icon: <Assignee person={undefined} /> },
     ...people.items.map((person) => ({ value: person.user_id, name: person.name, icon: <Assignee person={person} /> })),
   ];
-  return <AnyOf choices={counted(choices, counts)} {...rest} />;
+  return <AnyOf choices={counted(choices, counts && user ? new Map(counts).set(me, counts.get(user.id) ?? 0) : counts)} {...rest} />;
 }
+
+const dueChoices: Choice[] = Object.entries(dueDates).map(([value, name]) => ({ value, name, icon: null }));
+
+export const DueFilter = ({ counts, ...rest }: FilterProps) => <AnyOf choices={counted(dueChoices, counts)} {...rest} />;
 
 export function LabelFilter({ slug, counts, ...rest }: FilterProps & { slug: string }) {
   const labels = useAllLabels(slug);

@@ -379,9 +379,14 @@ func TestLoginDoesNotRevealWhichEmailsExist(t *testing.T) {
 		delete(r.body, "request_id")
 		return r, time.Since(begin)
 	}
-	// The fastest of several tries is the least disturbed by other tests.
+	// The fastest of several tries is the least disturbed by other tests. On a busy machine it takes
+	// more of them, and no number of tries hides an answer that skips the slow hash.
 	fastestKnown, fastestUnknown := time.Hour, time.Hour
-	for range 5 {
+	differ := func() bool { return fastestUnknown < fastestKnown/2 || fastestKnown < fastestUnknown/2 }
+	for n := 0; n < 5 || n < 30 && differ(); n++ {
+		if _, err := i.owner.Exec(t.Context(), "DELETE FROM login_attempts"); err != nil {
+			t.Fatal(err)
+		}
 		known, d1 := attempt("rafi@company.com")
 		unknown, d2 := attempt("nobody@company.com")
 		fastestKnown, fastestUnknown = min(fastestKnown, d1), min(fastestUnknown, d2)
@@ -391,7 +396,7 @@ func TestLoginDoesNotRevealWhichEmailsExist(t *testing.T) {
 			t.Fatalf("different answers:\n%s\n%s", a, b)
 		}
 	}
-	if fastestUnknown < fastestKnown/2 || fastestKnown < fastestUnknown/2 {
+	if differ() {
 		t.Errorf("a known email takes %v, an unknown one %v", fastestKnown, fastestUnknown)
 	}
 }
@@ -718,7 +723,7 @@ func TestCommands(t *testing.T) {
 // E01-REQ-02: `serve` runs jobs by default and stops cleanly; `worker` runs them too.
 // E01-REQ-03: every command names all missing variables at once.
 func TestCommandsNameEveryMissingVariable(t *testing.T) {
-	app := []string{"PACETION_BASE_URL", "PACETION_SECRET_KEY", "PACETION_INTERNAL_SECRET", "PACETION_DATABASE_URL"}
+	app := []string{"PACETION_BASE_URL", "PACETION_SECRET_KEY", "PACETION_DATABASE_URL"}
 	for command, names := range map[string][]string{
 		"serve":                              app,
 		"worker":                             app,

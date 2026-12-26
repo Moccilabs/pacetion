@@ -1,12 +1,14 @@
-// Package document owns the formatted texts of other things, such as the descriptions of
-// work items. They are BlockNote blocks (AD-6), of the kinds in packages/editor-schema. Until
-// people can edit them together, the server writes them itself.
+// Package document owns the formatted texts of other things: the descriptions of work items, and
+// pages. They are BlockNote blocks (AD-6), of the kinds in packages/editor-schema. People save a
+// description as a whole. They edit a page together: the collab service keeps what they type and
+// reaches this module through the internal API, and never the database.
 package document
 
 import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -71,6 +73,24 @@ func (Texts) CreatePlain(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, 
 		ID: id, WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID, Blocks: encoded, PlainText: text, SchemaVersion: int32(editorschema.Version()),
 	})
 	return id, err
+}
+
+// CreateEmpty stores a text without any words and returns the ID of its document.
+func (Texts) CreateEmpty(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ownerType string, ownerID uuid.UUID) (uuid.UUID, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = store.New(tx).CreateDocument(ctx, store.CreateDocumentParams{
+		ID: id, WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID, Blocks: []byte("[]"), SchemaVersion: int32(editorschema.Version()),
+	})
+	return id, err
+}
+
+// LastEdit says who changed a text last, and when. by is nil until somebody has.
+func (Texts) LastEdit(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID) (at time.Time, by *uuid.UUID, err error) {
+	row, err := store.New(tx).GetEdit(ctx, store.GetEditParams{WorkspaceID: workspaceID, ID: id})
+	return row.UpdatedAt, row.UpdatedBy, err
 }
 
 // Delete deletes the documents of owners that are deleted for good.

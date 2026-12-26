@@ -1,25 +1,24 @@
 import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, ReloadIcon } from "@hugeicons/core-free-icons";
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { type InfiniteData, keepPreviousData, type QueryKey, useInfiniteQuery, type UseInfiniteQueryOptions } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Label, Status, WorkItem } from "../../api/client";
-import { workItemsQuery } from "../../api/queries";
+import type { WorkItem } from "../../api/client";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
-import { ItemRow } from "./item-row";
-import { filtersOf, type ListSearch, type View } from "./view";
 
-const pageSize = 50;
+/** How many work items a group loads at a time. */
+export const pageSize = 50;
 const rowHeight = 44;
 
-type GroupProps = {
-  place: { slug: string; project: string };
-  view: View;
-  /** The same for the pages of its work items. */
-  list: ListSearch;
+type Page<Item> = { items: Item[]; next_cursor?: string };
+type Pages<Item, Key extends QueryKey> = UseInfiniteQueryOptions<Page<Item>, Error, InfiniteData<Page<Item>>, Key, string>;
+
+type GroupProps<Item extends WorkItem, Key extends QueryKey> = {
+  /** Loads its work items, `pageSize` at a time. */
+  pages: Pages<Item, Key>;
   /** The key of the group on the server. */
   id: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   name: string;
   /** On the server, also if fewer rows are loaded. */
   count: number;
@@ -27,35 +26,24 @@ type GroupProps = {
   open: boolean;
   onToggle: (id: string) => void;
   /** Reports the rows that can be selected. */
-  onShow: (id: string, items: WorkItem[]) => void;
-  onAdd: (() => void) | undefined;
-  statuses: Status[];
-  labels: Label[];
-  today: string;
-  selected: ReadonlySet<string>;
-  onSelect: (id: string) => void;
-  /** No more can be selected. */
-  full: boolean;
+  onShow: (id: string, items: Item[]) => void;
+  onAdd?: (() => void) | undefined;
+  renderRow: (item: Item) => ReactNode;
 };
 
-const none: WorkItem[] = [];
+const none: never[] = [];
 
 /** One group of the list. It loads its rows when it is open and comes into view, page by page. */
-export function Group(props: GroupProps) {
-  const { place, view, list, id, icon, name, count, columns, open, onToggle, onShow, onAdd, statuses, labels, today, selected, onSelect, full } = props;
+export function Group<Item extends WorkItem, Key extends QueryKey>({ pages, id, icon, name, count, columns, open, onToggle, onShow, onAdd, renderRow }: GroupProps<Item, Key>) {
   const top = useRef<HTMLTableRowElement>(null);
   const end = useRef<HTMLTableRowElement>(null);
   const near = useNear(top, open);
   const [seen, setSeen] = useState(false);
   if (near && !seen) setSeen(true);
 
-  const query = useInfiniteQuery({
-    ...workItemsQuery(place.slug, place.project, { ...filtersOf(view), group_by: view.group, group: id, sort: view.sort, limit: pageSize }),
-    enabled: open && seen,
-    placeholderData: keepPreviousData,
-  });
+  const query = useInfiniteQuery({ ...pages, enabled: open && seen, placeholderData: keepPreviousData });
   const { data, isError, isFetching, fetchNextPage } = query;
-  const items = useMemo(() => (open ? (data?.pages.flatMap((page) => page.items) ?? none) : none), [open, data]);
+  const items: Item[] = useMemo(() => (open ? (data?.pages.flatMap((page) => page.items) ?? none) : none), [open, data]);
 
   // Not `hasNextPage`: it stays the same from page to page, and a fast answer comes before anybody sees `isFetching`.
   const next = isError ? undefined : data?.pages.at(-1)?.next_cursor;
@@ -70,7 +58,6 @@ export function Group(props: GroupProps) {
     return () => onShow(id, none);
   }, [id, items, onShow]);
 
-  const labelsById = useMemo(() => new Map(labels.map((label) => [label.id, label])), [labels]);
   return (
     <tbody>
       <tr ref={top} className="h-10 border-t border-border bg-sidebar">
@@ -83,7 +70,7 @@ export function Group(props: GroupProps) {
               className="-ml-1 flex min-w-0 items-center gap-2 rounded-sm py-1 pl-1 text-[13px] font-semibold"
             >
               <Icon icon={open ? ArrowDown01Icon : ArrowRight01Icon} size={14} className="text-muted-foreground" />
-              <span className="ml-0.5 flex min-w-[14px] justify-center">{icon}</span>
+              {icon && <span className="ml-0.5 flex min-w-[14px] justify-center">{icon}</span>}
               <span className="truncate">{name}</span>
               <span className="pr-1 pl-0.5 font-normal text-muted-foreground">{count}</span>
             </button>
@@ -100,20 +87,7 @@ export function Group(props: GroupProps) {
           </div>
         </th>
       </tr>
-      {items.map((item) => (
-        <ItemRow
-          key={item.id}
-          place={place}
-          list={list}
-          item={item}
-          statuses={statuses}
-          labels={labelsById}
-          today={today}
-          selected={selected.has(item.id)}
-          selectable={!full || selected.has(item.id)}
-          onSelect={onSelect}
-        />
-      ))}
+      {items.map(renderRow)}
       {open && !data && !isError && (
         <>
           <SkeletonRows count={Math.min(count, 5)} columns={columns} />
@@ -157,7 +131,7 @@ export function Group(props: GroupProps) {
   );
 }
 
-/** The breakpoint `md`, from which on the columns of the board scroll by themselves. */
+/** The breakpoint `md`. */
 const wide = "(min-width: 48rem)";
 const onWidthChange = (listener: () => void) => {
   const query = window.matchMedia(wide);
@@ -165,10 +139,13 @@ const onWidthChange = (listener: () => void) => {
   return () => query.removeEventListener("change", listener);
 };
 
+/** Whether the window is wider than that of a phone, for what CSS alone cannot decide. */
+export const useIsWide = () => useSyncExternalStore(onWidthChange, () => window.matchMedia(wide).matches);
+
 /** Whether an element is in the window or less than a screen below it, as long as somebody wants to know. */
 export function useNear(ref: RefObject<HTMLElement | null>, wanted: boolean): boolean {
   const [near, setNear] = useState(false);
-  const isWide = useSyncExternalStore(onWidthChange, () => window.matchMedia(wide).matches);
+  const isWide = useIsWide(); // from there on the columns of the board scroll by themselves
   useEffect(() => {
     const element = ref.current;
     if (!wanted || !element) return;
@@ -182,9 +159,9 @@ export function useNear(ref: RefObject<HTMLElement | null>, wanted: boolean): bo
   return near;
 }
 
-/** What scrolls the element: a column of the board, or the page. */
+/** What scrolls the element: a column of the board, a table with its own bars, or the page. */
 const scrollerOf = (element: HTMLElement, isWide: boolean): HTMLElement | null =>
-  (isWide && element.closest<HTMLElement>("[data-scrolls]")) || element.closest("main");
+  element.closest<HTMLElement>("[data-scrolls=always]") || (isWide && element.closest<HTMLElement>("[data-scrolls]")) || element.closest("main");
 
 /** Grey bars in place of rows that are on their way. */
 export function SkeletonRows({ count, columns }: { count: number; columns: number }) {

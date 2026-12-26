@@ -103,10 +103,14 @@ create_account
 cp "$work/cookies" "$work/old-cookies"
 [ "$(create_workspace first)" = 201 ] || fail "cannot create a workspace"
 add_events
+# The text of a page is in the backup as people go on editing it, not only as a copy for reading.
+write_page "Kept in the backup"
+echo "SELECT count(*) FROM documents WHERE owner_type = 'page' AND state IS NOT NULL" | sql | grep -qx 1 || fail "the page has no state"
 docker compose exec -T app sh -c 'cd /var/lib/pacetion && mkdir -p files/01 files/02 &&
   head -c 3000000 /dev/urandom >files/01/large && printf "" >files/01/empty && printf "a\0b" >files/02/small'
 
 step "E05-REQ-01, E05-REQ-02: back up while workspaces are created"
+: >"$work/writes" # the loop below may read it before the writer has started
 (
   n=0
   while [ ! -e "$work/stop" ]; do
@@ -184,6 +188,7 @@ docker compose up --detach --wait --wait-timeout 60
 sign_in
 [ "$(curl -sS -o /dev/null -w '%{http_code}' -b "$work/cookies" "$api/workspaces/first")" = 200 ] || fail "the workspace is missing"
 [ "$(create_workspace after-restore)" = 201 ] || fail "the restored installation does not accept data"
+[ "$(read_page)" = "Kept in the backup" ] || fail "the text of the page is missing"
 docker compose exec -T app cat /var/lib/pacetion/files/02/small >/dev/null || fail "the app cannot read a restored file"
 
 step "E05-REQ-04: refuse a target that is in use"

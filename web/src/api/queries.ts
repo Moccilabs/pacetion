@@ -223,6 +223,35 @@ export const overviewQuery = (slug: string, project: string) =>
     },
   });
 
+/** Everything about the pages of a workspace, except their texts. */
+export const pagesKey = (slug: string) => ["workspaces", "pages", slug];
+
+/** The pages of a project, also of an archived one, in the order in which they were made. */
+export const pagesQuery = (slug: string, project: string) =>
+  infiniteQueryOptions({
+    queryKey: [...pagesKey(slug), "list", project],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/pages", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+export const pageQuery = (slug: string, page: string) =>
+  queryOptions({
+    queryKey: [...pagesKey(slug), "detail", page],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/pages/{page}", { params: { path: { slug, page } }, signal })).data!,
+  });
+
+/** The copy of a page's text for reading, which is there even when nobody can write. */
+export const pageTextQuery = (slug: string, page: string) =>
+  queryOptions({
+    queryKey: ["workspaces", "documents", slug, "page", page],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}", { params: { path: { slug, owner_type: "page", owner_id: page } }, signal })).data!,
+  });
+
 /** Everything about the cycles of a workspace, or of one project. */
 export const cyclesKey = (slug: string, ...project: [] | [string]) => ["workspaces", "cycles", slug, ...project];
 
@@ -250,6 +279,29 @@ export const cycleProgressQuery = (slug: string, project: string, cycle: string)
     queryKey: [...cyclesKey(slug, project), "progress", cycle],
     queryFn: async ({ signal }) =>
       (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress", { params: { path: { slug, project, cycle } }, signal })).data!,
+  });
+
+/** Everything about the saved views of a workspace, or of one project. */
+export const viewsKey = (slug: string, ...project: [] | [string]) => ["workspaces", "views", slug, ...project];
+
+const viewsQuery = (slug: string, project: string) =>
+  infiniteQueryOptions({
+    queryKey: [...viewsKey(slug, project), "list"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/views", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All views of a project that the user may see: their own and the shared ones. */
+export const useAllViews = (slug: string, project: string) => useAllPages(useInfiniteQuery(viewsQuery(slug, project)));
+
+export const viewQuery = (slug: string, project: string, view: string) =>
+  queryOptions({
+    queryKey: [...viewsKey(slug, project), "one", view],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/views/{view}", { params: { path: { slug, project, view } }, signal })).data!.view,
   });
 
 export type ArchiveTab = "all" | "projects" | "work-items";
@@ -306,6 +358,72 @@ export const subscriptionQuery = (slug: string, item: string) =>
     queryKey: inboxKey(slug, "subscription", item),
     queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/subscription", { params: { path: { slug, item } }, signal })).data!,
   });
+
+/** What the home page says about the user and their team. */
+export const homeKey = (slug: string, ...part: string[]) => ["workspaces", "home", slug, ...part];
+
+/** Days are those where this browser is, unless the user has chosen a timezone. */
+const here = () => ({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+
+export type Period = NonNullable<NonNullable<operations["get-home"]["parameters"]["query"]>["within"]>;
+
+export const homeQuery = (slug: string, within: Period) =>
+  queryOptions({
+    queryKey: homeKey(slug, "numbers", within),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/home", { params: { path: { slug }, query: { within, ...here() } }, signal })).data!,
+  });
+
+/** Without a project, it is about the one in which the user has the most work items. */
+export const teamQuery = (slug: string, within: Period, project: string) =>
+  queryOptions({
+    queryKey: homeKey(slug, "team", within, project),
+    queryFn: async ({ signal }) => {
+      const query = { within, ...(project && { project }), ...here() };
+      return (await api.GET("/api/v1/workspaces/{slug}/home/team", { params: { path: { slug }, query }, signal })).data!;
+    },
+  });
+
+export type LatestFilter = "all" | "mentions" | "comments";
+
+/** What happened to work items in all projects, the latest first. */
+export const latestActivityQuery = (slug: string, show: LatestFilter, limit: number) =>
+  infiniteQueryOptions({
+    queryKey: homeKey(slug, "activity", show, String(limit)),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { show, limit, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/home/activity", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** The work items of the user in all projects. */
+export const yourWorkKey = (slug: string, ...part: string[]) => ["workspaces", "your-work", slug, ...part];
+
+export type YourWorkFilters = Omit<NonNullable<operations["list-your-work-groups"]["parameters"]["query"]>, "timezone">;
+
+export const yourWorkGroupsQuery = (slug: string, filters: YourWorkFilters) =>
+  queryOptions({
+    queryKey: [...yourWorkKey(slug, "groups"), filters],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/your-work/groups", { params: { path: { slug }, query: { ...filters, ...here() } }, signal })).data!,
+  });
+
+/** What the user still has to do. Every page shows how much that is. */
+export const openWork: YourWorkFilters = { list: "assigned", completed: false };
+
+export const yourWorkQuery = (slug: string, filters: YourWorkFilters, limit: number) =>
+  infiniteQueryOptions({
+    queryKey: [...yourWorkKey(slug, "list"), filters],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { ...filters, ...here(), limit, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/your-work", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All projects that the user sees, for choosing one. */
+export const useAllProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug)));
 
 /** What the user hears about, and where. */
 export const notificationSettingsQuery = (slug: string) =>
@@ -628,6 +746,3 @@ export const deliveriesQuery = (slug: string) =>
     getNextPageParam: (page) => page.next_cursor,
     refetchInterval: 5_000,
   });
-
-/** All projects that the user sees. */
-export const useAllProjects = (slug: string) => useAllPages(useInfiniteQuery(projectsQuery(slug)));

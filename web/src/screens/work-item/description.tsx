@@ -1,4 +1,5 @@
 import { type Block, schemaVersion } from "@pacetion/editor-schema";
+import { plainText } from "@pacetion/editor-schema/convert";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PencilEdit02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
@@ -10,7 +11,6 @@ import { useCopy } from "../../components/copy";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
 import { Blocks } from "./blocks";
-import { plainText } from "./convert";
 import { Discard, useUnsaved } from "./unsaved";
 
 /** The editor is large, and most people only read. */
