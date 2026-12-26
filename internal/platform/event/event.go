@@ -258,7 +258,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			}
 			rows.Queue(notify, string(signal))
 		}
-		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id}
+		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id, Type: e.Type, Imported: e.ImportID != uuid.Nil}
 		if e.ImportID != uuid.Nil {
 			// Thousands at once: what people do meanwhile goes first.
 			jobs[n].InsertOpts = &river.InsertOpts{Priority: 4}

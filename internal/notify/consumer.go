@@ -55,9 +55,6 @@ const (
 	muted    = "muted"
 )
 
-// subject is what events call a work item.
-const subject = "work_item"
-
 // statusPause is how long somebody has to leave the status alone until the next change of it is
 // a notification of its own.
 const statusPause = 5 * time.Minute
@@ -65,7 +62,17 @@ const statusPause = 5 * time.Minute
 // Consumer fills the inboxes. It can handle an event again, and events in any order.
 func Consumer(members Members, projects Projects, items Involvement) event.Consumer {
 	c := consumer{members, projects, items}
-	return event.Consumer{Name: "notify.inbox", Handle: c.handle}
+	return event.Consumer{Name: "notify.inbox", Wants: wants, Handle: c.handle}
+}
+
+// wants leaves out imports: nobody wants to hear of every row. Who follows their work items is found
+// out when something happens to them later.
+func wants(t event.Type, imported bool) bool {
+	switch t {
+	case event.WorkItemCreated, event.WorkItemUpdated, event.CommentCreated, event.CommentUpdated:
+		return !imported
+	}
+	return false
 }
 
 type consumer struct {
@@ -75,11 +82,6 @@ type consumer struct {
 }
 
 func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
-	// Nobody wants to hear of every row of an import. Who follows its work items is found out
-	// when something happens to them later.
-	if e.SubjectType != subject || e.ImportID != uuid.Nil {
-		return nil
-	}
 	reasons := map[uuid.UUID]string{} // of people who are meant themselves
 	news := ""                        // the reason of those who only follow
 	following := []uuid.UUID{e.ActorID}
