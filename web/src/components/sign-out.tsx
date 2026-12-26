@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { api, ApiError, type User } from "../api/client";
 import { instanceQuery } from "../api/queries";
 import { localStore } from "../collab/local-store";
+import { forgetDemo } from "../demo";
 import { Button } from "./button";
 import { Modal, ModalActions } from "./modal";
 
@@ -35,6 +36,7 @@ export function useSignOut(user: User, afterwards?: () => Promise<void>): SignOu
       await localStore.forget(user.id).catch(() => {});
       const instance = queryClient.getQueryData(instanceQuery.queryKey);
       queryClient.clear();
+      forgetDemo(); // it has not ended by itself
       if (instance) queryClient.setQueryData(instanceQuery.queryKey, instance);
       await (afterwards ? afterwards() : navigate({ to: "/sign-in" }));
     },

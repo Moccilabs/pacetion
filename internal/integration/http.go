@@ -31,7 +31,7 @@ type importPersonBody struct {
 
 type importColumnBody struct {
 	Name   string `json:"name"`
-	Field  string `json:"field" enum:",title,description,status,priority,assignee,labels,due_date,estimate" doc:"What the column fills. Empty when it is ignored."`
+	Field  string `json:"field" enum:",title,description,status,priority,assignee,labels,due_date,estimate,cycle" doc:"What the column fills. Empty when it is ignored."`
 	Sample string `json:"sample" doc:"The start of its first value, or empty."`
 }
 
@@ -190,7 +190,7 @@ type importPersonChoice struct {
 
 type importMappingChange struct {
 	Version   int32                `json:"version" doc:"The version that the change is based on."`
-	Fields    []string             `json:"fields" nullable:"false" maxItems:"200" enum:",title,description,status,priority,assignee,labels,due_date,estimate" doc:"The field for each column, in their order. An empty text ignores a column. Only labels can come from several columns."`
+	Fields    []string             `json:"fields" nullable:"false" maxItems:"200" enum:",title,description,status,priority,assignee,labels,due_date,estimate,cycle" doc:"The field for each column, in their order. An empty text ignores a column. Only labels can come from several columns."`
 	Statuses  []importStatusChoice `json:"statuses,omitempty" nullable:"false" maxItems:"100" doc:"Values without a choice get the status with the same name."`
 	People    []importPersonChoice `json:"people,omitempty" nullable:"false" maxItems:"100" doc:"Earlier choices for other values stay. Values without a choice get the person with this email address or name, or stay a text."`
 	DateOrder string               `json:"date_order,omitempty" enum:",day_first,month_first"`
@@ -222,6 +222,7 @@ type previewItemBody struct {
 	AssigneeText string            `json:"assignee_text,omitempty" doc:"The name of someone without an account."`
 	DueDate      *httpapi.Date     `json:"due_date,omitempty"`
 	Labels       []string          `json:"labels" nullable:"false"`
+	Cycle        string            `json:"cycle,omitempty" doc:"The name of its cycle. Missing when it gets none."`
 }
 
 type keptNameBody struct {
@@ -230,16 +231,18 @@ type keptNameBody struct {
 }
 
 type importPreviewBody struct {
-	Version       int32             `json:"version"`
-	Basis         string            `json:"basis" doc:"Send it along when you start the import. It says what this preview is based on."`
-	RowCount      int32             `json:"row_count"`
-	CreateCount   int               `json:"create_count" doc:"How many rows become work items."`
-	ProblemCount  int               `json:"problem_count" doc:"How many rows are left out. list-import-problems has all of them."`
-	Items         []previewItemBody `json:"items" nullable:"false" doc:"The first 5 work items."`
-	NewLabels     []string          `json:"new_labels" nullable:"false" doc:"Up to 100 names."`
-	NewLabelCount int               `json:"new_label_count"`
-	KeptNames     []keptNameBody    `json:"kept_names" nullable:"false" doc:"People without an account, whose names are kept as text. Up to 100."`
-	KeptNameCount int               `json:"kept_name_count"`
+	Version           int32             `json:"version"`
+	Basis             string            `json:"basis" doc:"Send it along when you start the import. It says what this preview is based on."`
+	RowCount          int32             `json:"row_count"`
+	CreateCount       int               `json:"create_count" doc:"How many rows become work items."`
+	ProblemCount      int               `json:"problem_count" doc:"How many rows are left out. list-import-problems has all of them."`
+	Items             []previewItemBody `json:"items" nullable:"false" doc:"The first 5 work items."`
+	NewLabels         []string          `json:"new_labels" nullable:"false" doc:"Up to 100 names."`
+	NewLabelCount     int               `json:"new_label_count"`
+	KeptNames         []keptNameBody    `json:"kept_names" nullable:"false" doc:"People without an account, whose names are kept as text. Up to 100."`
+	KeptNameCount     int               `json:"kept_name_count"`
+	UnknownCycles     []keptNameBody    `json:"unknown_cycles" nullable:"false" doc:"Names in the column with the cycle that no cycle of the project has, or only a completed one. Their rows are imported without a cycle. Up to 100."`
+	UnknownCycleCount int               `json:"unknown_cycle_count"`
 }
 
 type importPreviewOutput struct {
@@ -250,6 +253,7 @@ func toPreview(o outcome) importPreviewBody {
 	body := importPreviewBody{
 		Version: o.Version, Basis: o.basis, RowCount: o.RowCount, CreateCount: o.created, ProblemCount: len(o.leftOut),
 		Items: []previewItemBody{}, NewLabels: []string{}, NewLabelCount: len(o.newLabels), KeptNames: []keptNameBody{}, KeptNameCount: len(o.kept),
+		UnknownCycles: []keptNameBody{}, UnknownCycleCount: len(o.noCycles),
 	}
 	for n, item := range o.items {
 		shown := previewItemBody{
@@ -259,11 +263,17 @@ func toPreview(o outcome) importPreviewBody {
 		if item.AssigneeID != nil {
 			shown.Assignee = &importPersonBody{UserID: *item.AssigneeID, Name: o.around.names[*item.AssigneeID]}
 		}
+		if item.CycleID != nil {
+			shown.Cycle = o.around.cycles[*item.CycleID]
+		}
 		body.Items = append(body.Items, shown)
 	}
 	body.NewLabels = append(body.NewLabels, o.newLabels[:min(len(o.newLabels), shownNames)]...)
 	for _, kept := range o.kept[:min(len(o.kept), shownNames)] {
 		body.KeptNames = append(body.KeptNames, keptNameBody{Name: kept.Value, Rows: kept.Rows})
+	}
+	for _, unknown := range o.noCycles[:min(len(o.noCycles), shownNames)] {
+		body.UnknownCycles = append(body.UnknownCycles, keptNameBody{Name: unknown.Value, Rows: unknown.Rows})
 	}
 	return body
 }
@@ -404,7 +414,7 @@ func (s *Service) Register(members huma.API) {
 		OperationID: "start-import", Method: http.MethodPost, Path: "/imports/{import}/start", Tags: tags,
 		Summary: "Create the work items of a preview",
 		Description: who + "They are created in the background; get-import has the progress. If the project has changed since the preview in a way that " +
-			"gives rows another status or assignee, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.",
+			"gives rows another status, assignee or cycle, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.",
 		DefaultStatus: http.StatusAccepted, Errors: []int{http.StatusConflict, http.StatusUnprocessableEntity},
 	}, func(ctx context.Context, in *startImportInput) (*importOutput, error) {
 		started, err := s.start(ctx, httpapi.CurrentActor(ctx), in.Import, in.Body.Version, in.Body.Basis)

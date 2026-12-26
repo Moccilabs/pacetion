@@ -48,7 +48,7 @@ type subscriptionOutput struct {
 }
 
 type kindSettingsBody struct {
-	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date" doc:"The same as the reason of a notification."`
+	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date,cycle" doc:"The same as the reason of a notification."`
 	InApp bool   `json:"in_app" doc:"Whether these arrive in the inbox. Always for mentions."`
 	Email *bool  `json:"email,omitempty" doc:"Whether these are sent by email when they stay unread. Missing when the installation sends no email."`
 }
@@ -68,7 +68,7 @@ type settingsOutput struct {
 }
 
 type kindChangeBody struct {
-	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date"`
+	Kind  string `json:"kind" enum:"mention,assignment,status,comment,due_date,cycle"`
 	InApp *bool  `json:"in_app,omitempty"`
 	Email *bool  `json:"email,omitempty"`
 }
@@ -91,7 +91,7 @@ type subscriberBody struct {
 	Email         string   `json:"email" doc:"Who gets the emails."`
 	WorkspaceName string   `json:"workspace_name"`
 	WorkspaceSlug string   `json:"workspace_slug"`
-	Kinds         []string `json:"kinds" nullable:"false" enum:"mention,assignment,status,comment,due_date" doc:"What the emails are about. Clients ignore kinds that they do not know."`
+	Kinds         []string `json:"kinds" nullable:"false" enum:"mention,assignment,status,comment,due_date,cycle" doc:"What the emails are about. Clients ignore kinds that they do not know."`
 	InInbox       bool     `json:"in_inbox" doc:"Whether all of this still arrives in the inbox."`
 	Stopped       bool     `json:"stopped" doc:"Whether all of these kinds are turned off for email already. Email as a whole does not count, because it can come back on."`
 }

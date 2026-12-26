@@ -1,8 +1,8 @@
 import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import { api, ApiError, type SavedWorkItem, type WorkItem, type WorkItemDetails } from "../../api/client";
+import { api, ApiError, type SavedWorkItem, type WorkItem, type WorkItemDetails, type YourWorkItem } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
-import { archiveKey, cyclesKey, overviewKey, workItemDetailsKey, workItemKey, workItemsKey } from "../../api/queries";
+import { archiveKey, cyclesKey, homeKey, overviewKey, workItemDetailsKey, workItemKey, workItemsKey, yourWorkKey } from "../../api/queries";
 import { useToast } from "../../components/toast";
 import { count } from "../../time";
 import { isDenied } from "../members/table-parts";
@@ -38,19 +38,37 @@ function changed(item: WorkItem, change: Change): WorkItem {
   return { ...others, ...change, ...(text && !("assignee" in change) && { assignee_text: text }) };
 }
 
-type Place = { slug: string; project: string };
-type Pages = InfiniteData<{ items: WorkItem[] }>;
+/** Without a project, work items of several ones are changed together. */
+type Place = { slug: string; project?: string | undefined };
+type Pages<Item = WorkItem> = InfiniteData<{ items: Item[] }>;
+
+/** The lists of one project, or of all. */
+const listsOf = (queryClient: QueryClient, { slug, project }: Place) =>
+  queryClient.getQueryCache().findAll({ queryKey: workItemsKey(slug, ...(project ? ([project] as const) : [])), predicate: ({ queryKey }) => queryKey[4] === "list" });
 
 /**
  * Changes work items where lists and their own pages show them. They keep their place until the
  * list is loaded again, and it stays as old as it was: a move that it does not have yet is still
  * missing.
  */
-function edit(queryClient: QueryClient, { slug, project }: Place, change: (item: WorkItem) => WorkItem) {
-  for (const { queryKey, state } of queryClient.getQueryCache().findAll({ queryKey: workItemsKey(slug, project, "list") })) {
+function edit(queryClient: QueryClient, place: Place, change: (item: WorkItem) => WorkItem) {
+  const { slug } = place;
+  for (const { queryKey, state } of listsOf(queryClient, place)) {
     queryClient.setQueryData<Pages>(
       queryKey,
       (data) => data && { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(change) })) },
+      { updatedAt: state.dataUpdatedAt },
+    );
+  }
+  // The lists across projects say more about each work item, which stays until they are loaded again.
+  const across = (item: YourWorkItem): YourWorkItem => {
+    const next = change(item);
+    return next === item ? item : { ...next, project: item.project, status: item.status, due: item.due };
+  };
+  for (const { queryKey, state } of queryClient.getQueryCache().findAll({ queryKey: yourWorkKey(slug, "list") })) {
+    queryClient.setQueryData<Pages<YourWorkItem>>(
+      queryKey,
+      (data) => data && { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(across) })) },
       { updatedAt: state.dataUpdatedAt },
     );
   }
@@ -61,7 +79,7 @@ function edit(queryClient: QueryClient, { slug, project }: Place, change: (item:
 
 /** Loads what other pages say about work items too: their number, how much of a project or a cycle is done, and what is archived. */
 export const reload = (queryClient: QueryClient, slug: string) =>
-  Promise.all([workItemsKey(slug), workItemKey(slug), overviewKey(slug), cyclesKey(slug), archiveKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
+  Promise.all([workItemsKey(slug), workItemKey(slug), overviewKey(slug), cyclesKey(slug), archiveKey(slug), yourWorkKey(slug), homeKey(slug), ["workspaces", "projects", slug], ["workspaces", "labels", slug]].map((queryKey) => loadAgain(queryClient, queryKey)));
 
 /** Shows what the server has saved. A list that was being loaded meanwhile may have missed it. */
 function show(queryClient: QueryClient, place: Place, saved: SavedWorkItem[]) {
@@ -70,11 +88,11 @@ function show(queryClient: QueryClient, place: Place, saved: SavedWorkItem[]) {
     const found = byId.get(item.id);
     return found ? withCounts(found, item) : item;
   });
-  const queryKey = workItemsKey(place.slug, place.project, "list");
-  if (queryClient.isFetching({ queryKey }) > 0) void loadAgain(queryClient, queryKey);
+  const lists = [place.project ? workItemsKey(place.slug, place.project, "list") : workItemsKey(place.slug), yourWorkKey(place.slug, "list")];
+  for (const queryKey of lists) if (queryClient.isFetching({ queryKey }) > 0) void loadAgain(queryClient, queryKey);
   // Their pages also have a history of changes, and what a parent says about its sub-tasks.
   void loadAgain(queryClient, workItemKey(place.slug));
-  void loadAgain(queryClient, cyclesKey(place.slug, place.project));
+  void loadAgain(queryClient, cyclesKey(place.slug, ...(place.project ? ([place.project] as const) : [])));
 }
 
 /** What is stored now, if someone else changed it first. */

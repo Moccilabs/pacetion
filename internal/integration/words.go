@@ -16,6 +16,7 @@ const (
 	fieldLabels      = "labels" // the only one that several columns can fill
 	fieldDueDate     = "due_date"
 	fieldEstimate    = "estimate"
+	fieldCycle       = "cycle"
 )
 
 // headings lists what spreadsheets call each field, in English and Indonesian. When two
@@ -31,6 +32,7 @@ var headings = map[string][]string{
 	fieldLabels:   {"labels", "label", "tags", "tag", "category", "categories", "kategori", "type", "issue type", "jenis", "tipe", "area"},
 	fieldDueDate:  {"due date", "due", "deadline", "tenggat", "tenggat waktu", "batas waktu", "jatuh tempo", "tanggal jatuh tempo", "target date", "end date", "tanggal selesai"},
 	fieldEstimate: {"estimate", "estimasi", "story points", "story point", "points", "poin", "bobot"},
+	fieldCycle:    {"cycle", "siklus", "sprint", "iteration", "iterasi"},
 }
 
 // priorityWords lists what other tools and people call each priority.

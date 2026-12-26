@@ -102,6 +102,31 @@ describe("the inbox", () => {
     expect(lead({ ...reminder, due_date: "2026-11-25" }, "Pacific/Kiritimati", now)).toBe("Due today");
   });
 
+  // E06-REQ-11
+  test("shows a reminder of a cycle that ends, with the way to it", async () => {
+    const { actor: _, comment: __, work_item: ___, ...others } = notification("n1", { reason: "cycle", due_date: "2030-11-25" });
+    const reminder = { ...others, cycle: { id: "c1", name: "Sprint 14", state: "open" as const, project: "WEB", open_count: 2 } };
+    start("/acme/inbox", [reminder]);
+    const it = await screen.findByRole("link", { name: /Sprint 14/ });
+    expect(it.textContent).toBe("Cycle ends 25 Nov ’30Unread10mSprint 14You have 2 open work items in it.");
+    await userEvent.click(it);
+    const item = within(await pane());
+    expect(await item.findByRole("heading", { name: "Sprint 14" })).toBeTruthy();
+    expect(item.getByRole("link", { name: "View cycles" }).getAttribute("href")).toBe("/acme/projects/WEB/cycles");
+    expect(item.queryByText(/ubscribe/)).toBeNull();
+    const now = new Date("2026-11-24T10:00:00Z");
+    expect(["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"].map((due_date) => lead({ ...reminder, due_date }, "UTC", now))).toEqual(["Cycle ended 23 Nov", "Cycle ends today", "Cycle ends tomorrow", "Cycle ends 26 Nov"]);
+    const about = (change: object) => detail({ ...reminder, cycle: { ...reminder.cycle, ...change } }, "UTC");
+    expect([about({ open_count: 1 }), about({ open_count: 0 }), about({ state: "completed" }), about({ state: "deleted" })]).toEqual([
+      "You have 1 open work item in it.",
+      "All your work items in it are done.",
+      "It is completed.",
+      "It was deleted.",
+    ]);
+    await userEvent.click(item.getByRole("button", { name: "Mark done" }));
+    expect(await screen.findByText("Marked as done")).toBeTruthy();
+  });
+
   // E04-REQ-04
   test("has tabs, which stand in the URL", async () => {
     const { app } = start();

@@ -37,6 +37,11 @@ components:
         at:
           format: date-time
           type: string
+        cause:
+          description: "The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in."
+          examples:
+            - cycle.completed
+          type: string
         changes:
           description: Only for work_item.updated.
           items:
@@ -195,6 +200,21 @@ components:
         - deleted_at
         - can_restore
       type: object
+    AssignedNumberBody:
+      additionalProperties: false
+      properties:
+        count:
+          description: What list-your-work finds with list=assigned and the same within.
+          format: int64
+          type: integer
+        due_today:
+          description: The same with due=today.
+          format: int64
+          type: integer
+      required:
+        - count
+        - due_today
+      type: object
     AttachmentBody:
       additionalProperties: false
       properties:
@@ -337,6 +357,31 @@ components:
           maxItems: 20
           type: array
       type: object
+    ChangeViewInputBody:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 80
+          minLength: 1
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
+          type: string
+        settings:
+          $ref: "#/components/schemas/ViewSettings"
+          description: "All of them: a filter that is missing here is removed."
+        version:
+          description: The version that the change is based on. If the view has changed since then, the answer is 409.
+          format: int32
+          type: integer
+        visibility:
+          description: personal gives the view back to whoever made it, so nobody else can see it any more.
+          enum:
+            - personal
+            - shared
+          type: string
+      required:
+        - version
+      type: object
     CommentBody:
       additionalProperties: false
       properties:
@@ -380,6 +425,36 @@ components:
         - version
         - created_at
       type: object
+    CompleteCycleInputBody:
+      additionalProperties: false
+      properties:
+        leftovers:
+          $ref: "#/components/schemas/LeftoversBody"
+          description: Where the work items go that do not have a status of the category done.
+        version:
+          description: The version of the cycle that you have seen. If it has changed since then, the answer is 409.
+          format: int32
+          type: integer
+      required:
+        - version
+        - leftovers
+      type: object
+    CompletedCycleOutputBody:
+      additionalProperties: false
+      properties:
+        cycle:
+          $ref: "#/components/schemas/CycleBody"
+        moved:
+          description: How many work items were not completed at that moment, without archived ones.
+          format: int64
+          type: integer
+        moved_to:
+          $ref: "#/components/schemas/CycleTargetBody"
+          description: The cycle that they are in now. Missing when they are in none.
+      required:
+        - cycle
+        - moved
+      type: object
     CreateCommentInputBody:
       additionalProperties: false
       properties:
@@ -409,6 +484,28 @@ components:
           patternDescription: text on one line
           type: string
       type: object
+    CreateViewInputBody:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 80
+          minLength: 1
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
+          type: string
+        settings:
+          $ref: "#/components/schemas/ViewSettings"
+        visibility:
+          default: personal
+          description: shared is for everyone who sees the project. Guests cannot share.
+          enum:
+            - personal
+            - shared
+          type: string
+      required:
+        - name
+        - settings
+      type: object
     CreatedInvitesBody:
       additionalProperties: false
       properties:
@@ -420,12 +517,30 @@ components:
       required:
         - items
       type: object
+    CreatedNumberBody:
+      additionalProperties: false
+      properties:
+        count:
+          description: What list-your-work finds with list=created and the same within.
+          format: int64
+          type: integer
+        this_week:
+          description: The same with within=this_week.
+          format: int64
+          type: integer
+      required:
+        - count
+        - this_week
+      type: object
     CycleBody:
       additionalProperties: false
       properties:
         completed_at:
           format: date-time
           type: string
+        completed_by:
+          $ref: "#/components/schemas/CycleLeadBody"
+          description: Missing until someone completes the cycle, and when their account is gone.
         created_at:
           format: date-time
           type: string
@@ -615,6 +730,27 @@ components:
         - total
         - completed
       type: object
+    CycleTargetBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    DemoBody:
+      additionalProperties: false
+      properties:
+        expires_at:
+          description: When the workspace is deleted, with everything in it.
+          format: date-time
+          type: string
+      required:
+        - expires_at
+      type: object
     DocumentBody:
       additionalProperties: false
       properties:
@@ -665,6 +801,21 @@ components:
       required:
         - address
         - enabled
+      type: object
+    ExcerptBody:
+      additionalProperties: false
+      properties:
+        matches:
+          description: The words that were searched for.
+          items:
+            $ref: "#/components/schemas/MatchBody"
+          type: array
+        text:
+          description: Plain text, with an ellipsis where something was cut off.
+          type: string
+      required:
+        - text
+        - matches
       type: object
     ExportBody:
       additionalProperties: false
@@ -757,6 +908,9 @@ components:
           items:
             type: string
           type: array
+        to_user_id:
+          description: "Only for assignee: the ID of the person in to. Missing for none."
+          type: string
       required:
         - field
         - from
@@ -784,18 +938,108 @@ components:
       required:
         - email
       type: object
-    FoundWorkItemsOutputBody:
+    FoundWorkItemBody:
       additionalProperties: false
       properties:
+        code:
+          examples:
+            - API-3
+          type: string
+        excerpt:
+          $ref: "#/components/schemas/ExcerptBody"
+          description: The part of the description or the comment with the words.
+        found_in:
+          description: "What the search is about: the code, the title with all words, or else where the other words are."
+          enum:
+            - code
+            - title
+            - description
+            - comment
+          type: string
+        id:
+          type: string
+        status_category:
+          enum:
+            - open
+            - in_progress
+            - done
+          type: string
+        status_color:
+          enum:
+            - chart-1
+            - chart-2
+            - chart-3
+            - chart-5
+            - destructive
+            - muted-foreground
+          type: string
+        status_name:
+          type: string
+        title:
+          type: string
+        title_matches:
+          description: The words in the title that were searched for.
+          items:
+            $ref: "#/components/schemas/MatchBody"
+          type: array
+      required:
+        - found_in
+        - title_matches
+        - id
+        - code
+        - title
+        - status_name
+        - status_color
+        - status_category
+      type: object
+    FoundWorkItemsBody:
+      additionalProperties: false
+      properties:
+        has_more:
+          description: Whether there are more hits than the limit.
+          type: boolean
         items:
           items:
-            $ref: "#/components/schemas/WorkItemRefBody"
+            $ref: "#/components/schemas/FoundWorkItemBody"
           type: array
       required:
         - items
+        - has_more
       type: object
     HeartbeatBody:
       additionalProperties: false
+      type: object
+    HomeBody:
+      additionalProperties: false
+      properties:
+        assigned:
+          $ref: "#/components/schemas/AssignedNumberBody"
+        created:
+          $ref: "#/components/schemas/CreatedNumberBody"
+        cycles:
+          description: The active cycles in which the user has work items, those that end first at the top. At most 20.
+          items:
+            $ref: "#/components/schemas/YourCycleBody"
+          type: array
+        empty:
+          description: Whether the user never had anything to do with a work item that they see.
+          type: boolean
+        joined_at:
+          description: When the user came into the workspace.
+          format: date-time
+          type: string
+        subscribed:
+          $ref: "#/components/schemas/SubscribedNumberBody"
+        workload:
+          $ref: "#/components/schemas/WorkloadBody"
+      required:
+        - joined_at
+        - empty
+        - created
+        - assigned
+        - subscribed
+        - workload
+        - cycles
       type: object
     ImportAssigneeBody:
       additionalProperties: false
@@ -928,6 +1172,7 @@ components:
             - labels
             - due_date
             - estimate
+            - cycle
           type: string
         name:
           type: string
@@ -1030,6 +1275,7 @@ components:
               - labels
               - due_date
               - estimate
+              - cycle
             type: string
           maxItems: 200
           type: array
@@ -1117,6 +1363,14 @@ components:
         row_count:
           format: int32
           type: integer
+        unknown_cycle_count:
+          format: int64
+          type: integer
+        unknown_cycles:
+          description: Names in the column with the cycle that no cycle of the project has, or only a completed one. Their rows are imported without a cycle. Up to 100.
+          items:
+            $ref: "#/components/schemas/KeptNameBody"
+          type: array
         version:
           format: int32
           type: integer
@@ -1131,6 +1385,8 @@ components:
         - new_label_count
         - kept_names
         - kept_name_count
+        - unknown_cycles
+        - unknown_cycle_count
       type: object
     ImportProjectBody:
       additionalProperties: false
@@ -1426,6 +1682,7 @@ components:
             - status
             - comment
             - due_date
+            - cycle
           type: string
       required:
         - kind
@@ -1447,6 +1704,7 @@ components:
             - status
             - comment
             - due_date
+            - cycle
           type: string
       required:
         - kind
@@ -1581,6 +1839,63 @@ components:
         - items
         - total
       type: object
+    LatestActivityBody:
+      additionalProperties: false
+      properties:
+        actor:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing when the account is gone, or when the system did it.
+        at:
+          format: date-time
+          type: string
+        changes:
+          description: Only for work_item.updated.
+          items:
+            $ref: "#/components/schemas/FieldChangeBody"
+          type: array
+        completed:
+          description: Whether the change gave the work item a status that means done.
+          type: boolean
+        excerpt:
+          description: The beginning of the comment. Only for the type comment.
+          type: string
+        file_name:
+          description: "Only for attachment.added and attachment.removed: what the file is or was called."
+          type: string
+        id:
+          type: string
+        other:
+          $ref: "#/components/schemas/NamedWorkItemBody"
+          description: The sub-task or the linked work item that it is about.
+        project:
+          $ref: "#/components/schemas/ItemProjectBody"
+        type:
+          description: comment, or the type of an event. Clients leave out types they do not know.
+          examples:
+            - work_item.updated
+          type: string
+        work_item:
+          $ref: "#/components/schemas/NamedWorkItemBody"
+      required:
+        - id
+        - type
+        - at
+        - work_item
+        - project
+      type: object
+    LatestActivityListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/LatestActivityBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
     LeadBody:
       additionalProperties: false
       properties:
@@ -1591,6 +1906,25 @@ components:
       required:
         - user_id
         - name
+      type: object
+    LeftoversBody:
+      additionalProperties: false
+      properties:
+        cycle_id:
+          description: Another cycle of the project that is not completed.
+          type: string
+        new_cycle:
+          $ref: "#/components/schemas/NextCycleBody"
+        to:
+          description: "cycle moves them to cycle_id, new_cycle creates that cycle first, and none leaves them in the project without a cycle. nothing says that you expect no such work items: if there are any, apart from archived ones, the answer is 409."
+          enum:
+            - cycle
+            - new_cycle
+            - none
+            - nothing
+          type: string
+      required:
+        - to
       type: object
     LinkInputBody:
       additionalProperties: false
@@ -1654,8 +1988,12 @@ components:
           $ref: "#/components/schemas/ShareBody"
           description: Those with a status of the category done.
         completed_at:
+          description: From then on, all numbers and people here stay as they were.
           format: date-time
           type: string
+        completed_by:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing until someone completes the cycle, and when their account is gone.
         created_at:
           format: date-time
           type: string
@@ -1794,6 +2132,54 @@ components:
         - title
         - created_at
       type: object
+    ListedViewBody:
+      additionalProperties: false
+      properties:
+        author:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing when the account is gone.
+        can_edit:
+          description: Whether the signed-in user may change and delete it.
+          type: boolean
+        can_make_personal:
+          description: Whether the signed-in user may make it personal, or keep it so. It belongs to its author then, who has to see the project.
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        settings:
+          $ref: "#/components/schemas/ViewSettings"
+        updated_at:
+          format: date-time
+          type: string
+        updated_by:
+          $ref: "#/components/schemas/PersonBody"
+          description: Who saved the view last. Missing when the account is gone.
+        version:
+          description: Send it along when you change the view.
+          format: int32
+          type: integer
+        visibility:
+          description: A personal view is only there for whoever made it, a shared one for everyone who sees the project.
+          enum:
+            - personal
+            - shared
+          type: string
+      required:
+        - id
+        - name
+        - visibility
+        - settings
+        - can_edit
+        - can_make_personal
+        - version
+        - created_at
+        - updated_at
+      type: object
     ListedWorkItemBody:
       additionalProperties: false
       properties:
@@ -1901,6 +2287,21 @@ components:
         - email
         - password
       type: object
+    MatchBody:
+      additionalProperties: false
+      properties:
+        end:
+          description: Where it ends.
+          format: int64
+          type: integer
+        start:
+          description: Where it begins, in UTF-16 code units.
+          format: int64
+          type: integer
+      required:
+        - start
+        - end
+      type: object
     MemberBody:
       additionalProperties: false
       properties:
@@ -1980,6 +2381,25 @@ components:
         - items
         - total
       type: object
+    MissingFilterBody:
+      additionalProperties: false
+      properties:
+        filter:
+          description: The name of the filter.
+          enum:
+            - status
+            - assignee
+            - label
+            - cycle
+            - scope
+          type: string
+        value:
+          description: The ID that stands for nothing any more, or for nothing that the signed-in user may know about.
+          type: string
+      required:
+        - filter
+        - value
+      type: object
     MoveBody:
       additionalProperties: false
       properties:
@@ -1999,6 +2419,34 @@ components:
       required:
         - version
         - status_id
+      type: object
+    NamedStatusBody:
+      additionalProperties: false
+      properties:
+        category:
+          enum:
+            - open
+            - in_progress
+            - done
+          type: string
+        color:
+          enum:
+            - chart-1
+            - chart-2
+            - chart-3
+            - chart-5
+            - destructive
+            - muted-foreground
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+        - category
+        - color
       type: object
     NamedWorkItemBody:
       additionalProperties: false
@@ -2295,6 +2743,32 @@ components:
         - name
         - slug
       type: object
+    NextCycleBody:
+      additionalProperties: false
+      properties:
+        ends_on:
+          description: The last day. A cycle has up to 366 days.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        name:
+          maxLength: 80
+          minLength: 1
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
+          type: string
+        starts_on:
+          description: The first day.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+      required:
+        - name
+        - starts_on
+        - ends_on
+      type: object
     NotificationBody:
       additionalProperties: false
       properties:
@@ -2308,10 +2782,13 @@ components:
         comment:
           $ref: "#/components/schemas/NotifiedCommentBody"
           description: For the reasons mention and comment. Missing when the comment is deleted.
+        cycle:
+          $ref: "#/components/schemas/NotifiedCycleBody"
+          description: Only for the reason cycle.
         done:
           type: boolean
         due_date:
-          description: "For the reason due_date: the date that it reminds of. The work item may have another one now."
+          description: "For the reason due_date: the date that it reminds of. The work item may have another one now. For the reason cycle: the last day of the cycle."
           examples:
             - "2026-11-12"
           format: date
@@ -2321,13 +2798,14 @@ components:
         read:
           type: boolean
         reason:
-          description: The most important reason for it. due_date is a reminder on the day before.
+          description: The most important reason for it. due_date is a reminder on the day before, and so is cycle, before the last day of a cycle.
           enum:
             - mention
             - assignment
             - comment
             - status
             - due_date
+            - cycle
           type: string
         snoozed_until:
           description: Set while it is not in the inbox because of a snooze.
@@ -2338,11 +2816,11 @@ components:
           description: For the reason status. Missing when the work item is deleted.
         work_item:
           $ref: "#/components/schemas/NotifiedItemBody"
+          description: Missing only for the reason cycle.
       required:
         - id
         - reason
         - at
-        - work_item
         - read
         - done
       type: object
@@ -2371,6 +2849,36 @@ components:
       required:
         - id
         - excerpt
+      type: object
+    NotifiedCycleBody:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          description: Empty when it is not known any more.
+          type: string
+        open_count:
+          description: How many work items you still have to complete in it.
+          format: int64
+          type: integer
+        project:
+          description: The identifier of its project.
+          examples:
+            - WEB
+          type: string
+        state:
+          enum:
+            - open
+            - completed
+            - deleted
+          type: string
+      required:
+        - id
+        - name
+        - state
+        - project
+        - open_count
       type: object
     NotifiedItemBody:
       additionalProperties: false
@@ -2428,6 +2936,16 @@ components:
         - to
         - completed
       type: object
+    OpenBody:
+      additionalProperties: false
+      properties:
+        timezone:
+          description: Where the visitor is, as an IANA name. The examples are dated for it.
+          examples:
+            - Asia/Jakarta
+          maxLength: 64
+          type: string
+      type: object
     OpenDocumentBody:
       additionalProperties: false
       properties:
@@ -2458,6 +2976,27 @@ components:
           type: integer
       required:
         - schema_version
+      type: object
+    OpenedBody:
+      additionalProperties: false
+      properties:
+        expires_at:
+          description: When the workspace is deleted, with everything in it.
+          format: date-time
+          type: string
+        project:
+          description: The identifier of the project to look at first.
+          examples:
+            - WEB
+          type: string
+        workspace_slug:
+          examples:
+            - acme-k3v7q2mzp4xw6tya
+          type: string
+      required:
+        - expires_at
+        - workspace_slug
+        - project
       type: object
     PageBody:
       additionalProperties: false
@@ -2577,6 +3116,23 @@ components:
         - user_id
         - name
       type: object
+    PersonPerformanceBody:
+      additionalProperties: false
+      properties:
+        assigned:
+          description: How many work items the person got in these days and still has.
+          format: int64
+          type: integer
+        completed:
+          $ref: "#/components/schemas/ShareBody"
+          description: How many of them have a status that means done.
+        person:
+          $ref: "#/components/schemas/PersonBody"
+      required:
+        - person
+        - assigned
+        - completed
+      type: object
     PictureBody:
       additionalProperties: false
       properties:
@@ -2608,6 +3164,9 @@ components:
           $ref: "#/components/schemas/ImportPersonBody"
         assignee_text:
           description: The name of someone without an account.
+          type: string
+        cycle:
+          description: The name of its cycle. Missing when it gets none.
           type: string
         due_date:
           examples:
@@ -3078,6 +3637,9 @@ components:
           items:
             $ref: "#/components/schemas/CarriedOverBody"
           type: array
+        leftovers:
+          $ref: "#/components/schemas/UnfinishedBody"
+          description: What became of the rest. Only for a completed cycle.
       required:
         - added
         - carried_over
@@ -3210,13 +3772,13 @@ components:
       additionalProperties: false
       properties:
         id:
-          description: The ID of the event. inbox.changed has one of its own.
+          description: The ID of the event. inbox.changed and subscription.changed have one of their own.
           type: string
         project_id:
           description: Missing for what belongs to no project.
           type: string
         subject_id:
-          description: The work item, project, person and so on that it is about. inbox.changed is only sent to the person it is about.
+          description: The work item, project, person and so on that it is about. inbox.changed and subscription.changed are only sent to the person they are about.
           type: string
         type:
           description: What happened. Clients ignore names they do not know.
@@ -3360,6 +3922,21 @@ components:
         - status_ids
         - order_version
       type: object
+    SubscribedNumberBody:
+      additionalProperties: false
+      properties:
+        count:
+          description: What list-your-work finds with list=subscribed and the same within.
+          format: int64
+          type: integer
+        today:
+          description: The same with within=today.
+          format: int64
+          type: integer
+      required:
+        - count
+        - today
+      type: object
     SubscriberBody:
       additionalProperties: false
       properties:
@@ -3378,6 +3955,7 @@ components:
               - status
               - comment
               - due_date
+              - cycle
             type: string
           type: array
         stopped:
@@ -3422,6 +4000,25 @@ components:
         - title
         - is_lead
       type: object
+    TeamPerformanceBody:
+      additionalProperties: false
+      properties:
+        people:
+          description: Those with the most work items first. At most 100.
+          items:
+            $ref: "#/components/schemas/PersonPerformanceBody"
+          type: array
+        project:
+          $ref: "#/components/schemas/ItemProjectBody"
+          description: Missing when the user sees no project.
+        total:
+          description: How many people there are.
+          format: int64
+          type: integer
+      required:
+        - people
+        - total
+      type: object
     TransferBody:
       additionalProperties: false
       properties:
@@ -3430,6 +4027,19 @@ components:
           type: string
       required:
         - user_id
+      type: object
+    UnfinishedBody:
+      additionalProperties: false
+      properties:
+        count:
+          description: How many work items were not completed.
+          format: int64
+          type: integer
+        moved_to:
+          $ref: "#/components/schemas/CycleRefBody"
+          description: The cycle that took them, with its name from then. Missing when they left the cycle without going to another one.
+      required:
+        - count
       type: object
     UnsubscribeInputBody:
       additionalProperties: false
@@ -3518,6 +4128,212 @@ components:
         - theme
         - password_changed_at
         - has_password
+      type: object
+    ViewBody:
+      additionalProperties: false
+      properties:
+        author:
+          $ref: "#/components/schemas/ViewPersonBody"
+          description: Missing when the account is gone.
+        can_edit:
+          description: Whether the signed-in user may change and delete it.
+          type: boolean
+        can_make_personal:
+          description: Whether the signed-in user may make it personal, or keep it so. It belongs to its author then, who has to see the project.
+          type: boolean
+        created_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        settings:
+          $ref: "#/components/schemas/ViewSettings"
+        updated_at:
+          format: date-time
+          type: string
+        updated_by:
+          $ref: "#/components/schemas/ViewPersonBody"
+          description: Who saved the view last. Missing when the account is gone.
+        version:
+          description: Send it along when you change the view.
+          format: int32
+          type: integer
+        visibility:
+          description: A personal view is only there for whoever made it, a shared one for everyone who sees the project.
+          enum:
+            - personal
+            - shared
+          type: string
+      required:
+        - id
+        - name
+        - visibility
+        - settings
+        - can_edit
+        - can_make_personal
+        - version
+        - created_at
+        - updated_at
+      type: object
+    ViewDetailsOutputBody:
+      additionalProperties: false
+      properties:
+        missing:
+          description: The values of its filters that find nothing, because what they stand for was deleted or is hidden from the signed-in user. The filters stay, so that the view never shows more than it says.
+          items:
+            $ref: "#/components/schemas/MissingFilterBody"
+          type: array
+        view:
+          $ref: "#/components/schemas/ListedViewBody"
+      required:
+        - view
+        - missing
+      type: object
+    ViewListOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ListedViewBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    ViewPersonBody:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        user_id:
+          type: string
+      required:
+        - user_id
+        - name
+      type: object
+    ViewSettings:
+      additionalProperties: false
+      properties:
+        assignee:
+          description: IDs of people, me for whoever asks, or none for work items of nobody.
+          items:
+            type: string
+          maxItems: 100
+          type: array
+        columns:
+          description: The columns of the table in their order. The code and the title always come before them.
+          items:
+            enum:
+              - status
+              - priority
+              - assignee
+              - labels
+              - estimate
+              - due_date
+              - cycle
+              - created
+              - updated
+            type: string
+          maxItems: 9
+          type: array
+          uniqueItems: true
+        completed:
+          default: true
+          description: Whether work items in a status that means done are listed too.
+          type: boolean
+        cycle:
+          description: IDs of cycles, active for the cycle that is active now, or none for work items without a cycle.
+          items:
+            type: string
+          maxItems: 100
+          type: array
+        due:
+          description: overdue for work items that are not completed after their due date, this_week for those due from the first to the last day of this week, or none for those without a due date. The workspace decides which day it is and when a week starts.
+          items:
+            enum:
+              - overdue
+              - this_week
+              - none
+            type: string
+          maxItems: 3
+          type: array
+        format:
+          description: The form that these settings have.
+          enum:
+            - 1
+          format: int64
+          type: integer
+        group_by:
+          default: none
+          enum:
+            - none
+            - status
+            - priority
+            - assignee
+            - cycle
+          type: string
+        label:
+          description: Only work items with at least one of these labels.
+          items:
+            type: string
+          maxItems: 100
+          type: array
+        order:
+          description: Without it, urgent work items and those created or updated last come first, and everything else goes up.
+          enum:
+            - asc
+            - desc
+          type: string
+        priority:
+          items:
+            enum:
+              - none
+              - low
+              - medium
+              - high
+              - urgent
+            type: string
+          maxItems: 5
+          type: array
+        scope:
+          description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
+          maxLength: 100
+          type: string
+        sort:
+          default: due_date
+          description: number is the one in the code. Work items without a value always come last.
+          enum:
+            - due_date
+            - priority
+            - created
+            - updated
+            - manual
+            - number
+            - title
+            - status
+            - assignee
+            - estimate
+            - cycle
+          type: string
+        status:
+          description: Only work items with one of these statuses.
+          items:
+            type: string
+          maxItems: 100
+          type: array
+        title:
+          description: Part of the title.
+          maxLength: 255
+          pattern: ^[^\p{Cc}]*$
+          patternDescription: text on one line
+          type: string
+      required:
+        - format
+        - columns
       type: object
     WorkItemBody:
       additionalProperties: false
@@ -3684,6 +4500,10 @@ components:
         count:
           format: int64
           type: integer
+        estimate:
+          description: The sum of the estimates, in points.
+          format: int64
+          type: integer
         key:
           description: The ID of the status, person, cycle or label, the priority, or none for work items of nobody and those without a cycle.
           type: string
@@ -3694,6 +4514,7 @@ components:
         - key
         - name
         - count
+        - estimate
       type: object
     WorkItemGroupsBody:
       additionalProperties: false
@@ -3703,6 +4524,11 @@ components:
           items:
             $ref: "#/components/schemas/WorkItemGroupBody"
           type: array
+        missing:
+          description: The values of the filters that find nothing, because what they stand for was deleted or is hidden from the signed-in user.
+          items:
+            $ref: "#/components/schemas/MissingFilterBody"
+          type: array
         total:
           description: How many work items the project has, whatever the filters.
           format: int64
@@ -3710,6 +4536,7 @@ components:
       required:
         - groups
         - total
+        - missing
       type: object
     WorkItemListBody:
       additionalProperties: false
@@ -3852,6 +4679,51 @@ components:
       required:
         - items
       type: object
+    WorkloadBody:
+      additionalProperties: false
+      properties:
+        open:
+          description: How many work items the user has that are not completed.
+          format: int64
+          type: integer
+        parts:
+          description: One for each category, in the order of the work, also without work items.
+          items:
+            $ref: "#/components/schemas/WorkloadPartBody"
+          type: array
+      required:
+        - open
+        - parts
+      type: object
+    WorkloadPartBody:
+      additionalProperties: false
+      properties:
+        category:
+          enum:
+            - open
+            - in_progress
+            - done
+          type: string
+        count:
+          description: What list-your-work finds with list=assigned and this category.
+          format: int64
+          type: integer
+        creators:
+          description: The two people who created most of them.
+          items:
+            $ref: "#/components/schemas/PersonBody"
+          type: array
+        next_due:
+          description: The earliest due date, which may have passed. Missing for completed ones, and when none has one.
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+      required:
+        - category
+        - count
+        - creators
+      type: object
     WorkspaceBody:
       additionalProperties: false
       properties:
@@ -3917,6 +4789,189 @@ components:
         items:
           items:
             $ref: "#/components/schemas/WorkspaceBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
+      type: object
+    YourCycleBody:
+      additionalProperties: false
+      properties:
+        completed:
+          $ref: "#/components/schemas/ShareBody"
+        ends_on:
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        project:
+          $ref: "#/components/schemas/ItemProjectBody"
+        total:
+          description: How many work items the cycle has, of everyone.
+          format: int64
+          type: integer
+      required:
+        - id
+        - name
+        - ends_on
+        - project
+        - total
+        - completed
+      type: object
+    YourWorkGroupBody:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        due:
+          description: When they are due. Completed ones are in a group of their own, whatever their due date.
+          enum:
+            - overdue
+            - today
+            - this_week
+            - later
+            - none
+            - completed
+          type: string
+      required:
+        - due
+        - count
+      type: object
+    YourWorkGroupsBody:
+      additionalProperties: false
+      properties:
+        groups:
+          description: Only those with work items, in the order in which to show them.
+          items:
+            $ref: "#/components/schemas/YourWorkGroupBody"
+          type: array
+        total:
+          description: How many work items match the filters.
+          format: int64
+          type: integer
+      required:
+        - groups
+        - total
+      type: object
+    YourWorkItemBody:
+      additionalProperties: false
+      properties:
+        assignee:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing when it is nobody's.
+        assignee_text:
+          description: The name of someone without an account, from an import. Changing the assignee removes it.
+          type: string
+        can_archive:
+          description: Whether the signed-in user may archive it.
+          type: boolean
+        code:
+          examples:
+            - WEB-12
+          type: string
+        comment_count:
+          format: int32
+          type: integer
+        created_at:
+          format: date-time
+          type: string
+        created_by:
+          $ref: "#/components/schemas/PersonBody"
+          description: Missing when the account is gone.
+        cycle_id:
+          description: The cycle that it belongs to. Missing when it is in none.
+          type: string
+        done_sub_task_count:
+          description: How many of the sub-tasks have a status that means done.
+          format: int32
+          type: integer
+        due:
+          description: The group that it is in.
+          enum:
+            - overdue
+            - today
+            - this_week
+            - later
+            - none
+            - completed
+          type: string
+        due_date:
+          examples:
+            - "2026-11-12"
+          format: date
+          type: string
+        estimate:
+          description: In points.
+          format: int32
+          maximum: 100
+          minimum: 0
+          type: integer
+        id:
+          type: string
+        label_ids:
+          items:
+            type: string
+          type: array
+        parent_id:
+          description: The work item that this one is a sub-task of. That one may be archived.
+          type: string
+        priority:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - urgent
+          type: string
+        project:
+          $ref: "#/components/schemas/ItemProjectBody"
+        status:
+          $ref: "#/components/schemas/NamedStatusBody"
+        status_id:
+          type: string
+        sub_task_count:
+          format: int32
+          type: integer
+        title:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+        version:
+          description: Send it along when you change the work item.
+          format: int32
+          type: integer
+      required:
+        - project
+        - status
+        - due
+        - id
+        - code
+        - title
+        - status_id
+        - priority
+        - label_ids
+        - version
+        - created_at
+        - updated_at
+        - can_archive
+        - comment_count
+        - sub_task_count
+        - done_sub_task_count
+      type: object
+    YourWorkListBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/YourWorkItemBody"
           type: array
         next_cursor:
           description: Missing on the last page.
@@ -4184,6 +5239,86 @@ paths:
       summary: Check whether a reset link still works
       tags:
         - Account
+  /api/v1/demo:
+    get:
+      operationId: get-demo
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoBody"
+          description: OK
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the demo of the signed-in visitor
+      tags:
+        - Demo
+    post:
+      description: Creates a workspace with examples, and signs in its visitor. Both are gone after 24 hours. With the session of a demo that is still valid, the answer is that demo, and nothing changes. Only an installation that lists the feature `demo` has this operation; others answer 404. After too many demos from one address within an hour the answer is 429, and 503 while all demos are in use. Both have a Retry-After header. In a demo, operations that need a real account answer 403 with the code `demo_disabled`.
+      operationId: open-demo
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpenBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenedBody"
+          description: Created
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      summary: Open a demo
+      tags:
+        - Demo
   /api/v1/instance:
     get:
       operationId: get-instance
@@ -5707,6 +6842,212 @@ paths:
       summary: Download an export
       tags:
         - Exports
+  /api/v1/workspaces/{slug}/home:
+    get:
+      description: All of them are from one moment, and only about projects that the user sees.
+      operationId: get-home
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+          explode: false
+          in: query
+          name: timezone
+          schema:
+            description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+            examples:
+              - Asia/Jakarta
+            maxLength: 100
+            type: string
+        - description: The days that the numbers are about. They end today, where the reader is.
+          explode: false
+          in: query
+          name: within
+          schema:
+            default: last_7_days
+            description: The days that the numbers are about. They end today, where the reader is.
+            enum:
+              - last_7_days
+              - last_30_days
+              - last_90_days
+              - all_time
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomeBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the numbers of the home page
+      tags:
+        - Home
+  /api/v1/workspaces/{slug}/home/activity:
+    get:
+      description: Comments on work items and changes of them, the latest first. What an import created is not in it.
+      operationId: list-latest-activity
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: mentions are the comments that mention the signed-in user.
+          explode: false
+          in: query
+          name: show
+          schema:
+            default: all
+            description: mentions are the comments that mention the signed-in user.
+            enum:
+              - all
+              - mentions
+              - comments
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 2000
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LatestActivityListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the latest activity in all projects
+      tags:
+        - Home
+  /api/v1/workspaces/{slug}/home/team:
+    get:
+      description: Of the work items that they got in a period.
+      operationId: get-team-performance
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+          explode: false
+          in: query
+          name: timezone
+          schema:
+            description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+            examples:
+              - Asia/Jakarta
+            maxLength: 100
+            type: string
+        - description: The days that the numbers are about. They end today, where the reader is.
+          explode: false
+          in: query
+          name: within
+          schema:
+            default: last_7_days
+            description: The days that the numbers are about. They end today, where the reader is.
+            enum:
+              - last_7_days
+              - last_30_days
+              - last_90_days
+              - all_time
+            type: string
+        - description: The ID of the project, or any identifier that it has or had. Without it, it is the one in which the user has the most work items.
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: The ID of the project, or any identifier that it has or had. Without it, it is the one in which the user has the most work items.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamPerformanceBody"
+          description: OK
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Compare what the people in a project completed
+      tags:
+        - Home
   /api/v1/workspaces/{slug}/imports:
     get:
       description: Those of the projects that the signed-in user may manage, the last one that was started first. Drafts are not in the list.
@@ -6042,7 +7383,7 @@ paths:
         - Imports
   /api/v1/workspaces/{slug}/imports/{import}/start:
     post:
-      description: For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status or assignee, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
+      description: For owners, admins and the lead of the project. They are created in the background; get-import has the progress. If the project has changed since the preview in a way that gives rows another status, assignee or cycle, the answer is 409 with the code `import_project_changed`. Starting twice starts one import.
       operationId: start-import
       parameters:
         - description: The workspace's part of the URL.
@@ -8182,9 +9523,77 @@ paths:
       summary: Change a cycle
       tags:
         - Cycles
+  /api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/complete:
+    post:
+      description: For everyone who sees the project but guests. The cycle keeps the work items that are completed, and its numbers stay as they are now. The others go where you choose, all of them or, with any error, none. If someone else was faster, the answer is 409 with the code `already_completed` and says who. A cycle that has not started gets 409 with the code `cycle_not_started`, an outdated version 409 with the code `version_conflict`, and a cycle in leftovers that was deleted or completed 409 with the code `target_gone`. If you expect that nothing is left and something is, the answer is 409 with the code `something_left`. Days that another cycle of the project has already get 409 with the code `cycle_overlap`.
+      operationId: complete-cycle
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: cycle
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteCycleInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompletedCycleOutputBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Complete a cycle
+      tags:
+        - Cycles
   /api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress:
     get:
-      description: How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment.
+      description: How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment, which for a completed cycle is the one when it was completed.
       operationId: get-cycle-progress
       parameters:
         - description: The workspace's part of the URL.
@@ -9167,6 +10576,298 @@ paths:
       summary: Change a status
       tags:
         - Statuses
+  /api/v1/workspaces/{slug}/projects/{project}/views:
+    get:
+      description: "The shared ones and your own, the oldest first. A view holds settings and no results: list the work items with its filters, and you get what you may see."
+      operationId: list-views
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ViewListOutputBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List the saved views of a project
+      tags:
+        - Views
+    post:
+      description: "It keeps filters, columns and an order, and never results: everyone sees the work items that they may see. Everyone who sees the project can save personal views, and everyone but guests shared ones."
+      operationId: create-view
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateViewInputBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ViewBody"
+          description: Created
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Save a view
+      tags:
+        - Views
+  /api/v1/workspaces/{slug}/projects/{project}/views/{view}:
+    delete:
+      description: For whoever made the view, the lead of the project, owners and admins. The personal view of somebody else does not exist for them either. No work item changes.
+      operationId: delete-view
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: view
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Delete a view
+      tags:
+        - Views
+    get:
+      description: "The personal view of somebody else does not exist for you, whatever your role. A view holds settings and no results: list the work items with its filters, and you get what you may see."
+      operationId: get-view
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: view
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ViewDetailsOutputBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get a saved view
+      tags:
+        - Views
+    patch:
+      description: "For whoever made the view, the lead of the project, owners and admins. The personal view of somebody else does not exist for them either. Fields that are missing stay as they are. An outdated version gets 409 with the code `version_conflict`, and changes nothing: `current` is the view as it is now."
+      operationId: update-view
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the project, or any identifier that it has or had.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: The ID of the project, or any identifier that it has or had.
+            maxLength: 200
+            type: string
+        - in: path
+          name: view
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeViewInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ViewBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Change a view
+      tags:
+        - Views
   /api/v1/workspaces/{slug}/projects/{project}/work-item-groups:
     get:
       description: By the value of one field, with the same filters as the list.
@@ -9212,12 +10913,12 @@ paths:
               type: string
             maxItems: 5
             type: array
-        - description: IDs of people, or none for work items of nobody.
+        - description: IDs of people, me for whoever asks, or none for work items of nobody.
           explode: false
           in: query
           name: assignee
           schema:
-            description: IDs of people, or none for work items of nobody.
+            description: IDs of people, me for whoever asks, or none for work items of nobody.
             items:
               type: string
             maxItems: 100
@@ -9241,6 +10942,20 @@ paths:
             items:
               type: string
             maxItems: 100
+            type: array
+        - description: overdue for work items that are not completed after their due date, this_week for those due from the first to the last day of this week, or none for those without a due date. The workspace decides which day it is and when a week starts.
+          explode: false
+          in: query
+          name: due
+          schema:
+            description: overdue for work items that are not completed after their due date, this_week for those due from the first to the last day of this week, or none for those without a due date. The workspace decides which day it is and when a week starts.
+            items:
+              enum:
+                - overdue
+                - this_week
+                - none
+              type: string
+            maxItems: 3
             type: array
         - description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
           explode: false
@@ -9351,12 +11066,12 @@ paths:
               type: string
             maxItems: 5
             type: array
-        - description: IDs of people, or none for work items of nobody.
+        - description: IDs of people, me for whoever asks, or none for work items of nobody.
           explode: false
           in: query
           name: assignee
           schema:
-            description: IDs of people, or none for work items of nobody.
+            description: IDs of people, me for whoever asks, or none for work items of nobody.
             items:
               type: string
             maxItems: 100
@@ -9380,6 +11095,20 @@ paths:
             items:
               type: string
             maxItems: 100
+            type: array
+        - description: overdue for work items that are not completed after their due date, this_week for those due from the first to the last day of this week, or none for those without a due date. The workspace decides which day it is and when a week starts.
+          explode: false
+          in: query
+          name: due
+          schema:
+            description: overdue for work items that are not completed after their due date, this_week for those due from the first to the last day of this week, or none for those without a due date. The workspace decides which day it is and when a week starts.
+            items:
+              enum:
+                - overdue
+                - this_week
+                - none
+              type: string
+            maxItems: 3
             type: array
         - description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
           explode: false
@@ -9407,6 +11136,36 @@ paths:
             default: true
             description: Whether work items in a status that means done are listed too.
             type: boolean
+        - description: number is the one in the code. Work items without a value always come last.
+          explode: false
+          in: query
+          name: sort
+          schema:
+            default: due_date
+            description: number is the one in the code. Work items without a value always come last.
+            enum:
+              - due_date
+              - priority
+              - created
+              - updated
+              - manual
+              - number
+              - title
+              - status
+              - assignee
+              - estimate
+              - cycle
+            type: string
+        - description: Without it, urgent work items and those created or updated last come first, and everything else goes up.
+          explode: false
+          in: query
+          name: order
+          schema:
+            description: Without it, urgent work items and those created or updated last come first, and everything else goes up.
+            enum:
+              - asc
+              - desc
+            type: string
         - description: "Together with group: only one group of the list."
           explode: false
           in: query
@@ -9434,20 +11193,6 @@ paths:
           schema:
             description: Only the sub-tasks of the work item with this ID.
             format: uuid
-            type: string
-        - description: Work items without a due date come last, urgent ones and those created or updated last come first.
-          explode: false
-          in: query
-          name: sort
-          schema:
-            default: due_date
-            description: Work items without a due date come last, urgent ones and those created or updated last come first.
-            enum:
-              - due_date
-              - priority
-              - created
-              - updated
-              - manual
             type: string
         - description: next_cursor of the previous page. It belongs to one order.
           explode: false
@@ -9739,6 +11484,55 @@ paths:
       summary: Archive up to 100 work items
       tags:
         - Work items
+  /api/v1/workspaces/{slug}/work-items/refs:
+    get:
+      description: In the order of the IDs. Those that are archived, and those that the signed-in user may not see, are missing.
+      operationId: list-work-item-refs
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The IDs of work items.
+          explode: false
+          in: query
+          name: id
+          required: true
+          schema:
+            description: The IDs of work items.
+            items:
+              type: string
+            maxItems: 20
+            minItems: 1
+            type: array
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkItemRefsBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Get the names of some work items
+      tags:
+        - Work items
   /api/v1/workspaces/{slug}/work-items/restore:
     post:
       description: For those who may archive them. They come back as they were. Either all of them change or none. When one is not there or not allowed, `errors` says which.
@@ -9786,7 +11580,7 @@ paths:
         - Work items
   /api/v1/workspaces/{slug}/work-items/search:
     get:
-      description: In the projects that the signed-in user may see. One with exactly this code comes first, then the ones that changed last.
+      description: "In the projects that the signed-in user may see, without what is archived. A code, or a code that the work item had before, comes first; so does a number. Then come the work items that have all the words in their title, description or comments, and the title counts most. The end of a word may be missing. A single character only finds numbers. Of a very long text, only the first 200,000 characters are searched. If every word is in a great many places, in about 1,000 or more, only some of them are looked at: then work items with all the words can be missing, also better ones than those in the answer."
       operationId: search-work-items
       parameters:
         - description: The workspace's part of the URL.
@@ -9797,14 +11591,14 @@ paths:
             description: The workspace's part of the URL.
             maxLength: 200
             type: string
-        - description: Part of a title, or the beginning of a code.
+        - description: Words, a code, the beginning of a code, or a number.
           explode: false
           in: query
           name: search
           required: true
           schema:
-            description: Part of a title, or the beginning of a code.
-            maxLength: 255
+            description: Words, a code, the beginning of a code, or a number.
+            maxLength: 1000
             minLength: 1
             pattern: ^[^\p{Cc}]*$
             patternDescription: text on one line
@@ -9831,7 +11625,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FoundWorkItemsOutputBody"
+                $ref: "#/components/schemas/FoundWorkItemsBody"
           description: OK
         "422":
           content:
@@ -10611,12 +12405,12 @@ paths:
               type: string
             maxItems: 5
             type: array
-        - description: IDs of people, or none for work items of nobody.
+        - description: IDs of people, me for whoever asks, or none for work items of nobody.
           explode: false
           in: query
           name: assignee
           schema:
-            description: IDs of people, or none for work items of nobody.
+            description: IDs of people, me for whoever asks, or none for work items of nobody.
             items:
               type: string
             maxItems: 100
@@ -10640,6 +12434,20 @@ paths:
             items:
               type: string
             maxItems: 100
+            type: array
+        - description: overdue for work items that are not completed after their due date, this_week for those due from the first to the last day of this week, or none for those without a due date. The workspace decides which day it is and when a week starts.
+          explode: false
+          in: query
+          name: due
+          schema:
+            description: overdue for work items that are not completed after their due date, this_week for those due from the first to the last day of this week, or none for those without a due date. The workspace decides which day it is and when a week starts.
+            items:
+              enum:
+                - overdue
+                - this_week
+                - none
+              type: string
+            maxItems: 3
             type: array
         - description: "Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."
           explode: false
@@ -10667,6 +12475,36 @@ paths:
             default: true
             description: Whether work items in a status that means done are listed too.
             type: boolean
+        - description: number is the one in the code. Work items without a value always come last.
+          explode: false
+          in: query
+          name: sort
+          schema:
+            default: due_date
+            description: number is the one in the code. Work items without a value always come last.
+            enum:
+              - due_date
+              - priority
+              - created
+              - updated
+              - manual
+              - number
+              - title
+              - status
+              - assignee
+              - estimate
+              - cycle
+            type: string
+        - description: Without it, urgent work items and those created or updated last come first, and everything else goes up.
+          explode: false
+          in: query
+          name: order
+          schema:
+            description: Without it, urgent work items and those created or updated last come first, and everything else goes up.
+            enum:
+              - asc
+              - desc
+            type: string
         - explode: false
           in: query
           name: group_by
@@ -10678,18 +12516,6 @@ paths:
               - assignee
               - cycle
               - none
-            type: string
-        - explode: false
-          in: query
-          name: sort
-          schema:
-            default: due_date
-            enum:
-              - due_date
-              - priority
-              - created
-              - updated
-              - manual
             type: string
       responses:
         "200":
@@ -10814,3 +12640,240 @@ paths:
       summary: Follow a work item, or stop following it
       tags:
         - Inbox
+  /api/v1/workspaces/{slug}/your-work:
+    get:
+      description: The group that is due first comes first. In a group, the most urgent work items are at the top.
+      operationId: list-your-work
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+          explode: false
+          in: query
+          name: timezone
+          schema:
+            description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+            examples:
+              - Asia/Jakarta
+            maxLength: 100
+            type: string
+        - description: The work items that the signed-in user has, created, or follows.
+          explode: false
+          in: query
+          name: list
+          schema:
+            default: assigned
+            description: The work items that the signed-in user has, created, or follows.
+            enum:
+              - assigned
+              - created
+              - subscribed
+            type: string
+        - description: Only those that the user has got, created or followed since the first of these days. They end today, where the reader is.
+          explode: false
+          in: query
+          name: within
+          schema:
+            default: all_time
+            description: Only those that the user has got, created or followed since the first of these days. They end today, where the reader is.
+            enum:
+              - today
+              - this_week
+              - last_7_days
+              - last_30_days
+              - last_90_days
+              - all_time
+            type: string
+        - description: Only one group of the list.
+          explode: false
+          in: query
+          name: due
+          schema:
+            description: Only one group of the list.
+            enum:
+              - overdue
+              - today
+              - this_week
+              - later
+              - none
+              - completed
+            type: string
+        - description: Only those with a status of this category.
+          explode: false
+          in: query
+          name: category
+          schema:
+            description: Only those with a status of this category.
+            enum:
+              - open
+              - in_progress
+              - done
+            type: string
+        - description: Whether work items in a status that means done are listed too.
+          explode: false
+          in: query
+          name: completed
+          schema:
+            default: true
+            description: Whether work items in a status that means done are listed too.
+            type: boolean
+        - description: next_cursor of the previous page.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page.
+            maxLength: 2000
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/YourWorkListBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: List your work items in all projects
+      tags:
+        - Your work
+  /api/v1/workspaces/{slug}/your-work/groups:
+    get:
+      description: By when they are due, with the same filters as the list.
+      operationId: list-your-work-groups
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+          explode: false
+          in: query
+          name: timezone
+          schema:
+            description: Where the reader is, an IANA name. It only counts for people who have not chosen a timezone in their profile; without it, that of the workspace applies.
+            examples:
+              - Asia/Jakarta
+            maxLength: 100
+            type: string
+        - description: The work items that the signed-in user has, created, or follows.
+          explode: false
+          in: query
+          name: list
+          schema:
+            default: assigned
+            description: The work items that the signed-in user has, created, or follows.
+            enum:
+              - assigned
+              - created
+              - subscribed
+            type: string
+        - description: Only those that the user has got, created or followed since the first of these days. They end today, where the reader is.
+          explode: false
+          in: query
+          name: within
+          schema:
+            default: all_time
+            description: Only those that the user has got, created or followed since the first of these days. They end today, where the reader is.
+            enum:
+              - today
+              - this_week
+              - last_7_days
+              - last_30_days
+              - last_90_days
+              - all_time
+            type: string
+        - description: Only one group of the list.
+          explode: false
+          in: query
+          name: due
+          schema:
+            description: Only one group of the list.
+            enum:
+              - overdue
+              - today
+              - this_week
+              - later
+              - none
+              - completed
+            type: string
+        - description: Only those with a status of this category.
+          explode: false
+          in: query
+          name: category
+          schema:
+            description: Only those with a status of this category.
+            enum:
+              - open
+              - in_progress
+              - done
+            type: string
+        - description: Whether work items in a status that means done are listed too.
+          explode: false
+          in: query
+          name: completed
+          schema:
+            default: true
+            description: Whether work items in a status that means done are listed too.
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/YourWorkGroupsBody"
+          description: OK
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+      security:
+        - session: []
+      summary: Count your work items in all projects
+      tags:
+        - Your work

@@ -98,7 +98,7 @@ export const CycleIcon = ({ state }: { state?: Cycle["state"] | undefined }) => 
 export const refStatus = ({ status_color: color, status_category: category }: WorkItemRef) => ({ color, category });
 
 /** `text` is the name of someone without an account, from an import. */
-export function Assignee({ person, text, size = 24 }: { person: Person | undefined; text?: string | undefined; size?: 22 | 24 }) {
+export function Assignee({ person, text, size = 24 }: { person: Person | undefined; text?: string | undefined; size?: 20 | 22 | 24 }) {
   if (person) return <Avatar id={person.user_id} name={person.name} size={size} />;
   if (text) {
     return (
@@ -108,7 +108,7 @@ export function Assignee({ person, text, size = 24 }: { person: Person | undefin
     );
   }
   return (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground">
+    <span className={`flex shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground ${size === 20 ? "size-5" : "size-6"}`}>
       <Icon icon={UserIcon} size={12} />
     </span>
   );
@@ -122,4 +122,6 @@ export const roomFor = {
   select: "@max-[400px]:w-0! @max-[400px]:p-0! @max-[400px]:*:hidden",
   due: "@max-[560px]:w-0! @max-[560px]:p-0! @max-[560px]:*:hidden",
   labels: "@max-[760px]:w-0! @max-[760px]:p-0! @max-[760px]:*:hidden",
+  /** What a row says below the title instead, or in its menu. */
+  stacked: "@max-[560px]:w-0! @max-[560px]:p-0! @max-[560px]:*:hidden",
 };

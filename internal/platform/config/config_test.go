@@ -48,6 +48,10 @@ func TestLoadAppRejectsBadValues(t *testing.T) {
 		"sender alone":  {"PACETION_MAIL_FROM", "pacetion@example.com"},
 		"host name":     {"PACETION_ALLOWED_PRIVATE_ADDRESSES", "10.0.0.5, idp.internal"},
 		"bad network":   {"PACETION_ALLOWED_PRIVATE_ADDRESSES", "10.0.0.0/33"},
+		"unclear demo":  {"PACETION_DEMO", "maybe"},
+		"no demos":      {"PACETION_DEMO_MAX_ACTIVE", "0"},
+		"no openings":   {"PACETION_DEMO_PER_ADDRESS", "many"},
+		"bad proxy":     {"PACETION_TRUSTED_PROXIES", "proxy"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := validApp()
@@ -77,6 +81,33 @@ func TestLoadAppAcceptsValidConfiguration(t *testing.T) {
 	}
 	if cfg.DataDir != "/var/lib/pacetion" {
 		t.Errorf("data folder = %q", cfg.DataDir)
+	}
+}
+
+// E18-REQ-01, E18-REQ-07
+func TestLoadDemo(t *testing.T) {
+	m := validApp()
+	if cfg, err := loadApp(env(m)); err != nil || cfg.Demo != nil {
+		t.Fatalf("demo mode is on without a setting: %+v, %v", cfg.Demo, err)
+	}
+	m["PACETION_DEMO"] = "true"
+	cfg, err := loadApp(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Demo == nil || cfg.Demo.PerAddress != 10 || cfg.Demo.MaxActive != 300 || cfg.Demo.TrustedProxies != nil {
+		t.Errorf("limits = %+v", cfg.Demo)
+	}
+	m["PACETION_DEMO_PER_ADDRESS"], m["PACETION_DEMO_MAX_ACTIVE"], m["PACETION_TRUSTED_PROXIES"] = "3", "20", "10.0.0.5, 172.16.0.0/12"
+	if cfg, err = loadApp(env(m)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(cfg.Demo.PerAddress, cfg.Demo.MaxActive, cfg.Demo.TrustedProxies); got != "3 20 [10.0.0.5/32 172.16.0.0/12]" {
+		t.Errorf("limits = %s", got)
+	}
+	m["PACETION_SMTP_URL"], m["PACETION_MAIL_FROM"] = "smtp://mail.example.com", "pacetion@example.com"
+	if _, err := loadApp(env(m)); err == nil || !strings.Contains(err.Error(), "PACETION_SMTP_URL") {
+		t.Errorf("a demo may send email: %v", err)
 	}
 }
 

@@ -37,6 +37,7 @@ const fields: Record<Field, string> = {
   labels: "Labels",
   due_date: "Due date",
   estimate: "Estimate",
+  cycle: "Cycle",
 };
 
 type Missing = ImportMapping["missing"][number];

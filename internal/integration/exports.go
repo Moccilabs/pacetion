@@ -317,8 +317,12 @@ func (s *Service) makeExport(ctx context.Context, args exportArgs) (attempt int3
 			return river.JobSnooze(exportWait)
 		}
 		// In its own transaction, so that it counts whatever happens next.
-		err = s.db.InWorkspace(ctx, args.WorkspaceID, func(tx pgx.Tx) (err error) {
-			attempt, err = store.New(tx).BeginExport(ctx, store.BeginExportParams{WorkspaceID: args.WorkspaceID, ID: args.ExportID})
+		var requester uuid.UUID // empty when their account is gone
+		err = s.db.InWorkspace(ctx, args.WorkspaceID, func(tx pgx.Tx) error {
+			begun, err := store.New(tx).BeginExport(ctx, store.BeginExportParams{WorkspaceID: args.WorkspaceID, ID: args.ExportID})
+			if attempt = begun.Attempts; begun.RequestedBy != nil {
+				requester = *begun.RequestedBy
+			}
 			return err
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -337,7 +341,7 @@ func (s *Service) makeExport(ctx context.Context, args exportArgs) (attempt int3
 		var counts map[string]int
 		name := exportFolder + "/" + exportPrefix(args.WorkspaceID) + strings.ToLower(rand.Text()) + ".zip"
 		size, err := s.Files.Create(ctx, name, func(w io.Writer) (err error) {
-			counts, err = s.Data.Write(ctx, tx, w, args.WorkspaceID, projects, time.Now())
+			counts, err = s.Data.Write(ctx, tx, w, args.WorkspaceID, requester, projects, time.Now())
 			return err
 		})
 		if err != nil {

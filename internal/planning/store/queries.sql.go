@@ -14,7 +14,7 @@ import (
 
 const clearLead = `-- name: ClearLead :many
 UPDATE cycles SET lead_id = NULL, version = version + 1, updated_at = now()
-WHERE workspace_id = $1 AND lead_id = $2::uuid AND project_id <> ALL ($3::uuid[])
+WHERE workspace_id = $1 AND completed_at IS NULL AND lead_id = $2::uuid AND project_id <> ALL ($3::uuid[])
 RETURNING id, project_id
 `
 
@@ -29,6 +29,7 @@ type ClearLeadRow struct {
 	ProjectID uuid.UUID
 }
 
+// Completed cycles stay as they are. Their lead is in the result.
 func (q *Queries) ClearLead(ctx context.Context, arg ClearLeadParams) ([]ClearLeadRow, error) {
 	rows, err := q.db.Query(ctx, clearLead, arg.WorkspaceID, arg.UserID, arg.ExceptProjects)
 	if err != nil {
@@ -49,10 +50,50 @@ func (q *Queries) ClearLead(ctx context.Context, arg ClearLeadParams) ([]ClearLe
 	return items, nil
 }
 
+const completeCycle = `-- name: CompleteCycle :one
+UPDATE cycles SET completed_at = now(), completed_by = $1::uuid, result = $2::jsonb, version = version + 1, updated_at = now()
+WHERE workspace_id = $3 AND id = $4
+RETURNING id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at, completed_by, result
+`
+
+type CompleteCycleParams struct {
+	CompletedBy uuid.UUID
+	Result      []byte
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) CompleteCycle(ctx context.Context, arg CompleteCycleParams) (Cycle, error) {
+	row := q.db.QueryRow(ctx, completeCycle,
+		arg.CompletedBy,
+		arg.Result,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Cycle
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.Description,
+		&i.StartsOn,
+		&i.EndsOn,
+		&i.LeadID,
+		&i.CompletedAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedBy,
+		&i.Result,
+	)
+	return i, err
+}
+
 const createCycle = `-- name: CreateCycle :one
 INSERT INTO cycles (id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at
+RETURNING id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at, completed_by, result
 `
 
 type CreateCycleParams struct {
@@ -91,6 +132,51 @@ func (q *Queries) CreateCycle(ctx context.Context, arg CreateCycleParams) (Cycle
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CompletedBy,
+		&i.Result,
+	)
+	return i, err
+}
+
+const createView = `-- name: CreateView :one
+INSERT INTO views (id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $7::uuid)
+RETURNING id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by, version, created_at, updated_at
+`
+
+type CreateViewParams struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Name        string
+	OwnerID     *uuid.UUID
+	Settings    []byte
+	ActorID     uuid.UUID
+}
+
+func (q *Queries) CreateView(ctx context.Context, arg CreateViewParams) (View, error) {
+	row := q.db.QueryRow(ctx, createView,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Name,
+		arg.OwnerID,
+		arg.Settings,
+		arg.ActorID,
+	)
+	var i View
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.OwnerID,
+		&i.Settings,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -109,8 +195,22 @@ func (q *Queries) DeleteCycle(ctx context.Context, arg DeleteCycleParams) error 
 	return err
 }
 
+const deleteView = `-- name: DeleteView :exec
+DELETE FROM views WHERE workspace_id = $1 AND id = $2
+`
+
+type DeleteViewParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) DeleteView(ctx context.Context, arg DeleteViewParams) error {
+	_, err := q.db.Exec(ctx, deleteView, arg.WorkspaceID, arg.ID)
+	return err
+}
+
 const findOverlap = `-- name: FindOverlap :one
-SELECT id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at FROM cycles
+SELECT id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at, completed_by, result FROM cycles
 WHERE workspace_id = $1 AND project_id = $2 AND id <> $3::uuid
   AND starts_on <= $4::date AND ends_on >= $5::date
 ORDER BY starts_on LIMIT 1
@@ -147,12 +247,14 @@ func (q *Queries) FindOverlap(ctx context.Context, arg FindOverlapParams) (Cycle
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CompletedBy,
+		&i.Result,
 	)
 	return i, err
 }
 
 const getCycle = `-- name: GetCycle :one
-SELECT id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at FROM cycles WHERE workspace_id = $1 AND project_id = $2 AND id = $3
+SELECT id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at, completed_by, result FROM cycles WHERE workspace_id = $1 AND project_id = $2 AND id = $3
 `
 
 type GetCycleParams struct {
@@ -177,8 +279,26 @@ func (q *Queries) GetCycle(ctx context.Context, arg GetCycleParams) (Cycle, erro
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CompletedBy,
+		&i.Result,
 	)
 	return i, err
+}
+
+const getViewAuthor = `-- name: GetViewAuthor :one
+SELECT created_by FROM views WHERE workspace_id = $1 AND id = $2
+`
+
+type GetViewAuthorParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) GetViewAuthor(ctx context.Context, arg GetViewAuthorParams) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getViewAuthor, arg.WorkspaceID, arg.ID)
+	var created_by *uuid.UUID
+	err := row.Scan(&created_by)
+	return created_by, err
 }
 
 const listCycleNames = `-- name: ListCycleNames :many
@@ -244,11 +364,106 @@ func (q *Queries) ListLeads(ctx context.Context, arg ListLeadsParams) ([]uuid.UU
 	return items, nil
 }
 
+const listOpenCycles = `-- name: ListOpenCycles :many
+SELECT id, name FROM cycles WHERE workspace_id = $1 AND project_id = $2 AND completed_at IS NULL ORDER BY starts_on, id
+`
+
+type ListOpenCyclesParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+}
+
+type ListOpenCyclesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) ListOpenCycles(ctx context.Context, arg ListOpenCyclesParams) ([]ListOpenCyclesRow, error) {
+	rows, err := q.db.Query(ctx, listOpenCycles, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpenCyclesRow
+	for rows.Next() {
+		var i ListOpenCyclesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCycle = `-- name: LockCycle :one
+SELECT id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at, completed_by, result FROM cycles WHERE workspace_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE
+`
+
+type LockCycleParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) LockCycle(ctx context.Context, arg LockCycleParams) (Cycle, error) {
+	row := q.db.QueryRow(ctx, lockCycle, arg.WorkspaceID, arg.ProjectID, arg.ID)
+	var i Cycle
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.Description,
+		&i.StartsOn,
+		&i.EndsOn,
+		&i.LeadID,
+		&i.CompletedAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedBy,
+		&i.Result,
+	)
+	return i, err
+}
+
+const lockView = `-- name: LockView :one
+SELECT id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by, version, created_at, updated_at FROM views WHERE workspace_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE
+`
+
+type LockViewParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) LockView(ctx context.Context, arg LockViewParams) (View, error) {
+	row := q.db.QueryRow(ctx, lockView, arg.WorkspaceID, arg.ProjectID, arg.ID)
+	var i View
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.OwnerID,
+		&i.Settings,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateCycle = `-- name: UpdateCycle :one
 UPDATE cycles SET name = $1, description = $2, starts_on = $3, ends_on = $4, lead_id = $5,
     version = version + 1, updated_at = now()
 WHERE workspace_id = $6 AND id = $7
-RETURNING id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at
+RETURNING id, workspace_id, project_id, name, description, starts_on, ends_on, lead_id, completed_at, version, created_at, updated_at, completed_by, result
 `
 
 type UpdateCycleParams struct {
@@ -282,6 +497,49 @@ func (q *Queries) UpdateCycle(ctx context.Context, arg UpdateCycleParams) (Cycle
 		&i.EndsOn,
 		&i.LeadID,
 		&i.CompletedAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedBy,
+		&i.Result,
+	)
+	return i, err
+}
+
+const updateView = `-- name: UpdateView :one
+UPDATE views SET name = $1, owner_id = $2, settings = $3, updated_by = $4::uuid, version = version + 1, updated_at = now()
+WHERE workspace_id = $5 AND id = $6
+RETURNING id, workspace_id, project_id, name, owner_id, settings, created_by, updated_by, version, created_at, updated_at
+`
+
+type UpdateViewParams struct {
+	Name        string
+	OwnerID     *uuid.UUID
+	Settings    []byte
+	ActorID     uuid.UUID
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) UpdateView(ctx context.Context, arg UpdateViewParams) (View, error) {
+	row := q.db.QueryRow(ctx, updateView,
+		arg.Name,
+		arg.OwnerID,
+		arg.Settings,
+		arg.ActorID,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i View
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.Name,
+		&i.OwnerID,
+		&i.Settings,
+		&i.CreatedBy,
+		&i.UpdatedBy,
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,

@@ -36,7 +36,13 @@ func (c *client) told(query string) string {
 	c.t.Helper()
 	lines := []string{}
 	for _, n := range c.notifications(query) {
-		line := fmt.Sprint(n["reason"], " ", n["work_item"].(map[string]any)["code"])
+		var about any
+		if item, ok := n["work_item"].(map[string]any); ok {
+			about = item["code"]
+		} else {
+			about = n["cycle"].(map[string]any)["name"]
+		}
+		line := fmt.Sprint(n["reason"], " ", about)
 		if actor, ok := n["actor"].(map[string]any); ok {
 			first, _, _ := strings.Cut(actor["name"].(string), " ")
 			line = first + " " + line
@@ -567,12 +573,12 @@ func TestInboxesAreLive(t *testing.T) {
 		wantNext(t, live, "inbox.changed")
 	}
 	tm.jon.put(itemPath(item)+"/subscription", object{"following": false}).want(t, http.StatusOK, "")
-	wantNext(t, live, "inbox.changed")
+	wantNext(t, live, "subscription.changed")
 	if got, m := next(others); got != "nothing" {
 		t.Errorf("someone else learns of %s %s", got, m.raw)
 	}
-	if n := tm.count(t, "SELECT count(*) FROM events WHERE type LIKE 'inbox%'"); n != 0 {
-		t.Errorf("%d events about an inbox", n)
+	if n := tm.count(t, "SELECT count(*) FROM events WHERE type LIKE 'inbox%' OR type LIKE 'subscription%'"); n != 0 {
+		t.Errorf("%d events about what is private", n)
 	}
 }
 

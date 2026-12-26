@@ -2,7 +2,7 @@
 
 Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. It needs PostgreSQL, and a small service in the same image with which people [write pages together](#pages).
 
-Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, attach files to them, write pages together at the same time, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see how far a project is, plan work in cycles with a burndown, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
+Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, find them by words or codes from everywhere, attach files to them, write pages together at the same time, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see on the home page what is yours in all projects, see how far a project is, plan work in cycles with a burndown, complete them and move what is left, edit work items in a table and save or share its filters and columns as views, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
 ## Install
 
@@ -171,7 +171,7 @@ If the restore is refused or fails, it says why and leaves the installation as i
 - With `-replace`, run the same command again. Never delete the volumes: they have the local files, and a file from before an upgrade only fits the database that is there.
 - Without `-replace`, the installation was empty before. Start again with empty volumes.
 
-With your own PostgreSQL instead of the one in `compose.yaml`, the owner role needs `BYPASSRLS` to read all workspaces, and the limited role needs the same name on both servers.
+With your own PostgreSQL instead of the one in `compose.yaml`, the owner role needs `BYPASSRLS` to read all workspaces, the server needs the extension `btree_gin` that comes with PostgreSQL (some systems put it into a package named `postgresql-contrib`), the owner role needs the privilege `CREATE` on the database to add it (`GRANT CREATE ON DATABASE <database> TO <owner role>;`, which the owner of the database has already), and the limited role needs the same name on both servers.
 
 ### HTTPS
 
@@ -246,6 +246,30 @@ If the identity provider is in your own network, set `PACETION_ALLOWED_PRIVATE_A
 
 After a change to another identity provider or another attribute for the ID of a person, everyone connects their account again with their password. Whoever has none sets one with **Forgot password?** first.
 
+### Public demo
+
+An installation in demo mode gives every visitor a workspace of their own with examples, without an account. After 24 hours it is deleted with everything in it. Nobody can sign up, sign in, invite people, upload files, import, export the workspace, or get email.
+
+Use a separate installation with its own database for this, never one that people work in. Pacetion refuses to start in demo mode when the database already has accounts.
+
+1. Follow [Install](#install) up to the first step on a new server or in another folder, and give the installation its own `PACETION_PORT`. Two on the same server also need their own project name: add `COMPOSE_PROJECT_NAME=pacetion-demo` to `.env`.
+2. Set up the reverse proxy as in [HTTPS](#https). It has to add the address of the visitor to the header `X-Forwarded-For`, which Caddy does by itself. In nginx, use `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+3. Change `.env`. Leave the settings for email empty.
+
+   ```sh
+   PACETION_PORT=127.0.0.1:8090
+   PACETION_DEMO=true
+   PACETION_TRUSTED_PROXIES=172.16.0.0/12
+   ```
+
+   `PACETION_TRUSTED_PROXIES` has the address from which the proxy reaches Pacetion. For one on the same server that is the network of Docker, as above. This is safe only while nobody can reach the port without the proxy, so keep the `127.0.0.1` in front of it. Without this setting, all visitors behind the proxy count as one address. The server log then has a warning with the address to enter.
+
+4. Start it with `docker compose up -d --wait`, and open the address. There is no setup token: the first page offers the demo.
+
+**Limits:** one address can open 10 demos within an hour, and there are at most 300 at once. Whoever comes after that is told when to try again. IPv6 addresses of the same /64 network count as one. Change the numbers with `PACETION_DEMO_PER_ADDRESS` and `PACETION_DEMO_MAX_ACTIVE`. Pacetion keeps an address only for this hour, and not in readable form.
+
+The background jobs delete demos one after the other, so visitors do not notice it. If the jobs were down, nobody can open an old demo any more all the same, and it is deleted when they run again. Backups of a demo are not useful, so leave `COMPOSE_PROFILES` empty. To end the mode, delete the installation with `docker compose down --volumes`.
+
 ### Configuration
 
 | Variable | Used by | Meaning |
@@ -269,6 +293,9 @@ After a change to another identity provider or another attribute for the ID of a
 | `PACETION_S3_BUCKET`, `PACETION_S3_ACCESS_KEY`, `PACETION_S3_SECRET_KEY` | app, worker | Required with `PACETION_S3_ENDPOINT` |
 | `PACETION_S3_REGION` | app, worker | Optional, default `us-east-1` |
 | `PACETION_ALLOWED_PRIVATE_ADDRESSES` | app, worker | Optional: addresses in your own network that Pacetion may load the metadata of an identity provider from, for example `10.0.0.5,192.168.1.0/24` |
+| `PACETION_DEMO` | app, worker | Optional, default `false`: `true` makes this installation a [public demo](#public-demo) |
+| `PACETION_DEMO_PER_ADDRESS`, `PACETION_DEMO_MAX_ACTIVE` | app | Optional, default 10 and 300: how many demos one address can open within an hour, and how many there are at once |
+| `PACETION_TRUSTED_PROXIES` | app | Optional: the addresses of the reverse proxy in front of a public demo, for example `172.16.0.0/12`. Only they are believed when they say who the visitor is |
 | `PACETION_LISTEN_ADDR` | app | Optional, default `:8080` |
 | `PACETION_LOG_LEVEL` | all | Optional: `debug`, `info`, `warn` or `error` |
 
@@ -297,7 +324,7 @@ docker compose exec app pacetion reset-password someone@example.com
 
 A deleted workspace keeps its URL and its data for 90 days. After that, a daily job deletes it for good.
 
-The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along, so the burndown of an old cycle no longer counts them. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
+The same goes for archived projects and work items. The page **Archive** shows them with the days that are left, and brings them back. Permanent deletion takes their comments and history along, so the burndown of a cycle that is not completed no longer counts them. A completed cycle keeps its numbers. The identifier of a deleted project and the codes of deleted work items are never used again. The history of a week that is more than 90 days ago can therefore have gaps, and `active-members` can count too few for it.
 
 A notification that somebody has read, or that they only get by email, is deleted after 180 days.
 
@@ -305,7 +332,7 @@ A notification that somebody has read, or that they only get by email, is delete
 
 An owner can export the whole workspace under **Settings > Import & export**. The ZIP file has CSV for spreadsheets and JSON for programs, and its `README.txt` explains both. It contains everything at one moment: also private projects, archived work items, comments, files, the notifications of each person and what they chose about them, and the email addresses of members, but no passwords, sessions or invite links. If the installation has an audit log, its entries are in the file too. The file is deleted from the server after 7 days. While it is there, it takes up space in `PACETION_DATA_DIR`.
 
-Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
+Everyone who sees a project can export its work items as a CSV file, which can be imported again. An import takes at most 10,000 rows and 10 MB per file, so split a larger one first. A label name that is used in both groups comes back as the Area label, unless the work item has both. A cycle is found by its name among those of the project that are not completed. If there is none, the preview says so, and the work item is imported without a cycle. An export of a workspace cannot be imported as a whole: to move an installation, use a [backup](#back-up).
 
 ## Develop
 
@@ -315,7 +342,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except those of the five commands below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, and a third one signs people in with a fake identity provider. Needs `openssl` |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, and a fourth one is a public demo. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make e2e-storage` | Attaches files in a browser with files on the disk and in S3, fills the disk, and backs up and restores. Also runs the Go tests that need S3 |
@@ -328,7 +355,7 @@ For live reload, start the server with `PACETION_BASE_URL=http://localhost:5173`
 
 `make load` builds the image and starts it with empty volumes on port 18492. The app and PostgreSQL share the first two cores and have 1 GB and 2.5 GB of memory, next to 512 MB for `collab`. It fills the database with 100,000 work items in 20 projects, with comments and history, which takes about two minutes. Then 50 people read for one minute: each opens a page with the requests that the web app sends for it, waits about a second, and opens the next one.
 
-It prints the p95 of each kind of read and of all together, and deletes the volumes. The exit code is 1 if a p95 is above 500 ms or a request failed. The result only means something on a machine with at least 4 cores that does nothing else, so note the load average that it prints. It does not run in CI. `LOAD_PROJECT`, `LOAD_IMAGE` and `LOAD_PORT` change the names and the port, and `e2e/load.sh -people 20 -duration 5m` changes the load.
+It prints the p95 of each kind of read and of all together, and deletes the volumes. The exit code is 1 if a p95 is above 500 ms, a request failed or the search reads a table without its index. The result only means something on a machine with at least 4 cores that does nothing else, so note the load average that it prints. It does not run in CI. `LOAD_PROJECT`, `LOAD_IMAGE` and `LOAD_PORT` change the names and the port, and `e2e/load.sh -people 20 -duration 5m` changes the load.
 
 ### Where things are
 
@@ -338,6 +365,7 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 | `cmd/loadtest` | The people of the [load test](#load-test) |
 | `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, requests to addresses that a user has entered (`outbound`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
+| `internal/demo` | The [public demo](#public-demo): examples, limits, what is turned off, deletion |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |

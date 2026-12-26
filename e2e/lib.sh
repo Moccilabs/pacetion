@@ -16,6 +16,7 @@ state() {
 SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(t::text, E''\n'' ORDER BY t::text), '''')) FROM public.%I t', relname, relname)
 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') ORDER BY relname \gexec
 SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1;
+SELECT oid::regprocedure, proowner::regrole, prosecdef, proconfig, proacl FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY oid::regprocedure::text;
 SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname LIKE 'pacetion%' ORDER BY 1;
 SQL
   in_data 'find . -mindepth 1 -exec stat -c "%F %u %n" {} \; | sort; find . -type f -exec sha256sum {} \; | sort'

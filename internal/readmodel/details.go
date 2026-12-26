@@ -17,6 +17,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/worklist"
 	"github.com/Moccilabs/pacetion/internal/readmodel/store"
 )
 
@@ -63,7 +64,8 @@ type itemProjectBody struct {
 	Name       string    `json:"name"`
 }
 
-type workItemRefBody struct {
+// WorkItemRefBody is what other places show of a work item. It is exported so that the schemas can embed it.
+type WorkItemRefBody struct {
 	ID         uuid.UUID `json:"id"`
 	Code       string    `json:"code" example:"API-3"`
 	Title      string    `json:"title"`
@@ -74,9 +76,9 @@ type workItemRefBody struct {
 }
 
 type workItemDetailsBody struct {
-	WorkItem   listedWorkItemBody `json:"work_item"`
+	WorkItem   ListedWorkItemBody `json:"work_item"`
 	Project    itemProjectBody    `json:"project"`
-	Parent     *workItemRefBody   `json:"parent,omitempty" doc:"The work item that this one is a sub-task of. Missing while that one is archived."`
+	Parent     *WorkItemRefBody   `json:"parent,omitempty" doc:"The work item that this one is a sub-task of. Missing while that one is archived."`
 	ArchivedAt *time.Time         `json:"archived_at,omitempty" doc:"Set while it is archived. Then nobody can change it, and those who may archive it can restore it."`
 }
 
@@ -91,7 +93,7 @@ type listLinksInput struct {
 }
 
 type workItemRefsBody struct {
-	Items      []workItemRefBody `json:"items" nullable:"false"`
+	Items      []WorkItemRefBody `json:"items" nullable:"false"`
 	NextCursor string            `json:"next_cursor,omitempty" doc:"Missing on the last page."`
 }
 
@@ -99,25 +101,11 @@ type workItemRefsOutput struct {
 	Body workItemRefsBody
 }
 
-type searchWorkItemsInput struct {
-	Slug   string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
-	Search string `query:"search" required:"true" minLength:"1" maxLength:"255" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line" doc:"Part of a title, or the beginning of a code."`
-	// Only for narrowing down: the actor's scope decides what is found.
-	Project string `query:"project" format:"uuid" doc:"The ID of a project, for only its work items."`
-	Limit   int    `query:"limit" minimum:"1" maximum:"50" default:"10"`
-}
-
-type foundWorkItemsOutput struct {
-	Body struct {
-		Items []workItemRefBody `json:"items" nullable:"false"`
-	}
-}
-
 type neighborsInput struct {
 	WorkItemPath
-	WorkItemFilters
+	worklist.Filters
+	worklist.Order
 	GroupBy string `query:"group_by" enum:"status,priority,assignee,cycle,none" default:"status"`
-	Sort    string `query:"sort" enum:"due_date,priority,created,updated,manual" default:"due_date"`
 }
 
 type neighborsBody struct {
@@ -150,17 +138,6 @@ func (s *Service) registerDetails(members huma.API) {
 	}, func(ctx context.Context, in *listLinksInput) (*workItemRefsOutput, error) {
 		body, err := s.listLinks(ctx, httpapi.CurrentActor(ctx), in)
 		return &workItemRefsOutput{Body: body}, err
-	})
-
-	huma.Register(members, huma.Operation{
-		OperationID: "search-work-items", Method: http.MethodGet, Path: "/work-items/search", Tags: tags,
-		Summary: "Find work items in all projects", Description: "In the projects that the signed-in user may see. One with exactly this code comes first, then the ones that changed last.",
-		Errors: []int{http.StatusUnprocessableEntity},
-	}, func(ctx context.Context, in *searchWorkItemsInput) (*foundWorkItemsOutput, error) {
-		out := &foundWorkItemsOutput{}
-		var err error
-		out.Body.Items, err = s.searchWorkItems(ctx, httpapi.CurrentActor(ctx), in)
-		return out, err
 	})
 
 	huma.Register(members, huma.Operation{
@@ -219,8 +196,8 @@ func (s *Service) workItemDetails(ctx context.Context, actor authz.Actor, ref st
 	return body, err
 }
 
-func toRef(row store.ListLinkedWorkItemsRow) workItemRefBody {
-	return workItemRefBody{
+func toRef(row store.ListLinkedWorkItemsRow) WorkItemRefBody {
+	return WorkItemRefBody{
 		ID: row.ID, Code: code(row.Identifier, row.Number), Title: row.Title, StatusName: row.StatusName, StatusColor: row.StatusColor, StatusCategory: row.StatusCategory,
 	}
 }
@@ -258,7 +235,7 @@ func (s *Service) listLinks(ctx context.Context, actor authz.Actor, in *listLink
 			rows = rows[:in.Limit]
 			body.NextCursor = httpapi.EncodeCursor(rows[in.Limit-1].ID)
 		}
-		body.Items = make([]workItemRefBody, len(rows))
+		body.Items = make([]WorkItemRefBody, len(rows))
 		for n, row := range rows {
 			body.Items[n] = toRef(row)
 		}
@@ -267,31 +244,12 @@ func (s *Service) listLinks(ctx context.Context, actor authz.Actor, in *listLink
 	return body, err
 }
 
-func (s *Service) searchWorkItems(ctx context.Context, actor authz.Actor, in *searchWorkItemsInput) (found []workItemRefBody, err error) {
-	scope := authz.Scope(actor, authz.ProjectView)
-	var project *uuid.UUID
-	if id, err := uuid.Parse(in.Project); err == nil {
-		project = &id
-	}
-	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		rows, err := store.New(tx).SearchWorkItems(ctx, store.SearchWorkItemsParams{
-			WorkspaceID: actor.WorkspaceID, AllProjects: scope.All, Projects: filled(scope.Projects), Search: in.Search, OnlyProject: project, MaxRows: int32(in.Limit),
-		})
-		found = make([]workItemRefBody, len(rows))
-		for n, row := range rows {
-			found[n] = toRef(store.ListLinkedWorkItemsRow(row))
-		}
-		return err
-	})
-	return found, err
-}
-
 func (s *Service) neighbors(ctx context.Context, actor authz.Actor, in *neighborsInput) (body neighborsBody, err error) {
 	params := store.PlaceWorkItemParams{
-		WorkspaceID: actor.WorkspaceID, GroupBy: in.GroupBy, Sort: in.Sort, Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
-		Title: in.Title, Completed: in.Completed,
+		WorkspaceID: actor.WorkspaceID, GroupBy: in.GroupBy, Sort: in.Sort, Descending: in.Descending(), Due: filled(in.Due), Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
+		Title: in.Title, Completed: !in.Completed.Not,
 	}
-	if params.Assignees, params.Unassigned, err = in.assignees(); err != nil {
+	if err := checkFilters(&in.Filters); err != nil {
 		return body, err
 	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
@@ -304,16 +262,12 @@ func (s *Service) neighbors(ctx context.Context, actor authz.Actor, in *neighbor
 			return httpapi.NotFound() // no list has it
 		}
 		params.ProjectID, params.WorkItemID = item.ProjectID, item.ID
-		cycles, err := in.cycles(ctx, q, actor.WorkspaceID, item.ProjectID)
+		f, err := findFilters(ctx, q, actor, item.ProjectID, &in.Filters)
 		if err != nil {
 			return err
 		}
-		params.Cycles, params.NoCycle, params.OnlyIds = cycles.ids, cycles.none, cycles.only
-		calendar, err := q.GetCalendar(ctx, actor.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		params.Today = calendar.Today
+		params.Assignees, params.Unassigned, params.Cycles, params.NoCycle, params.OnlyIds = f.people, f.nobody, f.cycles, f.noCycle, f.only
+		params.Today, params.WeekStart = f.calendar.Today, f.calendar.WeekStart
 		row, err := q.PlaceWorkItem(ctx, params)
 		if err != nil {
 			return err
@@ -357,6 +311,8 @@ type fieldChangeBody struct {
 	Field string   `json:"field" enum:"title,status,priority,assignee,labels,due_date,estimate,parent,cycle"`
 	From  []string `json:"from" nullable:"false" doc:"The value before, with the names from then. Empty for none, several for labels."`
 	To    []string `json:"to" nullable:"false" doc:"The value after."`
+	// People may have the same name.
+	ToUserID *uuid.UUID `json:"to_user_id,omitempty" doc:"Only for assignee: the ID of the person in to. Missing for none."`
 }
 
 type namedWorkItemBody struct {
@@ -372,6 +328,7 @@ type activityBody struct {
 	Actor    *personBody          `json:"actor,omitempty" doc:"Missing when the account is gone, or when the system did it."`
 	Imported bool                 `json:"imported,omitempty" doc:"Whether an import did it."`
 	Comment  *activityCommentBody `json:"comment,omitempty" doc:"Only for the type comment."`
+	Cause    string               `json:"cause,omitempty" example:"cycle.completed" doc:"The type of the event that led to this one, if one did: with cycle.completed, somebody completed the cycle that the work item was in."`
 	Changes  []fieldChangeBody    `json:"changes,omitempty" nullable:"false" doc:"Only for work_item.updated."`
 	WorkItem *namedWorkItemBody   `json:"work_item,omitempty" doc:"The sub-task or the linked work item that it is about."`
 	FileName string               `json:"file_name,omitempty" doc:"Only for attachment.added and attachment.removed: what the file is or was called."`
@@ -437,8 +394,34 @@ type storedChange struct {
 	NewName json.RawMessage `json:"new_name"`
 }
 
-// describe turns rows into what people read.
+// describe turns the rows of one work item into what people read.
 func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item store.FindWorkItemRow, rows []store.ListActivityRow) ([]activityBody, error) {
+	entries, mentions, err := explain(ctx, q, actor, rows)
+	if err != nil {
+		return nil, err
+	}
+	var comments []uuid.UUID
+	for _, row := range rows {
+		if row.Type == "comment" {
+			comments = append(comments, row.ID)
+		}
+	}
+	files, err := listCommentFiles(ctx, q, actor, item, comments)
+	if err != nil {
+		return nil, err
+	}
+	for n, row := range rows {
+		if row.Type == "comment" {
+			entries[n].Comment = toActivityComment(actor, item, row, entries[n].Actor, filled(mentions[row.ID]))
+			entries[n].Comment.Attachments = filled(files[row.ID])
+		}
+	}
+	return entries, nil
+}
+
+// explain turns rows into what people read, apart from the comments: of these it returns whom
+// they mention.
+func explain(ctx context.Context, q *store.Queries, actor authz.Actor, rows []store.ListActivityRow) ([]activityBody, map[uuid.UUID][]personBody, error) {
 	changes := make([]map[string]storedChange, len(rows))
 	var comments, named, items []uuid.UUID
 	for n, row := range rows {
@@ -447,7 +430,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 			continue
 		}
 		if err := json.Unmarshal(row.Changes, &changes[n]); err != nil {
-			return nil, fmt.Errorf("read the changes of event %s: %w", row.ID, err)
+			return nil, nil, fmt.Errorf("read the changes of event %s: %w", row.ID, err)
 		}
 		for field, change := range changes[n] {
 			switch field {
@@ -461,18 +444,14 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 	mentions := map[uuid.UUID][]personBody{}
 	people, err := q.ListCommentMentions(ctx, store.ListCommentMentionsParams{WorkspaceID: actor.WorkspaceID, CommentIds: filled(comments)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, person := range people {
 		mentions[person.CommentID] = append(mentions[person.CommentID], personBody{UserID: person.UserID, Name: person.Name})
 	}
-	files, err := listCommentFiles(ctx, q, actor, item, comments)
-	if err != nil {
-		return nil, err
-	}
 	found, err := q.ListNames(ctx, store.ListNamesParams{WorkspaceID: actor.WorkspaceID, Ids: filled(named)})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	names := make(map[uuid.UUID]string, len(found))
 	for _, row := range found {
@@ -480,19 +459,18 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 	}
 	refs, err := listRefs(ctx, q, actor, items)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	entries := make([]activityBody, len(rows))
 	for n, row := range rows {
-		entry := activityBody{ID: row.ID, Type: row.Type, At: row.CreatedAt.UTC(), Imported: row.Imported}
+		entry := activityBody{ID: row.ID, Type: row.Type, At: row.CreatedAt.UTC(), Imported: row.Imported, Cause: row.Cause}
 		if row.ActorID != nil {
 			entry.Actor = &personBody{UserID: *row.ActorID, Name: row.ActorName}
 		}
 		switch row.Type {
 		case "comment":
-			entry.Comment = toActivityComment(actor, item, row, entry.Actor, filled(mentions[row.ID]))
-			entry.Comment.Attachments = filled(files[row.ID])
+			// Whoever needs the text adds it.
 		case string(event.WorkItemUpdated):
 			entry.Changes = fieldChanges(changes[n], names, refs)
 		case string(event.AttachmentAdded), string(event.AttachmentRemoved):
@@ -510,7 +488,7 @@ func describe(ctx context.Context, q *store.Queries, actor authz.Actor, item sto
 		}
 		entries[n] = entry
 	}
-	return entries, nil
+	return entries, mentions, nil
 }
 
 func toActivityComment(actor authz.Actor, item store.FindWorkItemRow, row store.ListActivityRow, author *personBody, mentions []personBody) *activityCommentBody {
@@ -615,7 +593,11 @@ func fieldChanges(changes map[string]storedChange, names map[uuid.UUID]string, r
 			list = append(list, fieldChangeBody{Field: "parent", From: parent(change.Old, change.OldName), To: parent(change.New, change.NewName)})
 		case "assignee_id":
 			before := append(texts(changes["assignee_text"].Old), called(changes["assignee_id"].Old, changes["assignee_id"].OldName)...)
-			list = append(list, fieldChangeBody{Field: "assignee", From: before, To: called(changes["assignee_id"].New, changes["assignee_id"].NewName)})
+			assigned := fieldChangeBody{Field: "assignee", From: before, To: called(changes["assignee_id"].New, changes["assignee_id"].NewName)}
+			for _, id := range ids(changes["assignee_id"].New) {
+				assigned.ToUserID = &id
+			}
+			list = append(list, assigned)
 		}
 	}
 	return list

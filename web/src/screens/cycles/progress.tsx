@@ -65,7 +65,7 @@ export function Progress({ place, progress }: { place: Place; progress: CyclePro
           <div aria-hidden className="flex h-2 gap-[3px] overflow-hidden rounded-full">
             {parts.map(({ name, color, count: value }) => value > 0 && <span key={name} className={`min-w-1 basis-0 ${color}`} style={{ flexGrow: value }} />)}
           </div>
-          <Burndown burndown={burndown} today={today} />
+          <Burndown burndown={burndown} today={cycle.state === "completed" ? undefined : today} />
         </div>
         <div className="flex shrink-0 flex-col border-border @[760px]:w-[300px] @[760px]:border-l @[760px]:pl-7">
           <Assignees assignees={assignees} />
@@ -132,28 +132,38 @@ function Assignees({ assignees }: Pick<CycleProgress, "assignees">) {
 }
 
 function ScopeChanges({ place: { slug, project }, progress: { cycle, scope_changes: changes } }: { place: Place; progress: CycleProgress }) {
-  const change = (scope: string, icon: IconSvgElement, color: string, text: string) => (
-    <li key={scope}>
-      <Link
-        to="/$slug/projects/$project/work-items"
-        params={{ slug, project: project.identifier }}
-        search={{ cycle: cycle.id, scope }}
-        className="flex min-h-7 items-center gap-2 rounded-[2px] text-[13px] text-muted-foreground hover:text-foreground hover:underline"
-      >
+  const { added, carried_over: carriedOver, leftovers } = changes;
+  const lineClass = "flex min-h-7 items-center gap-2 rounded-[2px] text-[13px] text-muted-foreground";
+  const change = (scope: string, icon: IconSvgElement, color: string, text: string) => {
+    const line = (
+      <>
         <Icon icon={icon} size={14} className={color} />
         <span className="min-w-0 break-words">{text}</span>
-      </Link>
-    </li>
-  );
+      </>
+    );
+    return (
+      <li key={scope}>
+        {cycle.state === "completed" ? (
+          // Its numbers are from then. The list has what is in it now.
+          <span className={lineClass}>{line}</span>
+        ) : (
+          <Link to="/$slug/projects/$project/work-items" params={{ slug, project: project.identifier }} search={{ cycle: cycle.id, scope }} className={`${lineClass} hover:text-foreground hover:underline`}>
+            {line}
+          </Link>
+        )}
+      </li>
+    );
+  };
   return (
     <section aria-label="Scope changes" className="flex flex-col gap-1.5">
       <h3 className={headingClass}>Scope changes</h3>
-      {changes.added === 0 && changes.carried_over.length === 0 ? (
+      {added === 0 && carriedOver.length === 0 && !leftovers?.count ? (
         <p className="flex min-h-7 items-center text-[13px] text-muted-foreground">Nothing was added after the start.</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
-          {changes.added > 0 && change(addedLater, Add01Icon, "text-success", `${count(changes.added, "item")} added after start`)}
-          {changes.carried_over.map(({ from, count: n }) => change(from.id, RefreshIcon, "text-warning", `${count(n, "item")} carried over from ${from.name}`))}
+          {added > 0 && change(addedLater, Add01Icon, "text-success", `${count(added, "item")} added after start`)}
+          {carriedOver.map(({ from, count: n }) => change(from.id, RefreshIcon, "text-warning", `${count(n, "item")} carried over from ${from.name}`))}
+          {leftovers && leftovers.count > 0 && change("leftovers", RefreshIcon, "text-warning", `${count(leftovers.count, "item")} ${leftovers.moved_to ? `went to ${leftovers.moved_to.name}` : "taken out of cycles"}`)}
         </ul>
       )}
     </section>

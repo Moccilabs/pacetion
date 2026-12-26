@@ -31,6 +31,9 @@ export const canManageProject = (project: Project) => project.permissions.includ
 /** Everyone who sees a project may plan its cycles, except guests. */
 export const canPlanCycles = (project: Project) => project.permissions.includes("cycle.manage");
 
+/** Everyone who sees a project may save views for themselves, and everyone but guests for the others too. */
+export const canShareViews = (project: Project) => project.permissions.includes("view.share");
+
 /** The roles the signed-in user may give, change and take away. */
 export function manageableRoles(workspace: Workspace): Role[] {
   if (!can(workspace, "member.manage")) return [];

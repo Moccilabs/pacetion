@@ -41,9 +41,10 @@ type Projects interface {
 
 // Involvement is what this module needs to know about the people of a work item.
 type Involvement interface {
-	// Involved returns everyone who created a work item, has it, or has commented on it. ok is
-	// false when there is no such work item.
-	Involved(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID) (people []uuid.UUID, ok bool, err error)
+	// Involved returns everyone who created a work item, has it, or has commented on it, and since
+	// when. It also returns these former assignees, who may have nothing to do with it any more.
+	// ok is false when there is no such work item.
+	Involved(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID, former ...uuid.UUID) (since map[uuid.UUID]time.Time, ok bool, err error)
 }
 
 // Why somebody is notified, which is also the kind that they can turn off (see kinds). Nobody hears
@@ -54,6 +55,7 @@ const (
 	comment    = "comment"
 	status     = "status"
 	dueDate    = "due_date" // a reminder, which no event causes
+	cycleEnds  = "cycle"    // the same about a cycle
 )
 
 const (
@@ -69,8 +71,12 @@ const statusPause = 5 * time.Minute
 // event again, and events in any order.
 func Consumer(members Members, projects Projects, items Involvement, sendsEmail bool) event.Consumer {
 	c := consumer{teller{members, projects, sendsEmail}, items}
-	return event.Consumer{Name: "notify.inbox", Wants: wants, Handle: c.handle}
+	return event.Consumer{Name: "notify.inbox", Wants: wants, Only: only, Handle: c.handle}
 }
+
+// only are the changes of a work item that somebody may hear of. What else changes, such as the
+// cycle of everything that is left when one is completed, costs nothing here.
+var only = map[event.Type][]string{event.WorkItemUpdated: {"assignee_id", "status_id"}}
 
 // wants leaves out imports: nobody wants to hear of every row. Who follows their work items is found
 // out when something happens to them later.
@@ -91,6 +97,7 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 	reasons := map[uuid.UUID][]string{} // of people who are meant themselves
 	news := ""                          // the reason of those who only follow
 	following := []uuid.UUID{e.ActorID}
+	var former []uuid.UUID
 	switch e.Type {
 	case event.WorkItemCreated, event.WorkItemUpdated:
 		assignee, assigned := e.Changes["assignee_id"]
@@ -104,7 +111,7 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 			return nil
 		}
 		// Changing a work item is no reason to follow it. Having had it is one.
-		following = slices.Concat(ids(assignee.Old), ids(assignee.New))
+		former, following = ids(assignee.Old), ids(assignee.New)
 	case event.CommentCreated, event.CommentUpdated:
 		mentioned := e.Changes["mentioned_ids"]
 		before := ids(mentioned.Old)
@@ -120,13 +127,23 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		return nil
 	}
 
-	involved, ok, err := c.items.Involved(ctx, tx, e.WorkspaceID, e.SubjectID)
+	since, ok, err := c.items.Involved(ctx, tx, e.WorkspaceID, e.SubjectID, former...)
 	if err != nil || !ok {
 		return err
 	}
+	for _, id := range following {
+		// Meanwhile somebody else may have the work item, or the comment is deleted.
+		if _, ok := since[id]; !ok && id != uuid.Nil {
+			since[id] = e.CreatedAt
+		}
+	}
+	// The row may come long after somebody began to follow, and numbers count from that day.
+	follow := store.FollowItemParams{WorkspaceID: e.WorkspaceID, WorkItemID: e.SubjectID}
+	for id, at := range since {
+		follow.UserIds, follow.Since = append(follow.UserIds, id), append(follow.Since, at)
+	}
 	q := store.New(tx)
-	following = slices.DeleteFunc(append(following, involved...), func(id uuid.UUID) bool { return id == uuid.Nil })
-	if err := q.FollowItem(ctx, store.FollowItemParams{WorkspaceID: e.WorkspaceID, WorkItemID: e.SubjectID, UserIds: following}); err != nil {
+	if err := q.FollowItem(ctx, follow); err != nil {
 		return err
 	}
 	if news != "" {
@@ -139,7 +156,7 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		}
 	}
 	delete(reasons, e.ActorID)
-	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: e.SubjectID, EventID: e.ID}
+	about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, WorkItemID: &e.SubjectID, EventID: e.ID}
 	if e.ActorID != uuid.Nil {
 		about.ActorID = &e.ActorID
 	}
@@ -151,7 +168,9 @@ func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 
 // notice is what one notification is about.
 type notice struct {
-	WorkspaceID, ProjectID, WorkItemID uuid.UUID
+	WorkspaceID, ProjectID uuid.UUID
+	// One of them: only the reminder that a cycle ends is about no work item.
+	WorkItemID, CycleID *uuid.UUID
 	// EventID is the event, or stands for something that nobody did. Nobody hears of it twice.
 	EventID            uuid.UUID
 	ActorID, CommentID *uuid.UUID
@@ -230,7 +249,7 @@ func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, 
 	}
 	// One that also says something else, in the other channel, stands for its own event only.
 	if reason == status && (emailReason == nil || *emailReason == status) {
-		rows, err := q.LockStatusNotifications(ctx, store.LockStatusNotificationsParams{WorkspaceID: about.WorkspaceID, WorkItemID: about.WorkItemID, UserID: userID, ActorID: about.ActorID})
+		rows, err := q.LockStatusNotifications(ctx, store.LockStatusNotificationsParams{WorkspaceID: about.WorkspaceID, WorkItemID: *about.WorkItemID, UserID: userID, ActorID: about.ActorID})
 		if err != nil {
 			return false, err
 		}
@@ -255,7 +274,7 @@ func add(ctx context.Context, q *store.Queries, about notice, userID uuid.UUID, 
 		return false, err
 	}
 	added, err := q.CreateNotification(ctx, store.CreateNotificationParams{
-		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CommentID: about.CommentID, ActorID: about.ActorID,
+		ID: id, WorkspaceID: about.WorkspaceID, UserID: userID, ProjectID: about.ProjectID, WorkItemID: about.WorkItemID, CycleID: about.CycleID, CommentID: about.CommentID, ActorID: about.ActorID,
 		Reason: reason, EventID: about.EventID, DueDate: about.DueDate, InApp: wanted.InApp != "", EmailReason: emailReason,
 	})
 	return added > 0, err

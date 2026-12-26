@@ -48,6 +48,7 @@
   --glow: light-dark(#c7d2fee6, #6366f140);
   --hover-overlay: light-dark(#ffffff1a, #0000001f);
   --overlay: light-dark(#0000004d, #000000a6);
+  --palette-overlay: light-dark(#09090b66, #000000a6);
 }
 
 /* The same in light and dark. */
@@ -86,6 +87,7 @@
   --shadow-menu: 0 4px 12px #0000001a;
   --shadow-card: 0 12px 32px #0000000f, 0 1px 2px #0000000d;
   --shadow-toast: 0 10px 30px #0000001f;
+  --shadow-palette: 0 24px 60px #00000040, 0 4px 12px #00000014;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-dropdown-open: 250ms;
   --motion-modal-open: 250ms;
@@ -131,6 +133,7 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-overlay: var(--overlay);
+  --color-palette-overlay: var(--palette-overlay);
   --color-preview-light: var(--preview-light);
   --color-preview-light-line: var(--preview-light-line);
   --color-preview-dark: var(--preview-dark);
@@ -149,6 +152,7 @@
   --shadow-menu: var(--shadow-menu);
   --shadow-card: var(--shadow-card);
   --shadow-toast: var(--shadow-toast);
+  --shadow-palette: var(--shadow-palette);
 }
 
 @layer base {
@@ -264,6 +268,19 @@
 @utility bg-dots {
   background-image: radial-gradient(circle, var(--border) 1px, transparent 1.2px);
   background-size: 8px 8px;
+}
+
+/* What is left of a bar. */
+@utility bg-hatch {
+  background-image: repeating-linear-gradient(-45deg, var(--border) 0 1px, transparent 1px 6px);
+}
+
+@utility bg-ticks {
+  background-image: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 4px);
+}
+
+@utility bg-cycle {
+  background-image: linear-gradient(90deg, var(--tile-pink-from), var(--tile-violet-to), var(--tile-indigo-from));
 }
 
 @utility text-fade {

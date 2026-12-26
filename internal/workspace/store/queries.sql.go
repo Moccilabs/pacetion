@@ -129,9 +129,9 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 }
 
 const createWorkspace = `-- name: CreateWorkspace :one
-INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
+INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone, is_demo)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo
 `
 
 type CreateWorkspaceParams struct {
@@ -141,6 +141,7 @@ type CreateWorkspaceParams struct {
 	TeamSize *string
 	UseCases []string
 	Timezone string
+	IsDemo   bool
 }
 
 func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams) (Workspace, error) {
@@ -151,6 +152,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		arg.TeamSize,
 		arg.UseCases,
 		arg.Timezone,
+		arg.IsDemo,
 	)
 	var i Workspace
 	err := row.Scan(
@@ -167,6 +169,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }
@@ -246,6 +249,16 @@ type DeleteMembershipParams struct {
 
 func (q *Queries) DeleteMembership(ctx context.Context, arg DeleteMembershipParams) error {
 	_, err := q.db.Exec(ctx, deleteMembership, arg.WorkspaceID, arg.UserID)
+	return err
+}
+
+const enterDemo = `-- name: EnterDemo :exec
+SELECT set_config('app.demo', 'on', true)
+`
+
+// The trigger on workspaces lets only a transaction that says so create or delete one of a demo.
+func (q *Queries) EnterDemo(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, enterDemo)
 	return err
 }
 
@@ -425,7 +438,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMember
 }
 
 const getMemberWorkspace = `-- name: GetMemberWorkspace :one
-SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, m.role
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, w.is_demo, m.role
 FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
 WHERE w.slug = $1 AND m.user_id = $2 AND w.archived_at IS NULL
 `
@@ -457,6 +470,7 @@ func (q *Queries) GetMemberWorkspace(ctx context.Context, arg GetMemberWorkspace
 		&i.Workspace.Version,
 		&i.Workspace.ArchivedAt,
 		&i.Workspace.LogoID,
+		&i.Workspace.IsDemo,
 		&i.Role,
 	)
 	return i, err
@@ -492,7 +506,7 @@ func (q *Queries) GetToday(ctx context.Context, id uuid.UUID) (pgtype.Date, erro
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id FROM workspaces WHERE id = $1 AND archived_at IS NULL
+SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo FROM workspaces WHERE id = $1 AND archived_at IS NULL
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, error) {
@@ -512,6 +526,7 @@ func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, er
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }
@@ -664,7 +679,7 @@ func (q *Queries) ListMemberIDs(ctx context.Context, arg ListMemberIDsParams) ([
 }
 
 const listMemberWorkspaces = `-- name: ListMemberWorkspaces :many
-SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, m.role, m.id AS membership_id
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, w.is_demo, m.role, m.id AS membership_id
 FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
 WHERE m.user_id = $1 AND m.id > $2::uuid AND w.archived_at IS NULL
 ORDER BY m.id
@@ -706,6 +721,7 @@ func (q *Queries) ListMemberWorkspaces(ctx context.Context, arg ListMemberWorksp
 			&i.Workspace.Version,
 			&i.Workspace.ArchivedAt,
 			&i.Workspace.LogoID,
+			&i.Workspace.IsDemo,
 			&i.Role,
 			&i.MembershipID,
 		); err != nil {
@@ -860,6 +876,18 @@ func (q *Queries) LockWorkspace(ctx context.Context, id uuid.UUID) (uuid.UUID, e
 	return id_2, err
 }
 
+const purgeDemo = `-- name: PurgeDemo :execrows
+DELETE FROM workspaces WHERE id = $1 AND is_demo
+`
+
+func (q *Queries) PurgeDemo(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeDemo, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeWorkspace = `-- name: PurgeWorkspace :execrows
 DELETE FROM workspaces WHERE id = $1 AND archived_at <= now() - $2::interval
 `
@@ -918,7 +946,7 @@ func (q *Queries) SetJoinLink(ctx context.Context, arg SetJoinLinkParams) (time.
 }
 
 const setLogo = `-- name: SetLogo :one
-UPDATE workspaces SET logo_id = $1, version = version + 1, updated_at = now() WHERE id = $2 RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
+UPDATE workspaces SET logo_id = $1, version = version + 1, updated_at = now() WHERE id = $2 RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo
 `
 
 type SetLogoParams struct {
@@ -943,6 +971,7 @@ func (q *Queries) SetLogo(ctx context.Context, arg SetLogoParams) (Workspace, er
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }
@@ -1014,7 +1043,7 @@ const updateWorkspace = `-- name: UpdateWorkspace :one
 UPDATE workspaces SET name = $1, slug = $2, description = $3, timezone = $4,
     week_start = $5, version = version + 1, updated_at = now()
 WHERE id = $6
-RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo
 `
 
 type UpdateWorkspaceParams struct {
@@ -1050,6 +1079,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }

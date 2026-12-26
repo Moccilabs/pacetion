@@ -2,6 +2,7 @@ import type { ArchivedItem, Label, Project, ProjectItem, ProjectMember, ProjectO
 import { answerCycles, type FakeCycle } from "./cycles";
 import { answerPages, type FakePage } from "./pages";
 import { type Answer, problem } from "./server";
+import { answerViews, type FakeView } from "./views";
 import { answerWorkItemPage, type Page } from "./work-item-page";
 import { answerWorkItems, type FakeWorkItem } from "./work-items";
 
@@ -23,7 +24,7 @@ export const project = (identifier: string, name: string, change: Partial<FakePr
   identifier,
   description: "",
   visibility: "workspace",
-  permissions: ["project.view", "project.manage", "cycle.manage", "page.create", "page.edit"],
+  permissions: ["project.view", "project.manage", "cycle.manage", "view.share", "page.create", "page.edit"],
   version: 1,
   created_at: "2026-12-25T00:00:00Z",
   statuses: [
@@ -50,7 +51,7 @@ export const label = (group: Label["group"], name: string, change: Partial<Label
   ...change,
 });
 
-export type State = { pages: Record<string, Page>; written: FakePage[]; workItems: FakeWorkItem[]; cycles: FakeCycle[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
+export type State = { pages: Record<string, Page>; written: FakePage[]; workItems: FakeWorkItem[]; cycles: FakeCycle[]; views: FakeView[]; user: User | null; projects: FakeProject[]; labels: Label[]; members: { user_id: string; name: string; email: string; role: ProjectMember["role"] }[] };
 type Change = Record<string, unknown> & { version: number };
 
 export const conflict = () => problem(409, "version_conflict", "Someone else changed it in the meantime.");
@@ -75,6 +76,7 @@ export function answerProjects(state: State, operation: string, url: URL, body: 
   if (!found || (found.archived && part !== "restore")) return notFound();
   if (part === "work-items" || part === "work-item-groups" || part === "people") return answerWorkItems(state, method!, part, found, url, body);
   if (part === "cycles") return answerCycles(state, method!, found, id, more, url, body);
+  if (part === "views") return answerViews(state, method!, found, id, body);
   const lead = (userId: unknown) => state.members.find((m) => m.user_id === userId);
 
   switch (`${method} ${part ?? ""}`) {

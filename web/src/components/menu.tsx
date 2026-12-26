@@ -14,10 +14,20 @@ export function place(panel: HTMLElement, button: HTMLElement, align: "left" | "
   panel.style.bottom = below ? "auto" : `${window.innerHeight - top + 4}px`;
 }
 
-type MenuProps = { label: string; trigger: ReactNode; triggerClassName: string; disabled?: boolean; children: ReactNode };
+type MenuProps = {
+  label: string;
+  trigger: ReactNode;
+  triggerClassName: string;
+  disabled?: boolean;
+  /** Which edge of the button it lines up with, or of the element with `data-menu-anchor` that the button is in. */
+  align?: "left" | "right";
+  /** In pixels. Without it, it is as wide as its longest action. */
+  width?: number;
+  children: ReactNode;
+};
 
 /** A button that opens a list of actions. The browser closes it on Escape and on a click elsewhere. */
-export function Menu({ label, trigger, triggerClassName, disabled, children }: MenuProps) {
+export function Menu({ label, trigger, triggerClassName, disabled, align = "right", width, children }: MenuProps) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -30,7 +40,8 @@ export function Menu({ label, trigger, triggerClassName, disabled, children }: M
       <div
         id={id}
         popover="auto"
-        onBeforeToggle={(event) => event.newState === "open" && place(event.currentTarget, button.current!)}
+        style={{ width }}
+        onBeforeToggle={(event) => event.newState === "open" && place(event.currentTarget, button.current!.closest<HTMLElement>("[data-menu-anchor]") ?? button.current!, align, width)}
         onToggle={(event) => setOpen(event.newState === "open")}
         className="open:animate-menu inset-auto m-0 min-w-40 rounded-md border border-border bg-card p-1 text-foreground shadow-menu"
       >

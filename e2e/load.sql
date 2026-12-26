@@ -77,12 +77,21 @@ SELECT t.id, :'workspace', 'work_item', t.owner_id, b.blocks, b.blocks, t.body, 
 FROM texts t CROSS JOIN LATERAL (SELECT jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'type', 'paragraph', 'props', '{}'::jsonb,
     'content', jsonb_build_array(jsonb_build_object('type', 'text', 'text', t.body, 'styles', '{}'::jsonb)), 'children', '[]'::jsonb)) AS blocks) b;
 
-INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at)
+-- Every project has an active cycle with some of what is new in it.
+CREATE TEMP TABLE sprints ON COMMIT DROP AS SELECT gen_random_uuid() AS id, id AS project_id FROM plan;
+INSERT INTO cycles (id, workspace_id, project_id, name, starts_on, ends_on)
+SELECT id, :'workspace', project_id, 'Sprint 14', current_date - 7, current_date + 6 FROM sprints;
+
+INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assigned_at, cycle_id)
 SELECT i.id, :'workspace', i.project_id, i.number, trim(i.title), s.id, pg_temp.pick('{none,none,none,low,low,medium,medium,medium,high,urgent}'::text[], i.priority_chance),
     CASE WHEN i.person_chance < 0.8 THEN w.id END, CASE WHEN i.due_chance < 0.5 THEN (i.created_at + INTERVAL '90 days' * 2 * i.due_chance)::date END,
     CASE WHEN i.due_chance < 0.3 THEN 1 + (i.due_chance * 40)::int END, t.id, 'e' || lpad(i.number::text, 5, '0'), a.id, 1 + i.changes, i.created_at,
-    i.created_at + (now() - i.created_at) * power(i.status_chance, 2), CASE WHEN i.archived THEN now() - INTERVAL '80 days' * i.due_chance END
+    i.created_at + (now() - i.created_at) * power(i.status_chance, 2), CASE WHEN i.archived THEN now() - INTERVAL '80 days' * i.due_chance END,
+    -- Everybody got theirs some time after somebody wrote it down.
+    CASE WHEN i.person_chance < 0.8 THEN i.created_at + (now() - i.created_at) * power(i.due_chance, 3) END,
+    CASE WHEN i.created_at > now() - INTERVAL '40 days' AND i.number % 5 = 0 AND NOT i.archived THEN c.id END
 FROM items i
+JOIN sprints c ON c.project_id = i.project_id
 JOIN statuses s ON s.project_id = i.project_id AND i.status_chance >= s.low AND i.status_chance < s.high
 JOIN people w ON w.n = floor(i.person_chance / 0.8 * 45)::int % 45
 JOIN people a ON a.n = floor(i.author_chance * 45)::int
@@ -101,6 +110,16 @@ INSERT INTO work_item_comments (id, workspace_id, work_item_id, body, created_by
 SELECT uuidv7(at - now()), :'workspace', item_id, pg_temp.sentences(1 + (chance * 4)::int), (SELECT id FROM people WHERE n = floor(chance * 45)::int), at
 FROM (SELECT i.id AS item_id, i.created_at + (now() - i.created_at) * power(random(), 2) AS at, random() AS chance FROM items i CROSS JOIN LATERAL generate_series(1, i.comments)) c
 ORDER BY at;
+INSERT INTO work_item_comment_mentions (workspace_id, comment_id, user_id)
+SELECT :'workspace', c.id, p.id FROM work_item_comments c JOIN people p ON p.n = get_byte(uuid_send(c.id), 14) % 45 WHERE get_byte(uuid_send(c.id), 15) < 13;
+-- Since the inbox exists, following stands in the table. Everything older has no row.
+INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state, created_at)
+SELECT :'workspace', f.id, f.user_id, CASE WHEN random() < 0.05 THEN 'muted' ELSE 'followed' END, min(f.at) FROM (
+    SELECT w.id, w.created_by AS user_id, w.created_at AS at FROM work_items w
+    UNION ALL SELECT w.id, w.assignee_id, w.assigned_at FROM work_items w WHERE w.assignee_id IS NOT NULL
+    UNION ALL SELECT c.work_item_id, c.created_by, c.created_at FROM work_item_comments c) f
+WHERE f.at > now() - INTERVAL '180 days'
+GROUP BY f.id, f.user_id;
 INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, created_at)
 SELECT uuidv7(at - now()), :'workspace', e.project_id, e.type, (SELECT id FROM people WHERE n = floor(chance * 45)::int), 'work_item', e.subject_id, e.version, e.changes, at
 FROM (

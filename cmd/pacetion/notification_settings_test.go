@@ -121,7 +121,7 @@ func (c *client) choose(change object) {
 	c.patch(notificationSettings, change).want(c.t, http.StatusOK, "")
 }
 
-const defaultChoice = "email mention:ae assignment:ae status:a comment:a due_date:ae"
+const defaultChoice = "email mention:ae assignment:ae status:a comment:a due_date:ae cycle:ae"
 
 // E04-REQ-11
 func TestNotificationSettings(t *testing.T) {
@@ -135,7 +135,7 @@ func TestNotificationSettings(t *testing.T) {
 
 	// Mentions stay in the inbox, and a request with a mistake changes nothing.
 	tm.jon.patch(notificationSettings, object{"kinds": []object{{"kind": "status", "in_app": false}, {"kind": "mention", "in_app": false}}}).wantProblem(t, "body.kinds[1].in_app")
-	for _, body := range []object{{}, {"kinds": []object{}}, {"kinds": []object{{"kind": "status"}}}, choice("cycle", "in_app", false), choice("all", "in_app", false)} {
+	for _, body := range []object{{}, {"kinds": []object{}}, {"kinds": []object{{"kind": "status"}}}, choice("digest", "in_app", false), choice("all", "in_app", false)} {
 		tm.jon.patch(notificationSettings, body).want(t, http.StatusUnprocessableEntity, "validation_failed")
 	}
 	tm.jon.wantChosen(defaultChoice)
@@ -176,11 +176,11 @@ func TestNotificationSettings(t *testing.T) {
 		}
 		tm.jon.choose(choice(tc.off, "in_app", true))
 	}
-	tm.jon.wantChosen("email mention:ae assignment:a status:a comment:a due_date:ae")
+	tm.jon.wantChosen("email mention:ae assignment:a status:a comment:a due_date:ae cycle:ae")
 
 	// Email as a whole goes off, and the choices for each kind stay.
 	tm.jon.choose(object{"email_enabled": false})
-	tm.jon.wantChosen("mention:ae assignment:a status:a comment:a due_date:ae")
+	tm.jon.wantChosen("mention:ae assignment:a status:a comment:a due_date:ae cycle:ae")
 	tm.deliver(t)
 	mailer.take()
 	everything()
@@ -188,7 +188,7 @@ func TestNotificationSettings(t *testing.T) {
 	mailer.none(t)
 	made("assignment comment mention status")
 	tm.jon.choose(object{"email_enabled": true})
-	tm.jon.wantChosen("email mention:ae assignment:a status:a comment:a due_date:ae")
+	tm.jon.wantChosen("email mention:ae assignment:a status:a comment:a due_date:ae cycle:ae")
 
 	// The settings of the others, and those in another workspace, are their own.
 	tm.maya.wantChosen(defaultChoice)
@@ -210,7 +210,7 @@ func TestNotificationSettings(t *testing.T) {
 func TestNotificationSettingsWithoutSMTP(t *testing.T) {
 	t.Parallel()
 	tm := startInbox(t)
-	if body := tm.jon.wantChosen("mention:a assignment:a status:a comment:a due_date:a"); strings.Contains(fmt.Sprint(body), "email") {
+	if body := tm.jon.wantChosen("mention:a assignment:a status:a comment:a due_date:a cycle:a"); strings.Contains(fmt.Sprint(body), "email") {
 		t.Errorf("the settings mention email: %v", body)
 	}
 	tm.jon.patch(notificationSettings, object{"email_enabled": true}).wantProblem(t, "body.email_enabled")
@@ -630,7 +630,7 @@ func TestUnsubscribe(t *testing.T) {
 	if done := anyone.post("/api/v1/unsubscribe", object{"token": token}).want(t, http.StatusOK, "").body; done["stopped"] != true {
 		t.Errorf("stopped %v", done)
 	}
-	tm.jon.wantChosen("email mention:a assignment:ae status:a comment:a due_date:ae")
+	tm.jon.wantChosen("email mention:a assignment:ae status:a comment:a due_date:ae cycle:ae")
 	tm.maya.wantChosen(defaultChoice)
 	tm.maya.comment(item, at(jon)).want(t, http.StatusCreated, "")
 	tm.deliver(t)
@@ -646,7 +646,7 @@ func TestUnsubscribe(t *testing.T) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	anyone.send(req).want(t, http.StatusOK, "")
-	tm.jon.wantChosen("email mention:a assignment:a status:a comment:a due_date:ae")
+	tm.jon.wantChosen("email mention:a assignment:a status:a comment:a due_date:ae cycle:ae")
 
 	// With email off as a whole, there is still something to stop: it could come back on.
 	tm.jon.choose(object{"email_enabled": false, "kinds": []object{{"kind": "mention", "email": true}}})
@@ -657,7 +657,7 @@ func TestUnsubscribe(t *testing.T) {
 		t.Errorf("stopped %v", done)
 	}
 	tm.jon.choose(object{"email_enabled": true})
-	tm.jon.wantChosen("email mention:a assignment:a status:a comment:a due_date:ae")
+	tm.jon.wantChosen("email mention:a assignment:a status:a comment:a due_date:ae cycle:ae")
 
 	// It works for as long as there is something to stop, and says nothing to those who have left.
 	tm.exec(t, "UPDATE workspaces SET archived_at = now()")

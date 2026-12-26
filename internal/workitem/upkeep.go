@@ -84,6 +84,40 @@ func (u *Upkeep) ClearCycle(ctx context.Context, tx pgx.Tx, actor authz.Actor, p
 	return u.events.Publish(ctx, tx, events...)
 }
 
+// MoveUnfinished puts everything that is not completed in one cycle into another one, or out of
+// any if to is nil, because of an event. It returns how many work items these were, without
+// archived ones: those go along, so that they are not in a completed cycle when they come back.
+func (u *Upkeep) MoveUnfinished(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, from uuid.UUID, fromName string, to *uuid.UUID, toName string, cause event.Event) (moved int, err error) {
+	categories, err := u.projects.StatusCategories(ctx, tx, actor.WorkspaceID, projectID)
+	if err != nil {
+		return 0, err
+	}
+	done := []uuid.UUID{} // NULL would match nothing
+	for id, category := range categories {
+		if category == "done" {
+			done = append(done, id)
+		}
+	}
+	rows, err := store.New(tx).MoveUnfinished(ctx, store.MoveUnfinishedParams{
+		WorkspaceID: actor.WorkspaceID, ProjectID: projectID, FromCycle: from, ToCycle: to, Done: done,
+	})
+	if err != nil {
+		return 0, err
+	}
+	change := event.Change{Old: from, New: to, OldName: fromName}
+	if to != nil {
+		change.NewName = toName
+	}
+	events := make([]event.Event, len(rows))
+	for n, row := range rows {
+		events[n] = changed(actor, projectID, row.ID, event.WorkItemUpdated, row.Version, map[string]event.Change{"cycle_id": change}).CausedBy(cause)
+		if !row.Archived {
+			moved++
+		}
+	}
+	return moved, u.events.Publish(ctx, tx, events...)
+}
+
 // Assignees returns everyone who has a work item of the project.
 func (*Upkeep) Assignees(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) ([]uuid.UUID, error) {
 	return store.New(tx).ListAssignees(ctx, store.ListAssigneesParams{WorkspaceID: workspaceID, ProjectID: projectID})

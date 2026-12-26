@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -20,6 +21,9 @@ type Consumer struct {
 	// Wants says which types of events reach Handle, also of those that an import causes by the
 	// thousand. Every one that does costs a job. Without it, all of them do.
 	Wants func(t Type, imported bool) bool
+	// Only names, for a type of event, the fields that it matters for. One that changes none of them
+	// costs no job either.
+	Only map[Type][]string
 	// Handle runs inside the event's workspace. Its database changes and the job's
 	// completion commit together. Anything outside the database can run again after
 	// a failure, so it has to use the event ID to recognize repeats.
@@ -31,6 +35,7 @@ type dispatchArgs struct {
 	EventID     uuid.UUID `json:"event_id"`
 	Type        Type      `json:"type"`
 	Imported    bool      `json:"imported,omitempty"`
+	Fields      []string  `json:"fields,omitempty"` // of the changes, missing in jobs from before
 }
 
 func (dispatchArgs) Kind() string { return "event.dispatch" }
@@ -68,6 +73,9 @@ func (w *dispatchWorker) Work(ctx context.Context, job *river.Job[dispatchArgs])
 	var params []river.InsertManyParams
 	for _, c := range w.consumers {
 		if c.Wants != nil && !c.Wants(job.Args.Type, job.Args.Imported) {
+			continue
+		}
+		if only, ok := c.Only[job.Args.Type]; ok && len(job.Args.Fields) > 0 && !slices.ContainsFunc(job.Args.Fields, func(field string) bool { return slices.Contains(only, field) }) {
 			continue
 		}
 		params = append(params, river.InsertManyParams{

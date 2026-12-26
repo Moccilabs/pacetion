@@ -138,7 +138,7 @@ func report(out io.Writer, c config, samples []sample) error {
 const total = "total"
 
 // kinds are the reads that the report tells apart.
-var kinds = []string{"projects", "overview", "list", "board", "filters", "title search", "detail", "activity"}
+var kinds = []string{"home", "your work", "projects", "overview", "list", "board", "filters", "title search", "search", "detail", "activity"}
 
 // person is someone with a session who reads one page after the other.
 type person struct {
@@ -265,34 +265,57 @@ func (p *person) somewhere() project {
 	panic("unreachable")
 }
 
-// open reads what one page of the web app loads.
+// open reads what one page of the web app loads on a computer. A phone asks for a few numbers more.
 func (p *person) open(ctx context.Context) {
 	at := p.somewhere()
 	in := "/projects/" + at.ID
-	switch chance := p.random.IntN(100); {
+	// The sidebar of every page says how much is still open.
+	zone := "timezone=Asia/Jakarta"
+	open := "/your-work/groups?list=assigned&completed=false&" + zone
+	switch chance := p.random.IntN(120); {
+	case chance >= 110:
+		within := zone + "&within=" + pick(p, "last_7_days", "last_7_days", "last_30_days", "all_time")
+		p.together(ctx, "home", "/home?"+within, "/home/team?"+within, "/home/activity?show="+pick(p, "all", "all", "mentions", "comments")+"&limit=5", open)
+	case chance >= 100:
+		filter := "list=" + pick(p, "assigned", "assigned", "created", "subscribed") + pick(p, "&completed=false", "&completed=true&within=last_30_days") + "&" + zone
+		paths := []string{open}
+		if groups := "/your-work/groups?" + filter; groups != open {
+			paths = append(paths, groups)
+		}
+		for _, due := range []string{"overdue", "later", pick(p, "none", "this_week", "completed")} {
+			paths = append(paths, "/your-work?"+filter+"&limit=50&due="+due)
+		}
+		p.together(ctx, "your work", paths...)
 	case chance < 10:
-		p.read(ctx, "projects", "/projects?limit=100", nil)
+		p.together(ctx, "projects", "/projects?limit=100", open)
 	case chance < 20:
-		p.together(ctx, "overview", in+"/overview?timezone=Asia/Jakarta")
+		p.together(ctx, "overview", in+"/overview?"+zone, open)
 	case chance < 40:
-		p.list(ctx, "list", in, at.statuses[p.random.IntN(len(at.statuses))], "")
+		p.list(ctx, "list", in, at.statuses[p.random.IntN(len(at.statuses))], "", open)
 	case chance < 52:
-		paths := []string{in + "/work-item-groups?group_by=status"}
+		paths := []string{open, in + "/work-item-groups?group_by=status"}
 		for _, status := range at.statuses {
 			paths = append(paths, in+"/work-items?group_by=status&sort=manual&limit=30&group="+status)
 		}
 		p.together(ctx, "board", paths...)
 	case chance < 62:
 		filter := pick(p, "&priority=high,urgent", "&completed=false", "&assignee=none", "&priority=medium&completed=false")
-		p.list(ctx, "filters", in, at.statuses[p.random.IntN(len(at.statuses))], filter)
-	case chance < 72:
-		text := url.QueryEscape(pick(p, "broken", "slow list", "invoice", "Fix the", "avatar on phones", "dark theme", "nothing has this", at.Identifier+"-12"))
-		if p.random.IntN(2) == 0 {
-			p.read(ctx, "title search", "/work-items/search?limit=10&search="+text, nil)
-			return
+		p.list(ctx, "filters", in, at.statuses[p.random.IntN(len(at.statuses))], filter, open)
+	case chance < 67:
+		text := url.QueryEscape(pick(p, "broken", "slow list", "invoice", "Fix the", "avatar on phones", "dark theme", "nothing has this"))
+		p.list(ctx, "title search", in, at.statuses[p.random.IntN(len(at.statuses))], "&title="+text, open)
+	case chance < 77:
+		// Somebody searches on a page that is open already. The palette asks while someone types: words that are in many work items, in titles,
+		// descriptions and comments or spread over them, a code, and what nobody has written.
+		text := pick(p, "broken", "Fix the", "avatar phones", "invoice migration", "contrast dark theme", "header laptop", "the error only shows up with more than one tab",
+			"customers", "nothing has this", at.Identifier+"-12", "2026")
+		for _, typed := range []string{text[:len(text)/2+1], text} {
+			p.read(ctx, "search", "/work-items/search?limit=20&search="+url.QueryEscape(typed), nil)
 		}
-		p.list(ctx, "title search", in, at.statuses[p.random.IntN(len(at.statuses))], "&title="+text)
 	default:
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		wg.Go(func() { p.read(ctx, "detail", open, nil) })
 		// The archived ones have the highest numbers, so all of these are there.
 		var found struct {
 			Item struct{ ID string } `json:"work_item"`
@@ -302,19 +325,17 @@ func (p *person) open(ctx context.Context) {
 			return // a failure, which is counted
 		}
 		item := "/work-items/" + found.Item.ID
-		var wg sync.WaitGroup
 		wg.Go(func() {
 			p.together(ctx, "detail", "/documents/work_item/"+found.Item.ID, item+"/links?limit=100",
 				item+"/neighbors?group_by=status&sort=due_date", in+"/work-items?sort=created&limit=100&parent="+found.Item.ID)
 		})
 		wg.Go(func() { p.read(ctx, "activity", item+"/activity?show=all&limit=30", nil) })
-		wg.Wait()
 	}
 }
 
-// list reads the groups of a list and the first rows of one of them.
-func (p *person) list(ctx context.Context, kind, in, status, filter string) {
-	p.together(ctx, kind, in+"/work-item-groups?group_by=status"+filter, in+"/work-items?group_by=status&sort=due_date&limit=50&group="+status+filter)
+// list reads the groups of a list, the first rows of one of them, and what the sidebar needs.
+func (p *person) list(ctx context.Context, kind, in, status, filter, open string) {
+	p.together(ctx, kind, open, in+"/work-item-groups?group_by=status"+filter, in+"/work-items?group_by=status&sort=due_date&limit=50&group="+status+filter)
 }
 
 func pick(p *person, texts ...string) string { return texts[p.random.IntN(len(texts))] }

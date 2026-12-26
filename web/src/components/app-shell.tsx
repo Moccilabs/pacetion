@@ -15,29 +15,36 @@ import {
   Notification01Icon,
   PreferenceHorizontalIcon,
   RefreshIcon,
+  Search01Icon,
   SecurityCheckIcon,
   Settings01Icon,
   Tag01Icon,
+  UserCircleIcon,
   UserIcon,
   UserMultipleIcon,
+  ViewIcon,
 } from "@hugeicons/core-free-icons";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
-import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
+import { inboxCountsQuery, instanceQuery, openWork, projectsQuery, yourWorkGroupsQuery } from "../api/queries";
+import { useDemo } from "../demo";
+import { modifierKey } from "../device";
 import { installationParts, type PaidParts, type WorkspacePages, workspacePages } from "../paid";
 import { can } from "../roles";
+import { PaletteProvider, useOpenPalette } from "../screens/search/provider";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { initials, Picture } from "./avatar";
 import { WorkspaceLogo } from "./brand";
+import { DemoNotice } from "./demo-notice";
 import { Icon, type IconSvgElement } from "./icon";
 import { usePicture } from "./pictures";
 import { useSignOut } from "./sign-out";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "projects" | "inbox" | "archive" | "settings";
+type Section = "home" | "your-work" | "projects" | "inbox" | "archive" | "settings";
 
 type ShellProps = {
   user: User;
@@ -60,23 +67,27 @@ export function AppShell({ user, workspace, title, section = "home", project, pa
   const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
   const parts = installationParts(instance, user);
   const pages = workspacePages(instance, user, workspace);
+  const demo = useDemo();
   return (
     <NewWorkItemProvider user={user} workspace={workspace} project={project}>
-      <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
-        <IconRail user={user} workspace={workspace} section={section} />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
-          {parts && <parts.InstallationNotice workspace={workspace} />}
-          <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
-          <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
-          {banner}
-          <div className="flex min-h-0 flex-1">
-            <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
-            <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+      <PaletteProvider user={user} workspace={workspace} project={project}>
+        <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
+          <IconRail user={user} workspace={workspace} section={section} />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
+            {demo && <DemoNotice />}
+            {parts && <parts.InstallationNotice workspace={workspace} />}
+            <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
+            <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
+            {banner}
+            <div className="flex min-h-0 flex-1">
+              <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
+              <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+            </div>
           </div>
+          <TabBar workspace={workspace} section={section} />
+          <AccountMenu user={user} />
         </div>
-        <TabBar workspace={workspace} section={section} />
-        <AccountMenu user={user} />
-      </div>
+      </PaletteProvider>
     </NewWorkItemProvider>
   );
 }
@@ -97,7 +108,7 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         activeOptions={{ exact: true }}
         params={{ slug: workspace.slug }}
         aria-label={workspace.name}
-        className={railItem(section === "home" || section === "projects")}
+        className={railItem(section === "home" || section === "your-work" || section === "projects")}
       >
         <Icon icon={Folder01Icon} size={18} />
       </Link>
@@ -154,14 +165,37 @@ function Bell({ workspace, size, className }: { workspace: Workspace; size: numb
 
 function Header({ workspace, title, section, parent, actions }: Pick<ShellProps, "workspace" | "title" | "parent" | "actions"> & { section: Section }) {
   return (
-    <header className="hidden h-[60px] shrink-0 items-center gap-1 border-b border-border px-4 text-[15px] md:flex">
-      <span className="truncate text-muted-foreground">{workspace.name}</span>
-      {section === "settings" && <span className="text-muted-foreground">/ Settings</span>}
-      {parent && <span className="flex shrink-0 gap-1 text-muted-foreground">/ {parent}</span>}
-      <span className="text-muted-foreground">/</span>
-      <span className="truncate font-medium">{title}</span>
-      {actions && <div className="ml-auto flex shrink-0 gap-2 pl-3">{actions}</div>}
+    <header className="hidden h-[60px] shrink-0 items-center gap-3 border-b border-border px-4 text-[15px] md:flex">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <span className="truncate text-muted-foreground">{workspace.name}</span>
+        {section === "settings" && <span className="text-muted-foreground">/ Settings</span>}
+        {parent && <span className="flex shrink-0 gap-1 text-muted-foreground">/ {parent}</span>}
+        <span className="text-muted-foreground">/</span>
+        <span className="truncate font-medium">{title}</span>
+      </div>
+      <SearchButton />
+      <div className="flex shrink-0 justify-end gap-2 lg:min-w-0 lg:flex-1 lg:shrink">{actions}</div>
     </header>
+  );
+}
+
+/** Looks like the field that it opens. */
+function SearchButton() {
+  return (
+    <button
+      type="button"
+      aria-label="Search work items"
+      aria-haspopup="dialog"
+      aria-keyshortcuts="Control+K Meta+K"
+      onClick={useOpenPalette()}
+      className="flex h-10 w-48 shrink-0 items-center gap-2 rounded-md bg-muted px-3 text-[14px] text-muted-foreground lg:w-[360px] xl:w-[500px]"
+    >
+      <Icon icon={Search01Icon} />
+      <span className="flex-1 truncate text-left">Search work items</span>
+      <span aria-hidden className="text-[11px] font-medium max-lg:hidden">
+        {modifierKey === "⌘" ? "⌘K" : "Ctrl K"}
+      </span>
+    </button>
   );
 }
 
@@ -244,6 +278,7 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
           <SidebarLink to="/$slug" workspace={workspace} icon={Home01Icon}>
             Home
           </SidebarLink>
+          <YourWorkLink workspace={workspace} />
           {withRail && (
             <SidebarLink to="/$slug/inbox" workspace={workspace} icon={InboxIcon}>
               Inbox
@@ -272,9 +307,29 @@ function Sidebar({ workspace, section, project, parts, pages, withRail = false, 
   );
 }
 
+/** With how much the user still has to do. */
+function YourWorkLink({ workspace }: { workspace: Workspace }) {
+  const open = useQuery({ ...yourWorkGroupsQuery(workspace.slug, openWork), staleTime: 60_000 }).data?.total;
+  return (
+    <SidebarLink to="/$slug/your-work" workspace={workspace} icon={UserCircleIcon}>
+      <span className="flex-1">Your work</span>
+      {open !== undefined && open > 0 && (
+        <>
+          <span aria-hidden className="text-[12px] font-normal text-muted-foreground">
+            {open}
+          </span>
+          <span className="sr-only">, {open} open</span>
+        </>
+      )}
+    </SidebarLink>
+  );
+}
+
 /** For those who may import into every project, or into their own. */
 function ImportLink({ workspace }: { workspace: Workspace }) {
+  const demo = useDemo();
   const own = useInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
+  if (demo) return null;
   if (!can(workspace, "project.manage") && !own.data?.pages[0]?.items.length) return null;
   return (
     <SidebarLink to="/$slug/settings/import-export" workspace={workspace} icon={Download01Icon} withSubpages>
@@ -333,7 +388,7 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
   // Every other page about a project belongs to its work items.
   const matches = useMatchRoute();
   const inPages = matches({ to: "/$slug/projects/$project/pages" }) || matches({ to: "/$slug/pages/$page" });
-  const inList = !inPages && !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles" });
+  const inList = !inPages && !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles", fuzzy: true }) && !matches({ to: "/$slug/projects/$project/views", fuzzy: true });
   if (projects.length === 0) return null;
   return (
     <div className="mt-3 flex flex-col gap-0.5">
@@ -364,6 +419,10 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
                 <Icon icon={RefreshIcon} className="text-destructive" />
                 Cycles
               </Link>
+              <Link to="/$slug/projects/$project/views" params={{ slug: workspace.slug, project: project.identifier }} className={projectPage}>
+                <Icon icon={ViewIcon} className="text-success" />
+                Views
+              </Link>
               <Link to="/$slug/projects/$project/pages" params={{ slug: workspace.slug, project: project.identifier }} className={`${projectPage} ${inPages ? "bg-muted font-medium" : ""}`}>
                 <Icon icon={File02Icon} className="text-destructive" />
                 Pages
@@ -385,7 +444,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
+  to: "/$slug" | "/$slug/your-work" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */
@@ -422,7 +481,10 @@ function MobileTopBar({ workspace, title, section, project, parts, pages }: Pick
       >
         <Icon icon={Menu01Icon} size={20} />
       </button>
-      <span className="mr-auto truncate text-[17px] font-semibold">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-[17px] font-semibold">{title}</span>
+      <button type="button" aria-label="Search" aria-haspopup="dialog" onClick={useOpenPalette()} className="flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-accent">
+        <Icon icon={Search01Icon} size={20} />
+      </button>
       <Bell workspace={workspace} size={20} className="size-9 rounded-full hover:bg-accent" />
       {/* A click on the dialog itself is a click on its backdrop; Escape closes it natively. */}
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
@@ -449,7 +511,7 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
         <Icon icon={Home01Icon} size={22} />
         Home
       </Link>
-      <Link to="/$slug/projects" params={{ slug: workspace.slug }} className={`${item} ${section === "projects" ? "" : "text-muted-foreground"}`}>
+      <Link to="/$slug/your-work" params={{ slug: workspace.slug }} activeOptions={{ includeSearch: false }} className={`${item} ${section === "your-work" || section === "projects" ? "" : "text-muted-foreground"}`}>
         <Icon icon={CheckmarkCircle02Icon} size={22} />
         Work
       </Link>
@@ -464,6 +526,10 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
         </span>
         Inbox
       </Link>
+      <button type="button" aria-haspopup="dialog" onClick={useOpenPalette()} className={`${item} text-muted-foreground`}>
+        <Icon icon={Search01Icon} size={22} />
+        Search
+      </button>
       <button type="button" popoverTarget={accountMenuId} className={`${item} ${section === "settings" || section === "archive" ? "" : "text-muted-foreground"}`}>
         <Icon icon={UserIcon} size={22} />
         Me

@@ -30,7 +30,8 @@ func (q *Queries) AwaitsEmail(ctx context.Context, arg AwaitsEmailParams) (bool,
 
 const chooseSubscription = `-- name: ChooseSubscription :exec
 INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state) VALUES ($1, $2, $3, $4)
-ON CONFLICT (workspace_id, work_item_id, user_id) DO UPDATE SET state = excluded.state
+ON CONFLICT (workspace_id, work_item_id, user_id) DO UPDATE SET state = excluded.state,
+    created_at = CASE WHEN subscriptions.state = 'muted' AND excluded.state = 'followed' THEN now() ELSE subscriptions.created_at END
 `
 
 type ChooseSubscriptionParams struct {
@@ -40,6 +41,7 @@ type ChooseSubscriptionParams struct {
 	State       string
 }
 
+// Whoever follows again after a while begins anew.
 func (q *Queries) ChooseSubscription(ctx context.Context, arg ChooseSubscriptionParams) error {
 	_, err := q.db.Exec(ctx, chooseSubscription,
 		arg.WorkspaceID,
@@ -51,8 +53,8 @@ func (q *Queries) ChooseSubscription(ctx context.Context, arg ChooseSubscription
 }
 
 const createNotification = `-- name: CreateNotification :execrows
-INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, shown_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10::date, $11, $12::text, $12::text IS NOT NULL, clock_timestamp())
+INSERT INTO notifications (id, workspace_id, user_id, project_id, work_item_id, cycle_id, comment_id, actor_id, reason, event_id, last_event_id, due_date, in_app, email_reason, awaits_email, shown_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11::date, $12, $13::text, $13::text IS NOT NULL, clock_timestamp())
 ON CONFLICT ON CONSTRAINT notifications_user_event_key DO NOTHING
 `
 
@@ -61,7 +63,8 @@ type CreateNotificationParams struct {
 	WorkspaceID uuid.UUID
 	UserID      uuid.UUID
 	ProjectID   uuid.UUID
-	WorkItemID  uuid.UUID
+	WorkItemID  *uuid.UUID
+	CycleID     *uuid.UUID
 	CommentID   *uuid.UUID
 	ActorID     *uuid.UUID
 	Reason      string
@@ -79,6 +82,7 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 		arg.UserID,
 		arg.ProjectID,
 		arg.WorkItemID,
+		arg.CycleID,
 		arg.CommentID,
 		arg.ActorID,
 		arg.Reason,
@@ -132,20 +136,27 @@ func (q *Queries) FinishEmails(ctx context.Context, arg FinishEmailsParams) erro
 }
 
 const followItem = `-- name: FollowItem :exec
-INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state)
-SELECT $1, $2, u.id, 'followed' FROM unnest($3::uuid[]) AS u (id) ORDER BY u.id
+INSERT INTO subscriptions (workspace_id, work_item_id, user_id, state, created_at)
+SELECT $1, $2, u.id, 'followed', ($3::timestamptz[])[u.n]
+FROM unnest($4::uuid[]) WITH ORDINALITY AS u (id, n) ORDER BY u.id
 ON CONFLICT DO NOTHING
 `
 
 type FollowItemParams struct {
 	WorkspaceID uuid.UUID
 	WorkItemID  uuid.UUID
+	Since       []time.Time
 	UserIds     []uuid.UUID
 }
 
 // For people who did not choose it themselves: it leaves alone what is there.
 func (q *Queries) FollowItem(ctx context.Context, arg FollowItemParams) error {
-	_, err := q.db.Exec(ctx, followItem, arg.WorkspaceID, arg.WorkItemID, arg.UserIds)
+	_, err := q.db.Exec(ctx, followItem,
+		arg.WorkspaceID,
+		arg.WorkItemID,
+		arg.Since,
+		arg.UserIds,
+	)
 	return err
 }
 
@@ -233,6 +244,36 @@ func (q *Queries) ListFollowers(ctx context.Context, arg ListFollowersParams) ([
 			return nil, err
 		}
 		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKnownCycleReminders = `-- name: ListKnownCycleReminders :many
+SELECT event_id FROM notifications WHERE workspace_id = $1 AND cycle_id = ANY ($2::uuid[])
+`
+
+type ListKnownCycleRemindersParams struct {
+	WorkspaceID uuid.UUID
+	Cycles      []uuid.UUID
+}
+
+// What was already said about when these cycles end.
+func (q *Queries) ListKnownCycleReminders(ctx context.Context, arg ListKnownCycleRemindersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listKnownCycleReminders, arg.WorkspaceID, arg.Cycles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var event_id uuid.UUID
+		if err := rows.Scan(&event_id); err != nil {
+			return nil, err
+		}
+		items = append(items, event_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -329,7 +370,7 @@ func (q *Queries) LockInbox(ctx context.Context, arg LockInboxParams) error {
 }
 
 const lockNotification = `-- name: LockNotification :one
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND in_app FOR UPDATE
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND in_app FOR UPDATE
 `
 
 type LockNotificationParams struct {
@@ -363,13 +404,14 @@ func (q *Queries) LockNotification(ctx context.Context, arg LockNotificationPara
 		&i.EmailReason,
 		&i.AwaitsEmail,
 		&i.EmailedAt,
+		&i.CycleID,
 	)
 	return i, err
 }
 
 const lockStatusNotifications = `-- name: LockStatusNotifications :many
-SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at FROM notifications
-WHERE workspace_id = $1 AND work_item_id = $2 AND user_id = $3 AND actor_id IS NOT DISTINCT FROM $4::uuid AND reason = 'status'
+SELECT id, workspace_id, user_id, project_id, work_item_id, comment_id, actor_id, reason, event_id, last_event_id, created_at, shown_at, read_at, first_read_at, done_at, snoozed_until, due_date, in_app, email_reason, awaits_email, emailed_at, cycle_id FROM notifications
+WHERE workspace_id = $1 AND work_item_id = $2::uuid AND user_id = $3 AND actor_id IS NOT DISTINCT FROM $4::uuid AND reason = 'status'
 ORDER BY last_event_id DESC
 FOR UPDATE
 `
@@ -418,6 +460,7 @@ func (q *Queries) LockStatusNotifications(ctx context.Context, arg LockStatusNot
 			&i.EmailReason,
 			&i.AwaitsEmail,
 			&i.EmailedAt,
+			&i.CycleID,
 		); err != nil {
 			return nil, err
 		}

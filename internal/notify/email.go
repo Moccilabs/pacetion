@@ -49,6 +49,9 @@ type Reader interface {
 	Unread(ctx context.Context, tx pgx.Tx, actor authz.Actor, kinds []string, limit int) ([]Waiting, []Unread, error)
 	// DueItems returns the work items that are due in these days, not completed, and have an assignee.
 	DueItems(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, first, last time.Time) ([]DueItem, error)
+	// EndingCycles returns the cycles that end in these days and are not completed, once for each
+	// person who has work items in them that are not completed.
+	EndingCycles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, first, last time.Time) ([]EndingCycle, error)
 }
 
 // Waiting is a notification that an email is about.
@@ -63,8 +66,10 @@ type Unread struct {
 	ID          uuid.UUID
 	Kind        string
 	InApp       bool
-	Actor       string // empty when the account is gone, or for a reminder
-	Code, Title string
+	Actor       string     // empty when the account is gone, or for a reminder
+	Code, Title string     // of the work item, or only the name of a cycle
+	Project     string     // its identifier
+	Open        int        // how many work items the recipient still has in a cycle
 	Comment     string     // how it begins
 	DueDate     *time.Time // of the work item, or for a reminder the date that it is about
 	From, To    string     // names of statuses
@@ -282,7 +287,7 @@ type emailData struct {
 	Settings string
 }
 
-// emailEntry is one notification: what happened, to which work item, and one more line.
+// emailEntry is one notification: what happened, to which work item or cycle, and one more line.
 type emailEntry struct{ Lead, Item, Detail, URL string }
 
 // emailStop is a link that turns off emails about one kind.
@@ -296,7 +301,7 @@ func (l *letter) data() emailData {
 	}
 	for _, u := range l.Listed {
 		lead, detail := l.words(u)
-		d.Entries = append(d.Entries, emailEntry{Lead: lead, Item: u.Code + " " + u.Title, Detail: detail, URL: l.links.about(l.Slug, u)})
+		d.Entries = append(d.Entries, emailEntry{Lead: lead, Item: strings.TrimSpace(u.Code + " " + u.Title), Detail: detail, URL: l.links.about(l.Slug, u)})
 	}
 	for _, kind := range l.target.Kinds {
 		target := l.target
@@ -307,7 +312,7 @@ func (l *letter) data() emailData {
 }
 
 // stopNames is what the email calls the kinds.
-var stopNames = map[string]string{mention: "mentions", assignment: "assignments", status: "status changes", comment: "comments", dueDate: "due dates"}
+var stopNames = map[string]string{mention: "mentions", assignment: "assignments", status: "status changes", comment: "comments", dueDate: "due dates", cycleEnds: "cycle reminders"}
 
 // words says the same as the inbox: what happened, and a line about it that can be empty.
 func (l *letter) words(u Unread) (lead, detail string) {
@@ -336,17 +341,30 @@ func (l *letter) words(u Unread) (lead, detail string) {
 		}
 		return actor + " changed status", ""
 	case dueDate:
-		if u.DueDate != nil && u.DueDate.Equal(l.Today.AddDate(0, 0, 1)) {
-			return "Due tomorrow", ""
+		if u.DueDate != nil {
+			return "Due " + l.soon(*u.DueDate), ""
 		}
-		if u.DueDate != nil && u.DueDate.Equal(l.Today) {
-			return "Due today", ""
+	case cycleEnds:
+		detail = fmt.Sprintf("You have %d open work items in it", u.Open)
+		if u.Open == 1 {
+			detail = "You have 1 open work item in it"
 		}
 		if u.DueDate != nil {
-			return "Due " + l.date(*u.DueDate), ""
+			return "Cycle ends " + l.soon(*u.DueDate), detail
 		}
 	}
 	return "Something changed", ""
+}
+
+// soon returns "tomorrow", "today", or the same as date.
+func (l *letter) soon(day time.Time) string {
+	switch {
+	case day.Equal(l.Today.AddDate(0, 0, 1)):
+		return "tomorrow"
+	case day.Equal(l.Today):
+		return "today"
+	}
+	return l.date(day)
 }
 
 // date returns "25 Nov", or "4 Jan 2027" when that is another year.

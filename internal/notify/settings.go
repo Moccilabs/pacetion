@@ -38,6 +38,7 @@ var kinds = []struct {
 	{status, channels{InApp: true}},
 	{comment, channels{InApp: true}},
 	{dueDate, channels{InApp: true, Email: true}},
+	{cycleEnds, channels{InApp: true, Email: true}},
 }
 
 // alwaysInApp is the kind that nobody can keep out of their inbox.

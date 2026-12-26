@@ -41,6 +41,7 @@ describe("notification settings", () => {
       ["Status changes", true, false],
       ["New comments", true, false],
       ["Due date reminders", true, true],
+      ["Cycle reminders", true, true],
     ]);
     expect((await box("Mentions: In-app")).disabled).toBe(true);
     expect((await box("Mentions: Email")).disabled).toBe(false);
@@ -50,7 +51,7 @@ describe("notification settings", () => {
   // INV-3
   test("say nothing about email when the installation sends none", async () => {
     start({ sendsEmail: false, workspace: acmeAs("guest") });
-    expect(await screen.findAllByRole("checkbox")).toHaveLength(5);
+    expect(await screen.findAllByRole("checkbox")).toHaveLength(6);
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText("Delivery channels")).toBeNull();
     expect(within(screen.getByRole("main")).queryByText(/email/i)).toBeNull();
@@ -147,9 +148,9 @@ describe("the link in an email", () => {
   });
 
   test("names everything that it stops", async () => {
-    visit({ kinds: ["mention", "assignment", "due_date"], in_inbox: false });
-    await heading("Stop emails about mentions, assignments and due dates?");
-    expect(screen.getByText("jon@company.com will get no more emails about mentions, assignments and due dates in Acme.")).toBeTruthy();
+    visit({ kinds: ["mention", "assignment", "due_date", "cycle"], in_inbox: false });
+    await heading("Stop emails about mentions, assignments, due dates and cycle reminders?");
+    expect(screen.getByText("jon@company.com will get no more emails about mentions, assignments, due dates and cycle reminders in Acme.")).toBeTruthy();
   });
 
   test("says so when these emails are off already", async () => {

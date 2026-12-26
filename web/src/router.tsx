@@ -1,8 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, isNotFound, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
-import { ApiError, type Page, type Project, type WorkItemDetails } from "./api/client";
-import { descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, pageQuery, pagesQuery, pageTextQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
+import { ApiError, type Instance, type Page, type Project, type WorkItemDetails } from "./api/client";
+import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, pageQuery, pagesQuery, pageTextQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, viewQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
+import { isDemo } from "./demo";
 import { PicturesProvider } from "./components/pictures";
 import { ToastProvider } from "./components/toast";
 import { LiveUpdates } from "./live/live-updates";
@@ -10,11 +11,14 @@ import { installationParts, ssoOf, ssoPage, workspacePage } from "./paid";
 import { can, canManageProject } from "./roles";
 import { CreateWorkspaceScreen } from "./screens/create-workspace";
 import { ArchiveScreen } from "./screens/archive";
+import { CompletedCycleScreen } from "./screens/cycles/completed-cycle";
 import { type CyclesSearch, CyclesScreen, parseCyclesSearch } from "./screens/cycles/cycles";
-import { DashboardScreen } from "./screens/dashboard";
+import { DemoScreen } from "./screens/demo";
 import { NotFoundScreen, ServerErrorScreen } from "./screens/errors";
 import { ForgotPasswordScreen } from "./screens/forgot-password";
 import { GetStartedScreen } from "./screens/get-started";
+import { HomeScreen } from "./screens/home/home";
+import { parseHomeSearch } from "./screens/home/period";
 import { ChooseFileScreen } from "./screens/imports/choose-file";
 import { ImportScreen } from "./screens/imports/import";
 import { ImportExportScreen } from "./screens/imports/import-export";
@@ -38,24 +42,42 @@ import { SecurityScreen } from "./screens/settings/security";
 import { SetupScreen } from "./screens/setup";
 import { SignInScreen } from "./screens/sign-in";
 import { WorkItemScreen } from "./screens/work-item/item";
+import { isBuiltIn, parseViewSearch, type ViewSearch } from "./screens/views/settings";
+import { ViewsScreen } from "./screens/views/views";
 import { WorkItemsScreen } from "./screens/work-items/list";
 import { type ListSearch, parseSearch } from "./screens/work-items/view";
 import { UnsubscribeScreen } from "./screens/unsubscribe";
+import { parseWorkSearch } from "./screens/your-work/view";
+import { YourWorkScreen } from "./screens/your-work/your-work";
 import { safeNext } from "./session";
 import { applyTheme } from "./theme";
 
 type Context = { queryClient: QueryClient };
 
-/** Returns the signed-in user, or sends the visitor to setup or sign-in. */
-async function requireUser({ queryClient }: Context, next?: string) {
+/** Returns the signed-in user, or null. */
+async function findUser({ queryClient }: Context) {
   const user = await queryClient.fetchQuery(meQuery);
-  if (user) {
-    applyTheme(user.theme);
-    return user;
-  }
-  const instance = await queryClient.fetchQuery(instanceQuery);
-  if (instance.setup_required) throw redirect({ to: "/setup" });
-  throw redirect({ to: "/sign-in", search: next ? { next } : {} });
+  if (user) applyTheme(user.theme);
+  return user;
+}
+
+/** Where somebody without a session gets one. */
+function entrance(instance: Instance, next?: string) {
+  if (isDemo(instance)) return redirect({ to: "/" });
+  if (instance.setup_required) return redirect({ to: "/setup" });
+  return redirect({ to: "/sign-in", search: next ? { next } : {} });
+}
+
+/** Returns the signed-in user, or sends the visitor to setup or sign-in. */
+async function requireUser(context: Context, next?: string) {
+  const user = await findUser(context);
+  if (user) return user;
+  throw entrance(await context.queryClient.fetchQuery(instanceQuery), next);
+}
+
+/** For the pages about accounts, passwords and invites. In demo mode there is only the front page instead. */
+async function leaveInDemo({ queryClient }: Context) {
+  if (isDemo(await queryClient.ensureQueryData(instanceQuery))) throw redirect({ to: "/" });
 }
 
 const rootRoute = createRootRouteWithContext<Context>()({
@@ -70,11 +92,14 @@ const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: async ({ context }) => {
-    await requireUser(context);
-    const workspace = await context.queryClient.fetchQuery(firstWorkspaceQuery);
+    const user = await findUser(context);
+    const workspace = user && (await context.queryClient.fetchQuery(firstWorkspaceQuery));
     if (workspace) throw redirect({ to: "/$slug", params: { slug: workspace.slug } });
-    throw redirect({ to: "/create-workspace" });
+    const instance = await context.queryClient.fetchQuery(instanceQuery);
+    if (isDemo(instance)) return;
+    throw user ? redirect({ to: "/create-workspace" }) : entrance(instance);
   },
+  component: DemoScreen,
 });
 
 const setupRoute = createRoute({
@@ -94,7 +119,7 @@ const signInRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): { next?: string | undefined } => ({ next: safeNext(search.next) }),
   beforeLoad: async ({ context }) => {
     const [user, instance] = await Promise.all([context.queryClient.fetchQuery(meQuery), context.queryClient.fetchQuery(instanceQuery)]);
-    if (user) throw redirect({ to: "/" });
+    if (user || isDemo(instance)) throw redirect({ to: "/" });
     if (instance.setup_required) throw redirect({ to: "/setup" });
     return { sso: ssoOf(instance) };
   },
@@ -108,6 +133,7 @@ const ssoRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in/sso/$page",
   beforeLoad: async ({ context, params }) => {
+    await leaveInDemo(context);
     const Page = ssoPage(await context.queryClient.fetchQuery(instanceQuery), params.page);
     if (!Page) throw notFound();
     return { Page };
@@ -121,7 +147,10 @@ const ssoRoute = createRoute({
 const createWorkspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/create-workspace",
-  beforeLoad: async ({ context }) => ({ user: await requireUser(context) }),
+  beforeLoad: async ({ context }) => {
+    await leaveInDemo(context);
+    return { user: await requireUser(context) };
+  },
   component: function CreateWorkspace() {
     return <CreateWorkspaceScreen user={createWorkspaceRoute.useRouteContext().user} />;
   },
@@ -140,6 +169,7 @@ async function loadInvitation({ queryClient }: Context, token: string) {
 const inviteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/invite/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context, params }) => loadInvitation(context, params.token),
   component: function Invite() {
     const { token } = inviteRoute.useParams();
@@ -150,6 +180,7 @@ const inviteRoute = createRoute({
 const joinRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/join/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context, params }) => loadInvitation(context, params.token),
   component: function Join() {
     const { token } = joinRoute.useParams();
@@ -160,6 +191,7 @@ const joinRoute = createRoute({
 const forgotPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forgot-password",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context }) => context.queryClient.fetchQuery(instanceQuery),
   component: function ForgotPassword() {
     return <ForgotPasswordScreen sendsEmail={forgotPasswordRoute.useLoaderData().features.includes("email")} />;
@@ -169,6 +201,7 @@ const forgotPasswordRoute = createRoute({
 const resetPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reset-password/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context, params }) => context.queryClient.fetchQuery(resetLinkQuery(params.token)),
   component: function ResetPassword() {
     const { token } = resetPasswordRoute.useParams();
@@ -180,6 +213,7 @@ const resetPasswordRoute = createRoute({
 const unsubscribeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/unsubscribe/$token",
+  beforeLoad: ({ context }) => leaveInDemo(context),
   loader: ({ context, params }) => context.queryClient.fetchQuery(unsubscribeQuery(params.token)),
   component: function Unsubscribe() {
     const { token } = unsubscribeRoute.useParams();
@@ -202,7 +236,8 @@ const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$slug",
   beforeLoad: async ({ context, location, params }) => {
-    const user = await requireUser(context, location.pathname + location.searchStr);
+    // Without an answer about the installation, the page is as on any other one.
+    const [user] = await Promise.all([requireUser(context, location.pathname + location.searchStr), context.queryClient.prefetchQuery({ ...instanceQuery, staleTime: Infinity })]);
     const workspace = await findWorkspace(context.queryClient, params.slug);
     if (!workspace) throw notFound();
     return { user, workspace };
@@ -221,9 +256,21 @@ const workspaceRoute = createRoute({
 const dashboardRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/",
-  component: function Dashboard() {
+  validateSearch: parseHomeSearch,
+  component: function Home() {
     const { user, workspace } = dashboardRoute.useRouteContext();
-    return <DashboardScreen user={user} workspace={workspace} />;
+    // The router keeps rejected parameters.
+    return <HomeScreen key={workspace.id} user={user} workspace={workspace} search={parseHomeSearch(dashboardRoute.useSearch())} />;
+  },
+});
+
+const yourWorkRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/your-work",
+  validateSearch: parseWorkSearch,
+  component: function YourWork() {
+    const { user, workspace } = yourWorkRoute.useRouteContext();
+    return <YourWorkScreen key={workspace.id} user={user} workspace={workspace} search={parseWorkSearch(yourWorkRoute.useSearch())} />;
   },
 });
 
@@ -236,10 +283,10 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/pages" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/projects/$project/views" | "/$slug/projects/$project/views/$view" | "/$slug/projects/$project/pages" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
-async function requireProject({ queryClient }: Context, params: { slug: string; project: string }, to: ProjectPage, search: ListSearch | CyclesSearch = {}) {
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string; cycle?: string; view?: string }, to: ProjectPage, search: ListSearch | CyclesSearch | ViewSearch = {}) {
   let project: Project;
   try {
     project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
@@ -247,7 +294,7 @@ async function requireProject({ queryClient }: Context, params: { slug: string; 
     if (error instanceof ApiError && error.status === 404) throw notFound();
     throw error;
   }
-  if (project.identifier !== params.project) throw redirect({ to, params: { slug: params.slug, project: project.identifier }, search, replace: true });
+  if (project.identifier !== params.project) throw redirect({ to, params: { ...params, project: project.identifier }, search, replace: true });
   return project;
 }
 
@@ -287,6 +334,59 @@ const cyclesRoute = createRoute({
   component: function Cycles() {
     const { user, workspace, project } = cyclesRoute.useRouteContext();
     return <CyclesScreen key={project.id} user={user} workspace={workspace} project={project} state={cyclesRoute.useSearch().state} />;
+  },
+});
+
+const completedCycleRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/cycles/$cycle",
+  beforeLoad: async ({ context, params }) => {
+    const project = await requireProject(context, params, "/$slug/projects/$project/cycles/$cycle");
+    try {
+      const { cycle } = await context.queryClient.fetchQuery(cycleProgressQuery(params.slug, project.id, params.cycle));
+      // The others are on the page with all of them.
+      if (cycle.state !== "completed") throw redirect({ to: "/$slug/projects/$project/cycles", params: { slug: params.slug, project: project.identifier }, replace: true });
+      return { project, cycle };
+    } catch (error) {
+      // 422: no ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+  },
+  component: function CompletedCycle() {
+    const { user, workspace, project, cycle } = completedCycleRoute.useRouteContext();
+    return <CompletedCycleScreen key={cycle.id} user={user} workspace={workspace} project={project} cycle={cycle} />;
+  },
+});
+
+const viewsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/views",
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: "/$slug/projects/$project/views/$view", params: { ...params, view: "all-work" }, replace: true });
+  },
+});
+
+const viewRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/views/$view",
+  validateSearch: parseViewSearch,
+  beforeLoad: async ({ context, params, search }) => {
+    const project = await requireProject(context, params, "/$slug/projects/$project/views/$view", search);
+    if (isBuiltIn(params.view)) return { project };
+    try {
+      await context.queryClient.fetchQuery(viewQuery(params.slug, project.id, params.view));
+    } catch (error) {
+      // 422: no ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+    return { project };
+  },
+  component: function View() {
+    const { user, workspace, project } = viewRoute.useRouteContext();
+    // The router keeps rejected parameters.
+    return <ViewsScreen key={project.id} user={user} workspace={workspace} project={project} view={viewRoute.useParams().view} search={parseViewSearch(viewRoute.useSearch())} />;
   },
 });
 
@@ -411,6 +511,7 @@ const importsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/settings/import-export",
   beforeLoad: async ({ context: { queryClient, workspace } }) => {
+    if (isDemo(await queryClient.ensureQueryData(instanceQuery))) throw notFound();
     if (can(workspace, "project.manage")) return;
     const own = await queryClient.fetchInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
     if (!own.pages[0]?.items.length) throw notFound();
@@ -579,10 +680,14 @@ const routeTree = rootRoute.addChildren([
   unsubscribeRoute,
   workspaceRoute.addChildren([
     dashboardRoute,
+    yourWorkRoute,
     projectsRoute,
     projectRoute,
     workItemsRoute,
     cyclesRoute,
+    completedCycleRoute,
+    viewsRoute,
+    viewRoute,
     pagesRoute,
     pageRoute,
     workItemRoute,

@@ -46,3 +46,12 @@ func (r notificationReader) DueItems(ctx context.Context, tx pgx.Tx, workspaceID
 	}
 	return items, err
 }
+
+func (r notificationReader) EndingCycles(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, first, last time.Time) ([]notify.EndingCycle, error) {
+	found, err := r.directory.EndingCycles(ctx, tx, workspaceID, first, last)
+	cycles := make([]notify.EndingCycle, len(found))
+	for n, cycle := range found {
+		cycles[n] = notify.EndingCycle(cycle)
+	}
+	return cycles, err
+}

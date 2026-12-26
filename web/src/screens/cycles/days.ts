@@ -9,6 +9,12 @@ export const daysBetween = (from: string, to: string) => Math.round((Date.parse(
 
 export const addDays = (date: string, days: number) => new Date(Date.parse(date) + days * day).toISOString().slice(0, 10);
 
+/** What follows the last cycle, but not in the past. `more` is how many days come after the first one. */
+export function nextDays(cycles: Days[], today: string, more = 13): Days {
+  const first = cycles.reduce((free, { ends_on: last }) => (last >= free ? addDays(last, 1) : free), today);
+  return { starts_on: first, ends_on: addDays(first, more) };
+}
+
 type Days = Pick<Cycle, "starts_on" | "ends_on">;
 
 /** "4 Nov – 17 Nov 2026", with both years if they are not the same. */

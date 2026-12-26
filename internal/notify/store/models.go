@@ -15,7 +15,7 @@ type Notification struct {
 	WorkspaceID  uuid.UUID
 	UserID       uuid.UUID
 	ProjectID    uuid.UUID
-	WorkItemID   uuid.UUID
+	WorkItemID   *uuid.UUID
 	CommentID    *uuid.UUID
 	ActorID      *uuid.UUID
 	Reason       string
@@ -32,4 +32,5 @@ type Notification struct {
 	EmailReason  *string
 	AwaitsEmail  bool
 	EmailedAt    *time.Time
+	CycleID      *uuid.UUID
 }

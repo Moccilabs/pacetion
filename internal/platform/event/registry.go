@@ -10,7 +10,7 @@ import (
 type Kind struct {
 	// Audited says whether a Recorder gets the event: it changes who may do what, a setting that
 	// others rely on, or the security of an account or of the installation. Work itself, such as
-	// work items, their files, labels and statuses, cycles and pages, is not audited.
+	// work items, their files, labels and statuses, cycles, pages and views, is not audited.
 	Audited bool
 	// Fields names everything that Changes can hold, separated by spaces.
 	Fields string
@@ -31,6 +31,7 @@ const (
 	labelFields    = "group name description color"
 	workItemFields = "title status_id priority assignee_id assignee_text label_ids due_date estimate document_id parent_id cycle_id rank"
 	cycleFields    = "name description starts_on ends_on lead_id"
+	viewFields     = "name visibility settings"
 	fileFields     = "attachment_id file_name comment_id"
 	importFields   = "file_name row_count created_count left_out_count"
 	signInFields   = "method reason"
@@ -84,9 +85,14 @@ var workspaceKinds = map[Type]Kind{
 	AttachmentRemoved:      {Fields: fileFields},
 	DocumentUpdated:        {Fields: "document_id document_version"},
 
-	CycleCreated: {Fields: cycleFields},
-	CycleUpdated: {Fields: cycleFields},
-	CycleDeleted: {Fields: cycleFields},
+	CycleCreated:   {Fields: cycleFields},
+	CycleUpdated:   {Fields: cycleFields},
+	CycleDeleted:   {Fields: cycleFields},
+	CycleCompleted: {Fields: "completed_at moved_to_id"},
+
+	ViewCreated: {Fields: viewFields},
+	ViewUpdated: {Fields: viewFields},
+	ViewDeleted: {Fields: viewFields},
 
 	PageCreated: {Fields: "title"},
 	PageUpdated: {Fields: "title"},

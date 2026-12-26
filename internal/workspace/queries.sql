@@ -1,7 +1,14 @@
 -- name: CreateWorkspace :one
-INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone)
-VALUES (@id, @name, @slug, @team_size, @use_cases, @timezone)
+INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone, is_demo)
+VALUES (@id, @name, @slug, @team_size, @use_cases, @timezone, @is_demo)
 RETURNING *;
+
+-- name: EnterDemo :exec
+-- The trigger on workspaces lets only a transaction that says so create or delete one of a demo.
+SELECT set_config('app.demo', 'on', true);
+
+-- name: PurgeDemo :execrows
+DELETE FROM workspaces WHERE id = @id AND is_demo;
 
 -- name: CreateMembership :exec
 INSERT INTO memberships (id, workspace_id, user_id, role)

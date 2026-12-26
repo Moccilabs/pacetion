@@ -19,6 +19,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
 	"github.com/Moccilabs/pacetion/internal/notify"
@@ -377,6 +378,12 @@ func (i *instance) startWorker(t *testing.T, mailer *fakeMailer) *river.Client[p
 		event.AddWorkers(cfg.Workers, i.app.db, consumers(mailer != nil)),
 	); err != nil {
 		t.Fatal(err)
+	}
+	if i.app.demo != nil {
+		cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
+		if err := demo.AddJobs(cfg, func() *demo.Service { return i.app.demo }); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if i.app.paid != nil {
 		var paidMailer emailSender

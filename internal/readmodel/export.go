@@ -23,13 +23,18 @@ func RegisterExport(r *export.Registry) {
 				CASE WHEN m.id IS NOT NULL THEN u.timezone END AS timezone, m.id IS NOT NULL AS is_member
 			FROM users u LEFT JOIN memberships m ON m.workspace_id = $1 AND m.user_id = u.id
 			WHERE u.id IN (SELECT user_id FROM memberships WHERE workspace_id = $1
-				UNION SELECT actor_id FROM events WHERE workspace_id = $1 UNION SELECT subject_id FROM events WHERE workspace_id = $1
+				UNION SELECT actor_id FROM events WHERE workspace_id = $1 AND private_to IS NULL UNION SELECT subject_id FROM events WHERE workspace_id = $1
 				UNION SELECT created_by FROM work_items WHERE workspace_id = $1 UNION SELECT invited_by FROM invites WHERE workspace_id = $1
 				UNION SELECT created_by FROM imports WHERE workspace_id = $1 UNION SELECT started_by FROM imports WHERE workspace_id = $1
 				UNION SELECT created_by FROM work_item_links WHERE workspace_id = $1 UNION SELECT created_by FROM work_item_comments WHERE workspace_id = $1
 				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1
-				UNION SELECT created_by FROM files WHERE workspace_id = $1 UNION SELECT user_id FROM notifications WHERE workspace_id = $1
-				UNION SELECT actor_id FROM notifications WHERE workspace_id = $1 UNION SELECT user_id FROM subscriptions WHERE workspace_id = $1)
+				UNION SELECT created_by FROM files WHERE workspace_id = $1 UNION SELECT completed_by FROM cycles WHERE workspace_id = $1
+				UNION SELECT (result #>> '{lead,id}')::uuid FROM cycles WHERE workspace_id = $1
+				UNION SELECT (jsonb_path_query(result, '$.people[*].id') #>> '{}')::uuid FROM cycles WHERE workspace_id = $1 UNION SELECT user_id FROM notifications WHERE workspace_id = $1
+				UNION SELECT actor_id FROM notifications WHERE workspace_id = $1 UNION SELECT user_id FROM subscriptions WHERE workspace_id = $1
+				UNION SELECT unnest(ARRAY[created_by, updated_by]) FROM views WHERE workspace_id = $1 AND owner_id IS NULL
+				UNION SELECT a.id::uuid FROM views v CROSS JOIN LATERAL jsonb_array_elements_text(v.settings -> 'assignee') AS a (id)
+					WHERE v.workspace_id = $1 AND v.owner_id IS NULL AND a.id NOT IN ('me', 'none'))
 			ORDER BY u.id`,
 	})
 	r.AddSheet(export.Sheet{
@@ -49,6 +54,10 @@ func RegisterExport(r *export.Registry) {
 					return write(append(itemCells(row), day(row.ArchivedAt))...)
 				})
 		},
+	})
+	r.AddSheet(export.Sheet{
+		Name: "cycles", About: "The cycles of one project, the first one first. The work items name the one they belong to.", PerProject: true,
+		Columns: []string{"Name", "First day", "Last day", "Lead", "Completed", "Completed by", "Description"}, Rows: cycleRows,
 	})
 	r.AddSheet(export.Sheet{
 		Name: "comments", About: "What people wrote about the work items of one project, also about archived ones.", PerProject: true,
@@ -82,12 +91,32 @@ func labelRows(ctx context.Context, tx pgx.Tx, workspaceID, _ uuid.UUID, write f
 	return nil
 }
 
+func cycleRows(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID, write func(cells ...export.Cell) error) error {
+	rows, err := store.New(tx).ListCyclesToExport(ctx, store.ListCyclesToExportParams{WorkspaceID: workspaceID, ProjectID: projectID})
+	if err != nil {
+		return err
+	}
+	for _, c := range rows {
+		lead, completed := c.Lead, day(nil)
+		if c.CompletedOn.Valid {
+			completed = day(&c.CompletedOn.Time)
+			if _, lead, err = (Directory{}).ResultLead(c.ID, c.Result); err != nil {
+				return err
+			}
+		}
+		if err := write(export.Text(c.Name), day(&c.StartsOn.Time), day(&c.EndsOn.Time), export.Text(lead), completed, export.Text(c.Completer), export.Text(c.Description)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // exportedAtOnce is how many work items are in memory at the same time.
 const exportedAtOnce = 500
 
 // itemColumns names the columns so that an import knows what they are. It ignores the code.
 func itemColumns() []string {
-	return []string{"Code", "Title", "Status", "Priority", "Assignee", "Labels", "Due date", "Estimate", "Description"}
+	return []string{"Code", "Title", "Status", "Priority", "Assignee", "Labels", "Due date", "Estimate", "Cycle", "Description"}
 }
 
 // priorityNames are what the list of work items shows. No priority is an empty cell.
@@ -96,7 +125,7 @@ var priorityNames = map[string]string{"low": "Low", "medium": "Medium", "high": 
 func itemCells(row store.ListWorkItemsToExportRow) []export.Cell {
 	return []export.Cell{
 		export.Text(fmt.Sprintf("%s-%d", row.Identifier, row.Number)), export.Text(row.Title), export.Text(row.Status), export.Text(priorityNames[row.Priority]),
-		export.Text(row.Assignee), export.Text(export.JoinNames(row.Labels)), day(row.DueDate), export.Number(row.Estimate), export.Text(row.Description),
+		export.Text(row.Assignee), export.Text(export.JoinNames(row.Labels)), day(row.DueDate), export.Number(row.Estimate), export.Text(row.Cycle), export.Text(row.Description),
 	}
 }
 

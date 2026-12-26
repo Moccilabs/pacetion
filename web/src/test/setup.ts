@@ -7,6 +7,7 @@ configure({ asyncUtilTimeout: 10_000 });
 
 // jsdom has no scrolling.
 window.scrollTo = vi.fn();
+Element.prototype.scrollIntoView = vi.fn();
 
 // Nor can it open dialogs.
 HTMLDialogElement.prototype.showModal = function showModal() {
@@ -25,6 +26,9 @@ const togglePopover = (panel: HTMLElement, newState: "open" | "closed") => {
   panel.toggleAttribute("data-open", newState === "open");
   panel.style.display = newState === "open" ? "block" : "";
   announce("toggle");
+};
+HTMLElement.prototype.showPopover = function showPopover() {
+  togglePopover(this, "open");
 };
 HTMLElement.prototype.hidePopover = function hidePopover() {
   togglePopover(this, "closed");

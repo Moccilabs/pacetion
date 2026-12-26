@@ -24,6 +24,7 @@ const kinds: Record<Kind, { title: string; description: string }> = {
   status: { title: "Status changes", description: "On items you follow" },
   comment: { title: "New comments", description: "On items you follow" },
   due_date: { title: "Due date reminders", description: "At 9:00 the day before something is due" },
+  cycle: { title: "Cycle reminders", description: "At 9:00 the day before a cycle ends" },
 };
 const channels: Record<Channel, string> = { in_app: "In-app", email: "Email" };
 
