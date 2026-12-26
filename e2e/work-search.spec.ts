@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { capture, heading, password, runInOrder, secondBrowser, signIn } from "./helpers";
+import { capture, heading, password, runInOrder, schemaVersion, secondBrowser, signIn } from "./helpers";
 
 runInOrder();
 
@@ -40,7 +40,7 @@ test("words, codes and the beginning of words lead to work items from every page
   const talk = await create("SEA", "Colors of the season");
   await send(page, "post", `/work-items/${talk.id}/comments`, { body: "Could we show a zebra until <b>the</b> page is there?" });
   const plan = await create("SEA", "Plan for the zoo");
-  await send(page, "put", `/documents/work_item/${plan.id}`, { version: 0, schema_version: 1, content: [paragraph("Every animal gets a page, first the zebras and then the lions.")] });
+  await send(page, "put", `/documents/work_item/${plan.id}`, { version: 0, schema_version: schemaVersion, content: [paragraph("Every animal gets a page, first the zebras and then the lions.")] });
   await create("SHH", "Zebra surprise");
 
   await page.goto("/acme-corp/settings/profile");

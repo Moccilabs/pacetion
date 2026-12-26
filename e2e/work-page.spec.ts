@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { capture, heading, runInOrder, secondBrowser, signIn } from "./helpers";
+import { capture, heading, runInOrder, schemaVersion, secondBrowser, signIn } from "./helpers";
 
 runInOrder();
 
@@ -127,10 +127,10 @@ test("a description is written, and nobody overwrites the text of somebody else"
   type Text = { version: number; content: unknown[] };
   const document = `/documents/work_item/${main.id}`;
   const { version, content } = (await (await page.request.get(api + document)).json()) as Text;
-  const changed = await send<Text>(page, "put", document, { version, schema_version: 2, content: content.slice(0, 3) }, 200);
+  const changed = await send<Text>(page, "put", document, { version, schema_version: schemaVersion, content: content.slice(0, 3) }, 200);
   await expect(other.getByText("Rafi Pratama changed this description while you were editing")).toBeVisible();
   await expect(editor(other)).toContainText("Hers again.");
-  await send(page, "put", document, { version: changed.version, schema_version: 2, content }, 200);
+  await send(page, "put", document, { version: changed.version, schema_version: schemaVersion, content }, 200);
   await other.context().close();
 });
 
