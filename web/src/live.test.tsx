@@ -97,10 +97,19 @@ describe("an open page", () => {
       return { body: { items: [person("u2", "Second")], total: 2 } };
     });
     act(() => stream.send("reset"));
-    await userEvent.click(await screen.findByRole("button", { name: "Show more" }));
-    await waitFor(() => expect(answer).toBeTruthy());
+    const more = await screen.findByRole("button", { name: "Show more" });
+    // Everything is loaded again. The click comes while the page looks whether it may still be here.
+    let checked: (() => void) | undefined;
+    server.on("GET /api/v1/me", async () => {
+      if (!checked) await new Promise<void>((resolve) => (checked = resolve));
+      return { body: server.state.user };
+    });
     name = "First, renamed";
     act(() => stream.send("reset"));
+    await waitFor(() => expect(checked).toBeTruthy());
+    await userEvent.click(more);
+    await waitFor(() => expect(answer).toBeTruthy());
+    checked!();
     await pause(500);
     expect(screen.queryByText("First, renamed")).toBeNull();
     answer!();

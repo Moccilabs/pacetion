@@ -39,7 +39,7 @@ RUN apk add --no-cache ca-certificates tzdata postgresql18-client \
 COPY --from=build /out/pacetion /usr/local/bin/pacetion
 # Node.js runs the collab service. musl looks for libraries in /usr/local/lib, too.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /usr/local/lib/
+COPY --from=node /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /usr/lib/libatomic.so.1 /usr/local/lib/
 COPY --from=collab /src/collab/dist/collab.mjs /usr/local/lib/pacetion/collab.mjs
 # The image contains the core (AGPL-3.0) and the paid features (commercial license).
 COPY LICENSE /licenses/LICENSE
