@@ -74,8 +74,8 @@ const roomForNumber = 14;
 function People({ people, total }: { people: TeamPerformance["people"]; total: number }) {
   return (
     <>
-      {/* More people than there is room for: the rest is to the right. */}
-      <ul className="-mx-5 flex gap-4 overflow-x-auto px-5 pb-1">
+      {/* More people than there is room for: the rest is to the right. `relative` keeps their hidden text in there, too. */}
+      <ul className="relative -mx-5 flex gap-4 overflow-x-auto px-5 pb-1">
         {people.map(({ person, assigned, completed: { count: completed, percent } }, n) => (
           <li key={person.user_id} title={`${person.name}: ${completed} of ${assigned} completed`} className="flex min-w-[68px] flex-1 flex-col items-center gap-3">
             <span aria-hidden className="relative flex h-[220px] w-full flex-col justify-end overflow-hidden rounded-md bg-hatch">
