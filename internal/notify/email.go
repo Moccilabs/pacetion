@@ -75,6 +75,7 @@ type Unread struct {
 	Project     string     // its identifier
 	Open        int        // how many work items the recipient still has in a cycle
 	Comment     string     // how it begins
+	Described   bool       // for a mention that is in the description of the work item
 	DueDate     *time.Time // of the work item, or for a reminder the date that it is about
 	From, To    string     // names of statuses
 	Completed   bool
@@ -326,6 +327,9 @@ func words(u Unread, today time.Time) (lead, detail string) {
 	case mention:
 		if u.PageID != nil {
 			return actor + " mentioned you in a page", ""
+		}
+		if u.Described {
+			return actor + " mentioned you in a description", ""
 		}
 		return actor + " mentioned you", u.Comment
 	case comment:

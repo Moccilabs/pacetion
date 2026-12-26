@@ -1,8 +1,10 @@
-import { BlockNoteSchema, createBlockSpec, createCodeBlockSpec, createHeadingBlockSpec, createInlineContentSpec, defaultBlockSpecs, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
+import { BlockNoteSchema, createBlockSpec, createCodeBlockSpec, createHeadingBlockSpec, createInlineContentSpec, createStyleSpecFromTipTapMark, defaultBlockSpecs, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
 import { headingLevels } from "./index";
 
 const { paragraph, bulletListItem, numberedListItem, checkListItem, quote, table } = defaultBlockSpecs;
-const { bold, italic, underline, strike, code } = defaultStyleSpecs;
+const { bold, italic, underline, strike } = defaultStyleSpecs;
+/** Code that can also be bold or a link, as schema.json allows it. BlockNote alone would take everything else away. */
+const code = createStyleSpecFromTipTapMark(defaultStyleSpecs.code.implementation.mark.extend({ excludes: "" }), "boolean");
 
 /** Something in a text that is no text itself, with its properties. */
 export type Embed = { type: "mention"; id: string; user: string } | { type: "workItem"; item: string } | { type: "image"; file: string; name: string };

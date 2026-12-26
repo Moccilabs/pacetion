@@ -35,7 +35,9 @@ const isListItem = ({ type }: Block) => type === "bulletListItem" || type === "n
 const inlineOf = ({ content }: Block): Inline[] => (Array.isArray(content) ? content : []);
 
 const list = "flex flex-col gap-2.5 leading-[21px] text-muted-foreground";
-const inside = "mt-2.5 flex flex-col gap-2.5";
+const inside = "mt-2.5 flex flex-col gap-2.5 text-foreground";
+/** The dots change with the depth, as in the editor. */
+const dots = "list-disc [ul_&]:list-[circle] [ul_ul_&]:list-[square]";
 
 function Run({ blocks }: { blocks: Block[] }): ReactNode {
   const block = blocks[0]!;
@@ -46,7 +48,7 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
   );
   switch (block.type) {
     case "bulletListItem":
-      return <ul className={`${list} list-disc pl-4`}>{blocks.map(listItem)}</ul>;
+      return <ul className={`${list} ${dots} pl-4`}>{blocks.map(listItem)}</ul>;
     case "numberedListItem":
       return (
         <ol start={block.props.start ?? 1} className={`${list} list-decimal pl-6`}>
@@ -62,7 +64,7 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
                 label={<Text content={inlineOf(item)} />}
                 checked={item.type === "checkListItem" && item.props.checked}
                 disabled
-                className="items-start! text-[14px]! *:first:mt-[2.5px] [&_input]:opacity-100!"
+                className="flex! items-start! text-[14px]! *:first:mt-[2.5px] [&_input]:opacity-100!"
               />
               {item.children.length > 0 && (
                 <div className={`${inside} pl-6`}>
@@ -94,15 +96,21 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
           {children}
         </>
       );
-    case "codeBlock":
+    case "codeBlock": {
+      const code = block.content.map(({ text }) => text).join("");
       return (
         <>
           <pre className="overflow-x-auto rounded-lg border border-border bg-muted px-3.5 py-3 font-mono text-[13px] leading-5">
-            <code>{block.content.map(({ text }) => text).join("")}</code>
+            <code>
+              {code}
+              {/* A browser leaves out the last line when it is empty. */}
+              {(code === "" || code.endsWith("\n")) && "\n"}
+            </code>
           </pre>
           {children}
         </>
       );
+    }
     case "table": {
       const { headerRows, headerCols, rows } = block.content;
       return (
@@ -116,7 +124,7 @@ function Run({ blocks }: { blocks: Block[] }): ReactNode {
                       const isHeader = (headerRows && row === 0) || (headerCols && column === 0);
                       const Cell = isHeader ? "th" : "td";
                       return (
-                        <Cell key={column} colSpan={colspan} rowSpan={rowspan} className={`h-9 min-w-24 border border-border px-2.5 py-1.5 align-top ${isHeader ? "bg-muted font-semibold" : ""}`}>
+                        <Cell key={column} colSpan={colspan} rowSpan={rowspan} className={`h-9 min-w-30 border border-border px-2.5 py-1.5 align-top ${isHeader ? "bg-muted font-semibold" : ""}`}>
                           <Text content={content} />
                         </Cell>
                       );
@@ -169,7 +177,7 @@ const listItem = (item: Block) => (
   <li key={item.id}>
     <Text content={inlineOf(item)} />
     {item.children.length > 0 && (
-      <div className={inside}>
+      <div className={`${inside} ${item.type === "bulletListItem" ? "ml-2" : ""}`}>
         <Blocks blocks={item.children} />
       </div>
     )}
@@ -178,7 +186,8 @@ const listItem = (item: Block) => (
 
 /** Parts of a text have nothing but their place. */
 const Text = ({ content, isParagraph = false }: { content: Inline[]; isParagraph?: boolean }) => (
-  <span className="whitespace-pre-wrap">
+  // An empty line keeps its height, as in the editor.
+  <span className="whitespace-pre-wrap empty:before:content-['\200b']">
     {content.map((part, n) => {
       if (part.type === "text") return <Fragment key={n}>{styled(part)}</Fragment>;
       if (part.type !== "link") return <EmbedView key={n} embed={embedOf(part)} isAlone={isParagraph && content.length === 1} />;

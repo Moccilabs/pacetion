@@ -66,7 +66,7 @@ export class Hosts {
 function isAlone({ dom, embed }: Host): boolean {
   const line = embed.type === "workItem" && dom.closest('[data-content-type="paragraph"] > .bn-inline-content');
   if (!line || line.querySelectorAll("[data-inline-content-type]").length !== 1) return false;
-  return [...line.childNodes].every((node) => node.contains(dom) || node.textContent === "" || (node instanceof Element && node.matches(".page-cursor")));
+  return [...line.childNodes].every((node) => node.contains(dom) || node.textContent === "" || (node instanceof Element && node.matches(".text-cursor")));
 }
 
 const same = (a: ReadonlySet<number>, b: ReadonlySet<number>) => a.size === b.size && [...a].every((key) => b.has(key));

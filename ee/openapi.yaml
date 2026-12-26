@@ -62,7 +62,7 @@ components:
           format: date-time
           type: string
         state:
-          description: "ended: everything here goes on as before."
+          description: "ended: everything here goes on as before. In the cloud this is about the plan of the workspace."
           enum:
             - active
             - ended
@@ -159,6 +159,194 @@ components:
         - type
         - name
       type: object
+    BillingBody:
+      additionalProperties: false
+      properties:
+        can_pay:
+          description: Whether there is a payment provider.
+          type: boolean
+        ends_at:
+          description: When the workspace gets the free plan, unless somebody pays before that.
+          format: date-time
+          type: string
+        payment:
+          $ref: "#/components/schemas/BillingPaymentBody"
+          description: Missing before the first payment.
+        plan:
+          $ref: "#/components/schemas/BillingPlanBody"
+          description: What the workspace has now. It may be a plan that is no longer in plans.
+        plans:
+          description: All plans that people can choose.
+          items:
+            $ref: "#/components/schemas/BillingPlanBody"
+          type: array
+        renews_at:
+          description: The next payment.
+          format: date-time
+          type: string
+        state:
+          description: "past_due: the last payment failed. The workspace keeps its plan until ends_at, and has the free one when that is missing. cancelled: it goes on until ends_at. ended: a subscription is over, and the workspace has the free plan."
+          enum:
+            - free
+            - trialing
+            - active
+            - cancelled
+            - past_due
+            - ended
+          type: string
+        trial_ends_at:
+          format: date-time
+          type: string
+        usage:
+          items:
+            $ref: "#/components/schemas/BillingUsageBody"
+          type: array
+        waiting:
+          $ref: "#/components/schemas/BillingWaitingBody"
+          description: The plan that somebody went to the payment provider for. Missing as soon as it is paid.
+      required:
+        - plan
+        - state
+        - usage
+        - plans
+        - can_pay
+      type: object
+    BillingCardBody:
+      additionalProperties: false
+      properties:
+        brand:
+          examples:
+            - Visa
+          type: string
+        expires:
+          examples:
+            - 08/28
+          type: string
+        last4:
+          examples:
+            - "4242"
+          type: string
+      required:
+        - brand
+        - last4
+      type: object
+    BillingLimitBody:
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+            - seats
+            - projects
+            - storage
+          type: string
+        max:
+          description: In bytes for storage.
+          format: int64
+          type: integer
+      required:
+        - kind
+        - max
+      type: object
+    BillingPaymentBody:
+      additionalProperties: false
+      properties:
+        billing_email:
+          type: string
+        card:
+          $ref: "#/components/schemas/BillingCardBody"
+      type: object
+    BillingPlanBody:
+      additionalProperties: false
+      properties:
+        billed:
+          enum:
+            - monthly
+            - yearly
+          type: string
+        currency:
+          examples:
+            - USD
+          type: string
+        description:
+          type: string
+        features:
+          description: Clients ignore names that they do not know.
+          items:
+            type: string
+          type: array
+        id:
+          examples:
+            - pro
+          type: string
+        limits:
+          description: Kinds that are missing are unlimited.
+          items:
+            $ref: "#/components/schemas/BillingLimitBody"
+          type: array
+        name:
+          examples:
+            - Pro
+          type: string
+        popular:
+          type: boolean
+        price:
+          description: For one seat and one month, in the smallest unit of the currency.
+          examples:
+            - 800
+          format: int64
+          type: integer
+        trial_days:
+          description: How long the first subscription of a workspace is free, or 0.
+          format: int64
+          type: integer
+      required:
+        - id
+        - name
+        - price
+        - currency
+        - billed
+        - popular
+        - trial_days
+        - limits
+        - features
+      type: object
+    BillingUsageBody:
+      additionalProperties: false
+      properties:
+        kind:
+          description: "seats: members who are not guests, and open invites. projects: those that are not archived."
+          enum:
+            - seats
+            - projects
+            - storage
+          type: string
+        max:
+          description: Missing when the plan has no limit.
+          format: int64
+          type: integer
+        used:
+          description: In bytes for storage. It can be more than the limit after a change to a smaller plan.
+          format: int64
+          type: integer
+      required:
+        - kind
+        - used
+      type: object
+    BillingWaitingBody:
+      additionalProperties: false
+      properties:
+        plan:
+          description: The ID of the plan.
+          examples:
+            - pro
+          type: string
+        since:
+          format: date-time
+          type: string
+      required:
+        - plan
+        - since
+      type: object
     ChangeBody:
       additionalProperties: false
       properties:
@@ -219,6 +407,55 @@ components:
       required:
         - location
         - message
+      type: object
+    InvoiceBody:
+      additionalProperties: false
+      properties:
+        amount:
+          description: In the smallest unit of the currency.
+          format: int64
+          type: integer
+        created_at:
+          format: date-time
+          type: string
+        currency:
+          examples:
+            - USD
+          type: string
+        description:
+          type: string
+        id:
+          type: string
+        number:
+          examples:
+            - INV-2026-09
+          type: string
+        status:
+          description: paid, open, refunded or void. Clients show other names as they are.
+          examples:
+            - paid
+          type: string
+      required:
+        - id
+        - number
+        - created_at
+        - description
+        - amount
+        - currency
+        - status
+      type: object
+    InvoicesOutputBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/InvoiceBody"
+          type: array
+        next_cursor:
+          description: Missing on the last page.
+          type: string
+      required:
+        - items
       type: object
     LicenseBody:
       additionalProperties: false
@@ -300,6 +537,55 @@ components:
         - key
         - version
       type: object
+    OpenCheckoutBody:
+      additionalProperties: false
+      properties:
+        plan:
+          description: The ID of the plan. The free one opens the page that ends the subscription.
+          examples:
+            - pro
+          maxLength: 32
+          type: string
+      required:
+        - plan
+      type: object
+    PaymentPageBody:
+      additionalProperties: false
+      properties:
+        url:
+          description: A page of the payment provider. It works for a short time, and only for this workspace.
+          type: string
+      required:
+        - url
+      type: object
+    PlanLimit:
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+            - seats
+            - projects
+            - storage
+          type: string
+        max:
+          description: In bytes for storage.
+          format: int64
+          type: integer
+        plan:
+          description: The name of the plan.
+          examples:
+            - Free
+          type: string
+        used:
+          description: What the workspace has. It can be more than the limit when the plan was a larger one before.
+          format: int64
+          type: integer
+      required:
+        - kind
+        - plan
+        - max
+        - used
+      type: object
     Problem:
       additionalProperties: false
       properties:
@@ -318,6 +604,9 @@ components:
           items:
             $ref: "#/components/schemas/FieldProblem"
           type: array
+        limit:
+          $ref: "#/components/schemas/PlanLimit"
+          description: "With plan_limit: the limit that is reached."
         request_id:
           description: Find the request in the server log with this ID.
           type: string
@@ -1135,3 +1424,370 @@ paths:
       tags:
         - Audit log
       x-paid-feature: audit_log
+  /api/v1/workspaces/{slug}/billing:
+    get:
+      description: "For owners, and only in the cloud: other installations answer 404. What it has, what it uses, and what else there is."
+      operationId: get-billing
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Error
+      security:
+        - session: []
+      summary: Get the plan of a workspace
+      tags:
+        - Billing
+  /api/v1/workspaces/{slug}/billing/checkout:
+    delete:
+      description: "For owners, and only in the cloud: other installations answer 404. For people who come back without having paid. If they did pay, they have the plan afterwards."
+      operationId: cancel-checkout
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Stop waiting for a payment
+      tags:
+        - Billing
+    post:
+      description: "For owners, and only in the cloud: other installations answer 404. Answers with a page of the payment provider. The plan changes when the provider has reported that it is paid. 409 with the code `plan_current` means that the workspace has it already, and 503 with `billing_unavailable` that the provider does not answer."
+      operationId: open-checkout
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpenCheckoutBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentPageBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Choose another plan
+      tags:
+        - Billing
+  /api/v1/workspaces/{slug}/billing/invoices:
+    get:
+      description: "For owners, and only in the cloud: other installations answer 404. They come from the payment provider, the latest first."
+      operationId: list-invoices
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The next_cursor of the page before.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: The next_cursor of the page before.
+            maxLength: 255
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 20
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoicesOutputBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: List invoices
+      tags:
+        - Billing
+  /api/v1/workspaces/{slug}/billing/invoices/all:
+    get:
+      description: "For owners, and only in the cloud: other installations answer 404. A ZIP file with the PDF files, at most the latest 1000."
+      operationId: download-invoices
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/zip:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The file
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Download all invoices
+      tags:
+        - Billing
+  /api/v1/workspaces/{slug}/billing/invoices/{invoice}/file:
+    get:
+      description: "For owners, and only in the cloud: other installations answer 404. The PDF file that the payment provider has made."
+      operationId: download-invoice
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+        - description: The ID of the invoice.
+          in: path
+          name: invoice
+          required: true
+          schema:
+            description: The ID of the invoice.
+            maxLength: 255
+            type: string
+      responses:
+        "200":
+          content:
+            application/pdf:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: The file
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Download an invoice
+      tags:
+        - Billing
+  /api/v1/workspaces/{slug}/billing/portal:
+    post:
+      description: "For owners, and only in the cloud: other installations answer 404. Answers with a page of the payment provider, which keeps cards and addresses. Pacetion never sees them."
+      operationId: open-payment-page
+      parameters:
+        - description: The workspace's part of the URL.
+          in: path
+          name: slug
+          required: true
+          schema:
+            description: The workspace's part of the URL.
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentPageBody"
+          description: OK
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Service Unavailable
+      security:
+        - session: []
+      summary: Change the payment method
+      tags:
+        - Billing

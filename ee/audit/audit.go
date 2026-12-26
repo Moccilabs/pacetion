@@ -61,6 +61,7 @@ var kinds = map[string]kind{
 
 	string(event.WorkspaceCreated): {GroupWorkspaceSettings, "Workspace created", nameOfSubject},
 	string(event.WorkspaceUpdated): {GroupWorkspaceSettings, "Workspace settings changed", changesOnly},
+	string(event.BillingChanged):   {GroupWorkspaceSettings, "Plan changed", changesOnly},
 
 	string(event.IntegrationConnected):    {GroupIntegrations, "Integration connected", withAccount},
 	string(event.IntegrationUpdated):      {GroupIntegrations, "Integration settings changed", changedIntegration},

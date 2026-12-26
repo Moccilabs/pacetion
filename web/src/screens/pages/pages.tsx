@@ -8,7 +8,7 @@ import { Icon } from "../../components/icon";
 import { count } from "../../time";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
-import { ArchivedBar } from "./bars";
+import { ArchivedBar } from "../../components/status-bar";
 import { type Place, useNewPage } from "./changes";
 import { PagesPanel, PageTree, usePages } from "./panel";
 import { treeOf } from "./tree";

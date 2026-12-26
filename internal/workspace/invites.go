@@ -85,6 +85,10 @@ func (s *Service) createInvites(ctx context.Context, actor authz.Actor, people [
 				return err
 			}
 		}
+		seats, err := s.holdSeats(ctx, tx, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
 		var members map[string]bool
 		if created, members, err = s.addInvites(ctx, tx, q, actor, people); err != nil {
 			return err
@@ -97,7 +101,10 @@ func (s *Service) createInvites(ctx context.Context, actor authz.Actor, people [
 		if len(problems) > 0 {
 			return rowProblems(problems)
 		}
-		return nil
+		if !slices.ContainsFunc(people, func(p newInvite) bool { return takesSeat(p.Role) }) {
+			return nil
+		}
+		return seats.Check(ctx)
 	})
 	return created, err
 }
@@ -215,6 +222,10 @@ func (s *Service) renewInvite(ctx context.Context, actor authz.Actor, id uuid.UU
 		if err != nil {
 			return err
 		}
+		seats, err := s.holdSeats(ctx, tx, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
 		created, members, err := s.addInvites(ctx, tx, q, actor, []newInvite{{Email: old.Email, Role: authz.Role(old.Role)}})
 		if err != nil {
 			return err
@@ -223,7 +234,10 @@ func (s *Service) renewInvite(ctx context.Context, actor authz.Actor, id uuid.UU
 			return errAlreadyMember
 		}
 		renewed = created[0]
-		return nil
+		if !takesSeat(renewed.Role) {
+			return nil
+		}
+		return seats.Check(ctx)
 	})
 	return renewed, err
 }

@@ -34,6 +34,10 @@ const (
 	WorkspaceArchived Type = "workspace.archived"
 	WorkspaceRestored Type = "workspace.restored"
 
+	// BillingChanged is about the plan of a workspace in the cloud, and whether it is paid for. It has
+	// no actor: the payment provider has reported it.
+	BillingChanged Type = "billing.changed"
+
 	// InviteCreated and InviteRevoked are about one address. An invite that is replaced
 	// by a newer one counts as revoked; one that is accepted leads to MemberJoined.
 	InviteCreated Type = "invite.created"
@@ -86,6 +90,8 @@ const (
 	// WorkItemDeleted has no actor: it happens to what was archived long enough ago. It is all
 	// that remains of the work item, and names its code.
 	WorkItemDeleted Type = "work_item.deleted"
+	// WorkItemMentioned is published once for everyone who is mentioned in the description, as mentioned_ids.
+	WorkItemMentioned Type = "work_item.mentioned"
 
 	// CycleUpdated lists the fields that changed. It is also published when a cycle loses its lead,
 	// because that person no longer sees the project. Work items that lose their cycle with
@@ -135,9 +141,9 @@ const (
 	AttachmentAdded   Type = "attachment.added"
 	AttachmentRemoved Type = "attachment.removed"
 
-	// DocumentUpdated is published for every time that someone saves a formatted text, and at most
-	// every 10 minutes for everyone who writes a page together with others. The subject is what the
-	// text belongs to, such as a work item.
+	// DocumentUpdated is published when someone changes a formatted text of any kind, in the editor or
+	// through the API, but at most once in 10 minutes for each person and text. The subject is what
+	// the text belongs to, such as a work item.
 	DocumentUpdated Type = "document.updated"
 
 	// ViewCreated, ViewUpdated and ViewDeleted are about a saved view. Only its owner may learn of

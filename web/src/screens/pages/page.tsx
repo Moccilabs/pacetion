@@ -7,7 +7,7 @@ import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } 
 import { api, type Page, type Project, type User, type Workspace } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
 import { docsKey, pageQuery, pageTextQuery } from "../../api/queries";
-import type { Snapshot } from "../../collab/shared-text";
+import { stateOf, useSaying, useWarning } from "../../collab/use-saving";
 import { useOthers, useSharedText } from "../../collab/use-shared-text";
 import { AppShell } from "../../components/app-shell";
 import { Avatar } from "../../components/avatar";
@@ -20,7 +20,7 @@ import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
 import { ReadableText } from "../work-item/blocks";
 import { Discard, UnsavedGuard, useUnsaved } from "../work-item/unsaved";
-import { StatusBar } from "./bars";
+import { StatusBar } from "../../components/status-bar";
 import { PageBar } from "./page-bar";
 import { PagesPanel } from "./panel";
 import { Title, useTitle } from "./title";
@@ -57,16 +57,13 @@ export function PageScreen(props: Props) {
   );
 }
 
-/** How long the line below the title waits before it follows what somebody types here. */
-const quiet = 20_000;
-
 function OpenPage({ user, workspace, project, page }: Props & { page: Page }) {
   const { slug } = workspace;
   const place = { slug, project: page.project };
   const textPlace = useMemo((): TextPlace => ({ slug, owner: { type: "page", id: page.id } }), [slug, page.id]);
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { text, snapshot, discard } = useSharedText(slug, page.id, user);
+  const { text, snapshot, discard } = useSharedText(slug, textPlace.owner, user);
   const others = useOthers(text, user.id);
   const stored = useQuery(pageTextQuery(slug, page.id));
   const [asking, setAsking] = useState(false);
@@ -112,7 +109,7 @@ function OpenPage({ user, workspace, project, page }: Props & { page: Page }) {
       {...(project && { project })}
       parent={<span className="max-w-60 truncate">{page.project.name}</span>}
       actions={<InviteButton workspace={workspace} />}
-      banner={<StatusBar snapshot={snapshot} isArchived={isArchived} onRetry={() => text?.retry()} onDiscard={() => setAsking(true)} />}
+      banner={<StatusBar what="page" snapshot={snapshot} isArchived={isArchived} onRetry={() => text?.retry()} onDiscard={() => setAsking(true)} />}
     >
       <title>{`${title.value || untitled} · ${page.project.name} · Pacetion`}</title>
       <div className="flex min-h-0 flex-1">
@@ -181,14 +178,6 @@ function OpenPage({ user, workspace, project, page }: Props & { page: Page }) {
   );
 }
 
-/** "Saved" is only said when the server has everything that was typed here. */
-function stateOf({ status, isSaved, isKept }: Snapshot, title: ReturnType<typeof useTitle>): string {
-  if (isSaved && title.isSaved) return "Saved";
-  if (title.hasFailed || title.conflict || status === "too_large") return "Not saved";
-  if (status === "online" || status === "connecting") return "Saving…";
-  return isKept && title.isSaved ? "Saved in this browser" : "Not saved";
-}
-
 /** Words that somebody reads in a minute. */
 const speed = 200;
 
@@ -207,34 +196,4 @@ function About({ page, blocks }: { page: Page; blocks: Block[] }) {
       <span className="min-w-0 break-words">{parts.join(" · ")}</span>
     </p>
   );
-}
-
-/** Calls the function when something was saved, but not again and again while somebody types. */
-function useSaying(isSaved: boolean, onSaved: () => void) {
-  const saved = useEffectEvent(onSaved);
-  const [wasUnsaved, setWasUnsaved] = useState(false);
-  if (!isSaved && !wasUnsaved) setWasUnsaved(true);
-  const last = useRef(0);
-  useEffect(() => {
-    if (!wasUnsaved || !isSaved) return;
-    const timer = setTimeout(
-      () => {
-        last.current = Date.now();
-        setWasUnsaved(false);
-        saved();
-      },
-      Math.max(0, last.current + quiet - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [isSaved, wasUnsaved]);
-}
-
-/** Lets the browser ask before it closes the tab. */
-function useWarning(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [active]);
 }

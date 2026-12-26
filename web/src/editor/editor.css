@@ -1,6 +1,9 @@
 /* The text looks as it does for reading, see blocks.tsx. The rules of the editor are not in a layer. */
 .pacetion-editor.bn-editor {
-  padding-inline: 14px;
+  /* What sticks out, such as the name at a cursor, goes into the space next to the text, and no further. */
+  margin-inline: -16px;
+  padding-inline: 16px;
+  overflow-x: clip;
   font-family: var(--font-sans);
   font-size: 14px;
   color: var(--foreground);
@@ -24,6 +27,9 @@
 .pacetion-editor .bn-block-outer {
   line-height: 22px;
 }
+.pacetion-editor:not(.ProseMirror-hideselection) ::selection {
+  background: color-mix(in srgb, var(--info) 22%, transparent);
+}
 .pacetion-editor .bn-block-content {
   padding: 5px 0;
 }
@@ -38,7 +44,7 @@
 }
 .pacetion-editor .bn-block-content[data-content-type="heading"][data-level="3"] {
   --level: 15px;
-  line-height: 20px;
+  line-height: 22px;
 }
 .pacetion-editor .bn-block-content[data-content-type="heading"] :is(h1, h2, h3) {
   font-size: inherit;
@@ -46,9 +52,40 @@
 }
 .pacetion-editor .bn-block-content[data-content-type$="ListItem"] {
   color: var(--muted-foreground);
+  line-height: 21px;
+}
+.pacetion-description > .bn-block-group > .bn-block-outer:first-child > .bn-block > .bn-block-content[data-content-type="heading"] {
+  padding-top: 5px;
 }
 .pacetion-editor .bn-block-content[data-content-type="checkListItem"] input {
-  accent-color: var(--primary);
+  position: relative;
+  box-sizing: border-box;
+  margin: 2.5px 8px 2.5px 0;
+  width: 16px;
+  height: 16px;
+  appearance: none;
+  border: 1px solid var(--input);
+  border-radius: 4px;
+  background: var(--background);
+}
+.pacetion-editor .bn-block-content[data-content-type="checkListItem"] input:checked {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.pacetion-editor .bn-block-content[data-content-type="checkListItem"] input:checked::after {
+  position: absolute;
+  top: 1px;
+  left: 4.5px;
+  rotate: 45deg;
+  border: solid var(--primary-foreground);
+  border-width: 0 1.5px 1.5px 0;
+  width: 5px;
+  height: 9px;
+  content: "";
+}
+.pacetion-editor .bn-block-content[data-content-type="checkListItem"] input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 .pacetion-editor .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
   text-decoration: none;
@@ -56,6 +93,20 @@
 .pacetion-editor [data-content-type="quote"] blockquote {
   border-color: var(--border);
   color: var(--muted-foreground);
+}
+/* The copy for reading has the same places, so that nothing moves when the editor comes. */
+.pacetion-description .bn-block-content[data-content-type="codeBlock"] {
+  padding: 0;
+}
+.pacetion-description .bn-block-content[data-content-type="checkListItem"] > div:has(> input) {
+  height: 21px;
+}
+.pacetion-description.bn-editor .bn-block-content[data-content-type="table"] :is(td, th) > p {
+  min-height: 22px;
+}
+.pacetion-description .bn-block-content[data-content-type="bulletListItem"]::before {
+  justify-content: flex-start;
+  min-width: 16px;
 }
 .pacetion-editor .bn-block-content[data-content-type="codeBlock"] {
   margin: 5px 0;
@@ -161,4 +212,48 @@
 }
 .pacetion-editor .bn-block-content[data-content-type="image"].ProseMirror-selectednode img {
   outline: 2px solid var(--info);
+}
+
+.pacetion-editor.bn-editor .bn-has-placeholder::after,
+.pacetion-editor.bn-editor .bn-has-placeholder > .bn-block-content::after {
+  color: var(--muted-foreground);
+  font-style: normal;
+  opacity: 0.7;
+}
+
+/* Nobody is asked to write where they cannot. */
+.pacetion-description.bn-editor[contenteditable="false"] .bn-has-placeholder::after,
+.pacetion-description.bn-editor[contenteditable="false"] .bn-has-placeholder > .bn-block-content::after {
+  content: none;
+}
+
+/* Where somebody else writes. It takes no room, so that the text does not move with them. */
+.text-cursor {
+  position: relative;
+  margin-inline: -1px;
+  border-inline: 1px solid var(--person);
+  pointer-events: none;
+  word-break: normal;
+}
+.text-cursor-label {
+  position: absolute;
+  bottom: 100%;
+  left: -1px;
+  border-radius: 3px;
+  background: var(--person);
+  padding: 1px 5px;
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+}
+.text-cursor-label-before {
+  right: -1px;
+  left: auto;
 }

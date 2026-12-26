@@ -84,6 +84,10 @@ func (c *collab) replace(ctx context.Context, workspaceID, id uuid.UUID, with re
 		return true, nil
 	case status == http.StatusRequestEntityTooLarge:
 		return false, invalid(errHistory)
+	case status == http.StatusBadRequest:
+		return false, invalid(errShown)
+	case status == http.StatusUnprocessableEntity:
+		return false, errUnreadable
 	}
 	return false, errUnavailable
 }
@@ -139,7 +143,7 @@ func (s *Service) Start(ctx context.Context) {
 			_, _, err := s.collab.send(asking, http.MethodPost, "/recheck", nil)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				s.log.WarnContext(ctx, "the collab service does not answer: open pages lose access with its next regular check", "error", err)
+				s.log.WarnContext(ctx, "the collab service does not answer: open texts lose access with its next regular check", "error", err)
 			}
 		}
 	}()

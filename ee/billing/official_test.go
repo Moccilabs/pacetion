@@ -14,5 +14,8 @@ func TestOfficialBuildHasNoFakeProvider(t *testing.T) {
 		if _, err := Open(name, "secret"); err == nil || !strings.Contains(err.Error(), "this build knows none yet") {
 			t.Errorf("%q: %v", name, err)
 		}
+		if _, err := OpenSubscriptions(name, Connection{}); err == nil || !strings.Contains(err.Error(), "this build knows none yet") {
+			t.Errorf("subscriptions with %q: %v", name, err)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # Pacetion
 
-Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. It needs PostgreSQL, and a small service in the same image with which people [write pages together](#pages).
+Project management for software teams, on your own server. One binary contains the web app, the API and the background worker. It needs PostgreSQL, and a small service in the same image with which people [write pages and descriptions together](#pages).
 
 Pacetion is at an early stage. Today you can install it, create the first account, create workspaces, invite people, manage their roles, create projects with their own statuses, share them with guests, manage labels, track work items in a list and on a board that update while others work, find them by words or codes from everywhere, attach files to them, write pages together at the same time, find out in an inbox or by email what others did, choose what to hear about, be reminded of what is due, see on the home page what is yours in all projects, see how far a project is, plan work in cycles with a burndown, complete them and move what is left, edit work items in a table and save or share its filters and columns as views, restore what was archived, import work items from a CSV file, export a project or the whole workspace, change the settings of workspaces and accounts, back up and restore the installation, and upgrade it safely.
 
@@ -181,13 +181,14 @@ Open pages keep one connection to `/api/v1/workspaces/…/events` to learn of ch
 
 ### Pages
 
-Several people can write a page at the same time. The service `collab` joins what they type. It is in the same image, `docker compose up` starts it, and it needs no internet and no configuration.
+Several people can write a page or the description of a work item at the same time. The service `collab` joins what they type. It is in the same image, `docker compose up` starts it, and it needs no internet and no configuration.
 
-- Without it, pages can be read but not written, and everything else works. `docker compose logs collab` says why it does not run.
+- Without it, pages and descriptions can be read but not written, and everything else works. New work items can still begin with a description. `docker compose logs collab` says why it does not run.
+- A description from an older version is prepared for this when somebody opens it for the first time, and says the same afterwards. If that is not possible, it can only be read, and the log of `collab` has its ID.
 - What the page calls "Saved" is in the database, and so in every backup. What somebody types without a connection stays in their browser until it is back.
 - The app and `collab` know each other by `PACETION_INTERNAL_SECRET`. If it is empty, `migrate` makes one and keeps it in a volume of its own. The app answers `collab` on port 8090: never publish that port.
 - Run one `collab` only. Two of them would not know of each other's changes.
-- After a restore with `-replace`, a page that is still open in a browser can bring its newer text back. Ask people to close their pages first.
+- After a restore with `-replace`, a page or a work item that is still open in a browser can bring its newer text back. Ask people to close them first.
 
 Browsers reach it through the app, with a WebSocket at `/api/v1/collaboration`. Caddy and Traefik pass that on with their defaults. nginx needs `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade` and `proxy_set_header Connection "upgrade"` for this address.
 
@@ -323,7 +324,7 @@ The background jobs delete demos one after the other, so visitors do not notice 
 | `PACETION_SECRET_KEY` | app, migrate, backup, restore | Encrypts stored credentials and signs links, at least 32 characters. Back it up separately. Changing it ends all open invites, join links and reset links, and [GitHub](#github) and [Slack](#slack) have to be connected again |
 | `PACETION_INTERNAL_SECRET` | migrate, app, collab | Optional: with it the app and `collab` know each other, at least 32 characters. Without it, `migrate` makes one |
 | `PACETION_INTERNAL_SECRET_FILE` | migrate, app, collab | Optional, default `/run/pacetion/internal-secret`: where the secret is that `migrate` makes |
-| `PACETION_COLLAB_URL` | app | Address of the service for [pages](#pages), in Compose `http://collab:8081`. Without it, pages can only be read |
+| `PACETION_COLLAB_URL` | app | Address of the service for [pages](#pages), in Compose `http://collab:8081`. Without it, pages and descriptions can only be read |
 | `PACETION_INTERNAL_LISTEN_ADDR` | app | Optional, default `:8090`: where the app answers `collab`, and nobody else. With `PACETION_METRICS`, whoever collects the numbers, too |
 | `PACETION_METRICS` | app | Optional, default `false`: `true` adds `/metrics` for Prometheus at `PACETION_INTERNAL_LISTEN_ADDR`. Not passed on by `compose.yaml`. The [cloud](docs/cloud.md#metrics-and-alarms) has it on |
 | `PACETION_APP_INTERNAL_URL` | collab | Optional, default `http://app:8090` |
@@ -340,6 +341,7 @@ The background jobs delete demos one after the other, so visitors do not notice 
 | `PACETION_S3_REGION` | app, worker | Optional, default `us-east-1` |
 | `PACETION_ALLOWED_PRIVATE_ADDRESSES` | app, worker | Optional: addresses in your own network that Pacetion may load the metadata of an identity provider from, for example `10.0.0.5,192.168.1.0/24` |
 | `PACETION_CLERK_PUBLISHABLE_KEY`, `PACETION_CLERK_SECRET_KEY`, `PACETION_CLERK_WEBHOOK_SECRET` | app, worker | Only for offering Pacetion as a service, where [Clerk signs people in](docs/cloud.md). Without them, Pacetion never contacts Clerk |
+| `PACETION_CLOUD_PLANS_FILE`, `PACETION_BILLING_…` | app, worker | Only for the cloud, too: [plans and payments](docs/cloud.md#plans-and-payments). An installation of your own has no limits |
 | `PACETION_DEMO` | app, worker | Optional, default `false`: `true` makes this installation a [public demo](#public-demo) |
 | `PACETION_DEMO_PER_ADDRESS`, `PACETION_DEMO_MAX_ACTIVE` | app | Optional, default 10 and 300: how many demos one address can open within an hour, and how many there are at once |
 | `PACETION_TRUSTED_PROXIES` | app | Optional: the addresses of the reverse proxy in front of a public demo, for example `172.16.0.0/12`. Only they are believed when they say who the visitor is |
@@ -360,6 +362,7 @@ Compose builds both database URLs from the passwords in `.env`. Only `migrate`, 
 | `pacetion reset-password <email>` | Prints a link with which this user can choose a new password. It works once, for 1 hour. Use it when someone forgot their password and the installation sends no email |
 | `pacetion license …` | Makes and shows license keys, for whoever sells them. See [ee/README.md](ee/README.md) |
 | `pacetion missing-files` | After a restore: lists the uploaded files whose content is not on the disk or in the bucket, without their names. The exit code is 1 if there are any |
+| `pacetion cloud stats` | Counts who pays and who stays, in [cloud mode](docs/cloud.md#numbers) |
 | `pacetion restore-workspace <slug>` | Brings back a workspace that its owner deleted in the last 90 days, with its members. The slug is the workspace's part of the URL |
 | `pacetion active-members` | Prints how many members were active last week, for each workspace and in total. `-week 2026-12-14` takes the week with this day. Someone is active who created, changed or commented on a work item. Guests are left out |
 | `pacetion unread-notifications` | Prints how many notifications in the inbox, reminders included, were still unread after 7 days, for each workspace and in total. It counts what came between 180 and 7 days ago, without those that somebody only gets by email, and without what nobody can open: notifications of archived projects, and of projects that the member may not see any more |
@@ -390,7 +393,7 @@ You need Go 1.27, Node 22.12 or newer, Docker and `make`.
 |---|---|
 | `make setup` | Installs the npm packages |
 | `make check` | Runs all checks and tests except those of the six commands below. It starts a PostgreSQL container for tests on port 55632 |
-| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk. A fake GitHub sends webhooks, and a fake Slack takes messages. Needs `openssl` |
+| `make e2e` | Builds an image that accepts test licenses, starts it with empty volumes and without internet, and walks through the first run, invites, settings and licenses in a browser. A second installation sells a license to the first one, a third one signs people in with a fake identity provider, a fourth one is a public demo, and a fifth one is in [cloud mode](docs/cloud.md) with a fake Clerk and a fake payment provider. A fake GitHub sends webhooks, and a fake Slack takes messages. Needs `openssl` |
 | `make e2e-backup` | Builds the image, backs up an installation while it is written to, and restores it. Also runs the Go tests that need `pg_dump` |
 | `make e2e-upgrade` | Upgrades from an old version, with a migration that fails and without, and goes back. Runs the commands from this file |
 | `make e2e-recovery` | Kills PostgreSQL of the [cloud](docs/cloud.md) while people write, restores it from a second provider, and prints what was lost and how long it took. Also an upgrade that fails there, and the metrics with their alarms. Takes about 20 minutes |
@@ -413,17 +416,18 @@ It prints the p95 of each kind of read and of all together, and deletes the volu
 | `cmd/pacetion` | Commands, and the wiring between modules |
 | `cmd/loadtest` | The people of the [load test](#load-test) |
 | `cmd/fake-github`, `cmd/fake-slack` | Act as GitHub and Slack in `make e2e` |
-| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), HTTP, email, numbers for alarms (`metrics`), requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
+| `internal/platform` | What all modules share: database access, permissions, events, signals to open pages (`live`), reports from other services (`webhook`), uploaded files (`storage`), limits of plans (`quota`), HTTP, email, numbers for alarms (`metrics`), requests to other servers (`outbound`), encryption of stored credentials (`secret`) |
 | `internal/identity`, `internal/workspace` | One directory per module. Modules do not import each other |
 | `internal/identity/clerk` | [Cloud mode](docs/cloud.md): proofs and reports of Clerk, what is turned off. `cmd/fake-clerk` takes the place of Clerk in the tests |
 | `deploy/cloud` | What runs the [cloud](docs/cloud.md): Compose file, backup, restore, upgrade, example alarms |
 | `internal/integration` | Import, export and connections with other services: `connection` keeps them and their secrets, `github` and `slack` use it |
 | `internal/demo` | The [public demo](#public-demo): examples, limits, what is turned off, deletion |
 | `internal/entitlement` | Answers whether a paid feature is allowed. Without the code in `ee`, the answer is always no |
+| `ee/cloud` | [Plans and payments](docs/cloud.md#plans-and-payments) of the cloud. `ee/billing/fake-payments` acts as the payment provider in `make e2e` |
 | `internal/readmodel` | Read-only queries that join the tables of several modules |
 | `migrations` | Database schema. Tables without a workspace policy are listed in `global_tables.txt` |
 | `packages/editor-schema` | The blocks that a formatted text can have, for the server, `collab` and the web app |
-| `collab` | The service that joins what people type into a [page](#pages). It has no access to the database |
+| `collab` | The service that joins what people type into a [page or a description](#pages). It has no access to the database |
 | `web` | React app |
 | `ee`, `web/src/ee` | [Paid features](ee/README.md). The core never imports them, except in `cmd/pacetion/ee.go` and `web/src/paid.ts` |
 

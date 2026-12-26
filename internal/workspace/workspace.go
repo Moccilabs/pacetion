@@ -17,6 +17,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/quota"
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 	"github.com/Moccilabs/pacetion/internal/platform/timezone"
@@ -32,6 +33,8 @@ type Users interface {
 	IDsByEmail(ctx context.Context, tx pgx.Tx, emails []string) (map[string]uuid.UUID, error)
 	// HasOpen tells whether somebody can still use one of the accounts.
 	HasOpen(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (bool, error)
+	// CountOpen counts the accounts that somebody can still use.
+	CountOpen(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (int64, error)
 	Names(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
@@ -57,11 +60,14 @@ type Service struct {
 	// sendsEmail tells whether new invites go out by email. Without it, people copy the links.
 	sendsEmail bool
 	files      *storage.Store
+	limits     *quota.Limits
 }
 
 // New returns the service. jobs must know the jobs from AddJobs.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, projects Projects, links *Links, sendsEmail bool, files *storage.Store) *Service {
-	return &Service{db: db, jobs: jobs, events: event.NewPublisher(jobs), users: users, projects: projects, links: links, sendsEmail: sendsEmail, files: files}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], users Users, projects Projects, links *Links, sendsEmail bool, files *storage.Store, limits *quota.Limits) *Service {
+	s := &Service{db: db, jobs: jobs, events: event.NewPublisher(jobs), users: users, projects: projects, links: links, sendsEmail: sendsEmail, files: files, limits: limits}
+	limits.Count(quota.Seats, s.countSeats)
+	return s
 }
 
 // Workspace is a workspace as one of its members sees it.
@@ -209,8 +215,8 @@ func (s *Service) forMember(ctx context.Context, userID uuid.UUID, slug string) 
 		return Workspace{}, false, nil
 	}
 	var row store.GetMemberWorkspaceRow
-	err = s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
-		row, err = store.New(tx).GetMemberWorkspace(ctx, store.GetMemberWorkspaceParams{Slug: slug, UserID: userID})
+	err = s.db.ReadGlobal(func(q tenancy.Querier) (err error) {
+		row, err = store.New(q).GetMemberWorkspace(ctx, store.GetMemberWorkspaceParams{Slug: slug, UserID: userID})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

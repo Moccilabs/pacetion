@@ -21,6 +21,8 @@ export type Status =
   | "newer"
   /** The installation has no such service. */
   | "missing"
+  /** The text cannot be made ready for editing without changing it. */
+  | "unreadable"
   /** The user may not see the text, or it is gone. */
   | "ended"
   /** The last changes make the text larger than it may be. */
@@ -58,7 +60,7 @@ const maxRetryAfter = 10_000;
 const lastWait = 10_000;
 /** Tries without a connection after which it is time to say so. */
 const patience = 2;
-const final: Status[] = ["outdated", "newer", "missing", "ended", "too_large"];
+const final: Status[] = ["outdated", "newer", "missing", "unreadable", "ended", "too_large"];
 
 /** Changes that come from this browser's own store and not from the keyboard. */
 const restored = Symbol("restored");
@@ -241,8 +243,9 @@ export class SharedText {
         token: () => this.#token,
         onSynced: ({ state }) => state && this.#onSynced(),
         onStateless: ({ payload }) => this.#onStored(readStored(payload)),
-        // The service says why in its own words. The app knows more, so the next try asks that.
-        onAuthenticationFailed: () => this.#hangUp(),
+        // The service says why in its own words. The app knows more, so the next try asks that. Only what is
+        // wrong with the text itself is something that the app never finds out.
+        onAuthenticationFailed: ({ reason }) => (reason === reasons.unreadable ? this.#end("unreadable") : this.#hangUp()),
       });
       this.#provider.attach();
     }

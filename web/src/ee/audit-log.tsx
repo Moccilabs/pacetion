@@ -3,12 +3,14 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch as useAddress } from "@tanstack/react-router";
 import { Fragment, type ReactNode } from "react";
 import type { User, Workspace } from "../api/client";
+import { useCloud } from "../cloud";
 import { Button, buttonClass, Spinner } from "../components/button";
 import { Alert } from "../components/feedback";
 import { Checkbox } from "../components/field";
 import { Icon, type IconSvgElement } from "../components/icon";
 import { Popover } from "../components/popover";
 import { useSearch } from "../components/search-field";
+import { can } from "../roles";
 import { useAccessCheck } from "../screens/members/table-parts";
 import { SettingsPage } from "../screens/settings/settings-page";
 import { choiceClass } from "../screens/work-items/pickers";
@@ -51,6 +53,7 @@ export function AuditLogScreen({ user, workspace }: PageProps) {
   const first = query.data?.pages[0];
   const entries = query.data?.pages.flatMap((page) => page?.items ?? []) ?? [];
   const timezone = user.timezone;
+  const cloud = useCloud();
 
   return (
     <SettingsPage
@@ -60,11 +63,11 @@ export function AuditLogScreen({ user, workspace }: PageProps) {
       description="Who changed access, settings and security, and when."
       aside={first && <KeptFor since={fullDate(dayOf(first.recording_since, timezone))} />}
     >
-      {first === null && <NeedsLicense user={user} slug={workspace.slug} />}
+      {first === null && (cloud ? <NotInPlan workspace={workspace} /> : <NeedsLicense user={user} slug={workspace.slug} />)}
       {first === undefined && (query.error ? <Alert title="Couldn't load the audit log">{query.error.message}</Alert> : <Loading />)}
       {first && (
         <>
-          {first.license.state === "ended" && <LicenseEnded at={first.license.ended_at} />}
+          {first.license.state === "ended" && (cloud ? <PlanChanged /> : <LicenseEnded at={first.license.ended_at} />)}
           {first.empty ? (
             <Message title="Nothing recorded yet">Changes to access, settings and security appear here from now on.</Message>
           ) : (
@@ -139,6 +142,35 @@ function NeedsLicense({ user, slug }: { user: User; slug: string }) {
           <p>The person who manages this installation can add one.</p>
         )}
       </div>
+    </section>
+  );
+}
+
+/** The same in the cloud, where the workspace has a plan instead. */
+function NotInPlan({ workspace }: { workspace: Workspace }) {
+  const title = "The audit log isn't in your plan";
+  return (
+    <section aria-label={title} className="overflow-hidden rounded-lg border border-border bg-card">
+      <h2 className="border-b border-border px-[18px] py-3 text-[14px] leading-5 font-semibold">{title}</h2>
+      <div className="flex flex-col gap-4 p-[18px] text-[14px] leading-5">
+        <p>The audit log shows who changed access, settings and security, and when. Changes are being recorded, and you can read them with a plan that has the audit log.</p>
+        {can(workspace, "billing.manage") ? (
+          <Link to="/$slug/settings/$page" params={{ slug: workspace.slug, page: "billing" }} className={`self-start ${buttonClass({ size: "small" })}`}>
+            See plans
+          </Link>
+        ) : (
+          <p>An owner of the workspace can choose another plan.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function PlanChanged() {
+  return (
+    <section aria-label="Plan" className="flex flex-col gap-2 rounded-lg border border-border bg-warning-muted p-3.5 text-[12px]">
+      <h2 className="text-[13px] font-semibold text-warning">Your plan no longer includes the audit log</h2>
+      <p>Pacetion still records changes, and you can still read and export them.</p>
     </section>
   );
 }

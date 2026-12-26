@@ -43,6 +43,7 @@ var workspaceKinds = map[Type]Kind{
 	WorkspaceUpdated:  {Audited: true, Fields: "name slug description timezone week_start logo_id"},
 	WorkspaceArchived: {Audited: true, Fields: "archived_at"},
 	WorkspaceRestored: {Audited: true, Fields: "archived_at"},
+	BillingChanged:    {Audited: true, Fields: "plan status"},
 
 	InviteCreated:   {Audited: true, Fields: "email role"},
 	InviteRevoked:   {Audited: true, Fields: "email role"},
@@ -75,6 +76,7 @@ var workspaceKinds = map[Type]Kind{
 	WorkItemArchived:       {Fields: "archived_at"},
 	WorkItemRestored:       {Fields: "archived_at"},
 	WorkItemDeleted:        {Fields: "code"},
+	WorkItemMentioned:      {Fields: "mentioned_ids"},
 	WorkItemSubTaskAdded:   {Fields: "work_item_id"},
 	WorkItemSubTaskRemoved: {Fields: "work_item_id"},
 	WorkItemLinked:         {Fields: "work_item_id"},

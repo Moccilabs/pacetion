@@ -1,257 +1,149 @@
+import { ReloadIcon } from "@hugeicons/core-free-icons";
 import { type Block, schemaVersion } from "@pacetion/editor-schema";
-import { plainText } from "@pacetion/editor-schema/convert";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PencilEdit02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, type StoredDocument } from "../../api/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
+import { lazy, type RefObject, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { User } from "../../api/client";
 import { loadAgain } from "../../api/load-again";
 import { descriptionQuery, workItemKey } from "../../api/queries";
-import { Button, Spinner } from "../../components/button";
-import { useCopy } from "../../components/copy";
+import { stateOf, useSaying, useWarning } from "../../collab/use-saving";
+import { useSharedText } from "../../collab/use-shared-text";
+import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
-import { Icon } from "../../components/icon";
-import { knownNames, type TextPlace } from "../../editor/embeds";
+import { StatusBar } from "../../components/status-bar";
+import type { TextPlace } from "../../editor/embeds";
+import type { Point } from "../../editor/shared-editor";
 import { ReadableText } from "./blocks";
 import { Discard, useUnsaved } from "./unsaved";
 
-/** The editor is large, and most people only read. */
-const RichTextEditor = lazy(() => import("./editor"));
-
-type Props = { slug: string; id: string; readOnly: boolean };
-
 const usePlace = (slug: string, id: string) => useMemo((): TextPlace => ({ slug, owner: { type: "work_item", id } }), [slug, id]);
 
-const blocksOf = (document: StoredDocument) => document.content as Block[];
-
-/** The formatted text of a work item. It becomes an editor when somebody clicks on it. */
-export function Description({ slug, id, readOnly }: Props) {
-  const place = usePlace(slug, id);
-  const query = useQuery(descriptionQuery(slug, id));
-  // What the editor started with. Whatever is loaded later does not replace it.
-  const [edited, setEdited] = useState<StoredDocument>();
-  const button = useRef<HTMLButtonElement>(null);
-  const returning = useRef(false);
-  useEffect(() => {
-    if (edited || !returning.current) return;
-    returning.current = false;
-    button.current?.focus();
-  }, [edited]);
-
-  const stored = query.data;
-  if (!stored) {
-    if (!query.error) return <Skeleton />;
-    return (
-      <Alert
-        title="Couldn't load the description"
-        action={
-          <Button variant="outline" size="small" icon={ReloadIcon} onClick={() => void query.refetch()}>
-            Try again
-          </Button>
-        }
-      >
-        {query.error.message}
-      </Alert>
-    );
-  }
-  if (edited) {
-    return (
-      <Editing
-        key={edited.version}
-        slug={slug}
-        id={id}
-        start={edited}
-        stored={stored}
-        onReload={setEdited}
-        onClose={() => {
-          returning.current = true;
-          setEdited(undefined);
-        }}
-      />
-    );
-  }
-
-  const isNewer = stored.schema_version > schemaVersion;
-  const blocks = blocksOf(stored);
-  const canEdit = !readOnly && !isNewer;
-  const edit = () => setEdited(stored);
-  if (blocks.length === 0) {
-    return canEdit ? (
-      <button ref={button} type="button" onClick={edit} className="-mx-2 -my-1 rounded-md px-2 py-1 text-left text-[14px] leading-[22px] text-muted-foreground hover:bg-accent">
-        Add a description…
-      </button>
-    ) : null;
-  }
-  return (
-    <div className="group relative">
-      {/* Those who do not point at the text have the button. */}
-      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
-      <div
-        onClick={(event) => {
-          // Links open, and text can be selected.
-          const isUsed = (event.target as Element).closest("a") !== null || window.getSelection()?.isCollapsed === false;
-          if (canEdit && !isUsed) edit();
-        }}
-        className={`flex flex-col gap-2.5 text-[14px] leading-[22px] break-words ${canEdit ? "cursor-text" : ""}`}
-      >
-        <ReadableText place={place} blocks={blocks} />
-      </div>
-      {canEdit && (
-        <button
-          ref={button}
-          type="button"
-          aria-label="Edit description"
-          title="Edit description"
-          onClick={edit}
-          className="absolute -top-1 right-0 flex size-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground opacity-0 shadow-control group-hover:opacity-100 hover:bg-accent focus-visible:opacity-100"
-        >
-          <Icon icon={PencilEdit02Icon} size={14} />
-        </button>
-      )}
-      {isNewer && !readOnly && (
-        <Warning title="This page is older than the description" actions={<ReloadButton />}>
-          Pacetion was updated since you opened it. Reload the page to edit the description.
-        </Warning>
-      )}
-    </div>
-  );
-}
-
-type EditingProps = Omit<Props, "readOnly"> & {
-  start: StoredDocument;
-  /** What the server has now. */
-  stored: StoredDocument;
-  /** Starts again with another version. */
-  onReload: (latest: StoredDocument) => void;
-  onClose: () => void;
-};
-
-function Editing({ slug, id, start, stored, onReload, onClose }: EditingProps) {
-  const queryClient = useQueryClient();
-  const place = usePlace(slug, id);
-  const read = useRef<() => Block[]>(undefined);
-  const [unsaved, setUnsaved] = useState(false);
-  const [asking, setAsking] = useState(false);
-  // From the moment of the click: the state of the mutation follows a little later.
-  const [saving, setSaving] = useState(false);
-  const { state: copied, copy } = useCopy();
-  useUnsaved(unsaved);
-
-  const save = useMutation({
-    mutationFn: async (blocks: Block[]) => {
-      const params = { path: { slug, owner_type: "work_item" as const, owner_id: id } };
-      const body = { version: start.version, schema_version: schemaVersion, content: blocks };
-      return (await api.PUT("/api/v1/workspaces/{slug}/documents/{owner_type}/{owner_id}", { params, body })).data!;
-    },
-    onSuccess: (saved) => {
-      queryClient.setQueryData(descriptionQuery(slug, id).queryKey, saved);
-      onClose();
-      void loadAgain(queryClient, workItemKey(slug));
-    },
-    onError: (error) => {
-      setSaving(false);
-      if (!(error instanceof ApiError) || error.code !== "version_conflict") return;
-      // Also for reading it, and for the next one who edits it here.
-      const current = error.current as StoredDocument;
-      queryClient.setQueryData(descriptionQuery(slug, id).queryKey, (known) => (known && known.version > current.version ? known : current));
-    },
-  });
-  const { error } = save;
-  const code = error instanceof ApiError ? error.code : undefined;
-  // What somebody else saved comes with a signal, or with the answer that refuses this one.
-  const latest = stored.version > start.version && !saving ? stored : undefined;
-  const isOutdated = code === "editor_outdated";
-
-  const submit = () => {
-    if (saving || latest || isOutdated || !read.current) return;
-    if (!unsaved) return onClose();
-    setSaving(true);
-    save.mutate(read.current());
-  };
-  const cancel = () => (unsaved ? setAsking(true) : onClose());
-  const copyButton = (
-    <Button variant="outline" size="small" onClick={() => read.current && copy(plainText(read.current(), knownNames(queryClient, place)))}>
-      <span aria-live="polite">{{ idle: "Copy my text", copied: "Copied", failed: "Couldn't copy" }[copied]}</span>
-    </Button>
-  );
-  const notice = latest ? (
-    <Warning
-      title={`${latest.updated_by?.name ?? "Someone"} changed this description while you were editing`}
-      actions={
-        <>
-          <Button size="small" onClick={() => onReload(latest)}>
-            Load latest
-          </Button>
-          {copyButton}
-        </>
-      }
-    >
-      Your text is not saved yet. Copy it if you need it, then load the latest version.
-    </Warning>
-  ) : isOutdated ? (
-    <Warning
-      title="This page is out of date"
-      actions={
-        <>
-          <ReloadButton />
-          {copyButton}
-        </>
-      }
-    >
-      Pacetion was updated since you opened it. Your text is not saved yet. Copy it, then reload the page.
-    </Warning>
-  ) : (
-    error && <Alert title="Couldn't save the description">{(error instanceof ApiError && Object.values(error.fields)[0]) || error.message}</Alert>
-  );
-  return (
-    <>
-      <Suspense
-        fallback={
-          <div aria-busy className="flex flex-col gap-2.5 text-[14px] leading-[22px] break-words opacity-60">
-            <ReadableText place={place} blocks={blocksOf(start)} />
-            <Spinner />
-          </div>
-        }
-      >
-        <RichTextEditor
-          label="Description"
-          place={place}
-          initial={blocksOf(start)}
-          onReady={(next) => {
-            read.current = next;
-          }}
-          onEdit={() => setUnsaved(true)}
-          onSave={submit}
-          saving={saving}
-          notice={notice && <div className="px-2 pb-2">{notice}</div>}
-        >
-          <Button variant="ghost" size="small" disabled={saving} onClick={cancel}>
-            Cancel
-          </Button>
-          <Button size="small" loading={saving} disabled={latest !== undefined || isOutdated} onClick={submit}>
-            Save
-          </Button>
-        </RichTextEditor>
-      </Suspense>
-      {asking && <Discard title="Discard your changes?" confirm="Discard" onConfirm={onClose} onClose={() => setAsking(false)} />}
-    </>
-  );
-}
-
-const ReloadButton = () => (
-  <Button size="small" onClick={() => window.location.reload()}>
-    Reload page
-  </Button>
+const Reading = ({ place, blocks }: { place: TextPlace; blocks: Block[] }) => (
+  <div className="flex flex-col gap-2.5 text-[14px] leading-[22px] break-words">
+    <ReadableText place={place} blocks={blocks} />
+  </div>
 );
 
-/** Says next to the text why it cannot be saved. */
-function Warning({ title, actions, children }: { title: string; actions: ReactNode; children: ReactNode }) {
+/** The description as the server has it for reading. */
+export function StoredDescription({ slug, id }: { slug: string; id: string }) {
+  const place = usePlace(slug, id);
+  const query = useQuery(descriptionQuery(slug, id));
+  if (query.data) return query.data.content.length > 0 && <Reading place={place} blocks={query.data.content as Block[]} />;
+  if (!query.error) return <Skeleton />;
   return (
-    <div role="alert" className="mt-2.5 flex flex-col gap-2.5 rounded-lg border border-warning-border bg-warning-muted p-3.5">
-      <p className="text-[13px] font-semibold break-words text-warning">{title}</p>
-      <p className="text-[13px] leading-normal text-muted-foreground">{children}</p>
-      <div className="flex flex-wrap gap-2">{actions}</div>
+    <Alert
+      title="Couldn't load the description"
+      action={
+        <Button variant="outline" size="small" icon={ReloadIcon} loading={query.isFetching} onClick={() => void query.refetch()}>
+          Try again
+        </Button>
+      }
+    >
+      {query.error.message}
+    </Alert>
+  );
+}
+
+const loadEditor = () => import("./shared-description");
+/** The editor is large. When the server has another one by now, the description can still be read. */
+const SharedDescription = lazy(() => loadEditor().catch(() => ({ default: Reading })));
+
+type Props = {
+  user: User;
+  slug: string;
+  id: string;
+  /** The ID of its project, whose people can be mentioned. */
+  project: string;
+  /** Whether nobody can change it, because the work item is archived. */
+  readOnly: boolean;
+  /** Where the page says what is in the way of writing. */
+  bar: HTMLElement | null;
+};
+
+/**
+ * The description of a work item, which everyone in the project can write at the same time. The copy
+ * for reading is there at once, and the text itself comes when somebody sees the place.
+ */
+export function Description({ user, slug, id, project, readOnly, bar }: Props) {
+  const place = usePlace(slug, id);
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const stored = useQuery(descriptionQuery(slug, id)).data;
+  const frame = useRef<HTMLDivElement>(null);
+  const isSeen = useSeen(frame);
+  const [isOpen, setOpen] = useState(false);
+  const { text, snapshot, discard } = useSharedText(slug, isOpen ? place.owner : undefined, user);
+  const [pressed, setPressed] = useState<Point>();
+  const [asking, setAsking] = useState(false);
+  const [hasWritten, setHasWritten] = useState(false);
+  const { status, isLoaded, isSaved, isKept } = snapshot;
+  if (isSeen && !readOnly && !isOpen) setOpen(true);
+  // What somebody typed before it was archived stays until they know that it is not saved.
+  if (readOnly && isOpen && isSaved) setOpen(false);
+  if (!isSaved && !hasWritten) setHasWritten(true);
+
+  // The connection takes about as long as the editor.
+  useEffect(() => {
+    if (isOpen) loadEditor().catch(() => {});
+  }, [isOpen]);
+  // Who may see what has changed, so the route decides what there is to see now.
+  const checkAccess = useEffectEvent(() => void router.invalidate());
+  useEffect(() => {
+    if (status === "ended") checkAccess();
+  }, [status]);
+
+  useSaying(isSaved, () => {
+    void loadAgain(queryClient, descriptionQuery(slug, id).queryKey);
+    void loadAgain(queryClient, workItemKey(slug));
+  });
+  useUnsaved(!isSaved && !isKept && status !== "online");
+  useWarning(!isSaved && !isKept);
+
+  const isNewer = (stored?.schema_version ?? 0) > schemaVersion;
+  const blocks = (stored?.content ?? []) as Block[];
+  const isReachable = status === "online" || status === "offline";
+  const isWaiting = !readOnly && !isNewer && stored?.content.length === 0 && (status === "connecting" || isReachable);
+  const reading = isWaiting ? <p className="text-[14px] leading-[22px] text-muted-foreground">Add a description…</p> : <StoredDescription slug={slug} id={id} />;
+  return (
+    <div ref={frame} className="relative">
+      {text && isLoaded && !isNewer ? (
+        <Suspense fallback={reading}>
+          <SharedDescription key={text.document.guid} place={place} project={project} blocks={blocks} shared={text} canEdit={!readOnly && snapshot.canWrite && isReachable} pressed={pressed} />
+        </Suspense>
+      ) : (
+        // Whoever wants to write already gets the cursor there as soon as that works.
+        <div onPointerUp={({ clientX, clientY }) => window.getSelection()?.isCollapsed !== false && setPressed({ left: clientX, top: clientY })} className={isWaiting ? "cursor-text" : ""}>
+          {reading}
+        </div>
+      )}
+      {hasWritten && isOpen && <span className="pointer-events-none absolute top-full right-0 flex h-8 items-center bg-background pl-2 text-[12px] text-muted-foreground">{stateOf(snapshot)}</span>}
+      {bar && createPortal(isOpen && <StatusBar what="description" snapshot={snapshot} isArchived={false} onRetry={() => text?.retry()} onDiscard={() => setAsking(true)} />, bar)}
+      {asking && (
+        <Discard
+          title="Discard your changes?"
+          confirm="Discard"
+          onConfirm={() => {
+            setAsking(false);
+            void discard();
+          }}
+          onClose={() => setAsking(false)}
+        />
+      )}
     </div>
   );
+}
+
+/** Whether the element has been in view, or almost. */
+function useSeen(element: RefObject<HTMLElement | null>): boolean {
+  const [isSeen, setSeen] = useState(false);
+  useEffect(() => {
+    if (isSeen) return;
+    const observer = new IntersectionObserver((entries) => entries.some(({ isIntersecting }) => isIntersecting) && setSeen(true), { rootMargin: "200px" });
+    observer.observe(element.current!);
+    return () => observer.disconnect();
+  }, [element, isSeen]);
+  return isSeen;
 }
 
 const Skeleton = () => (

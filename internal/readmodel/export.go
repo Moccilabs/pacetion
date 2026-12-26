@@ -29,7 +29,7 @@ func RegisterExport(r *export.Registry) {
 				UNION SELECT created_by FROM work_item_links WHERE workspace_id = $1 UNION SELECT created_by FROM work_item_comments WHERE workspace_id = $1
 				UNION SELECT user_id FROM work_item_comment_mentions WHERE workspace_id = $1 UNION SELECT updated_by FROM documents WHERE workspace_id = $1
 				UNION SELECT created_by FROM files WHERE workspace_id = $1
-				UNION SELECT unnest(ARRAY[created_by, archived_by]) FROM pages WHERE workspace_id = $1 UNION SELECT user_id FROM page_mentions WHERE workspace_id = $1 UNION SELECT completed_by FROM cycles WHERE workspace_id = $1
+				UNION SELECT unnest(ARRAY[created_by, archived_by]) FROM pages WHERE workspace_id = $1 UNION SELECT user_id FROM page_mentions WHERE workspace_id = $1 UNION SELECT user_id FROM work_item_mentions WHERE workspace_id = $1 UNION SELECT completed_by FROM cycles WHERE workspace_id = $1
 				UNION SELECT (result #>> '{lead,id}')::uuid FROM cycles WHERE workspace_id = $1
 				UNION SELECT (jsonb_path_query(result, '$.people[*].id') #>> '{}')::uuid FROM cycles WHERE workspace_id = $1 UNION SELECT user_id FROM notifications WHERE workspace_id = $1
 				UNION SELECT actor_id FROM notifications WHERE workspace_id = $1 UNION SELECT user_id FROM subscriptions WHERE workspace_id = $1

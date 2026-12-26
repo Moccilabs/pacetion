@@ -6,7 +6,7 @@ import { closeCode, maxMessageBytes, maxStateBytes, reasons, sayStored } from "@
 import * as Y from "yjs";
 import { type App, type DocumentPath, type OpenConnection, Refusal, type StoredText } from "./app";
 import { log } from "./log";
-import { adds, blocksOf, firstState, replaced } from "./text";
+import { adds, blocksOf, firstState, isSame, replaced, Unreadable } from "./text";
 
 /** Who is at the other end of a connection. */
 type Context = { userId: string; name: string; sessionId: string; admittedAt: number };
@@ -74,6 +74,7 @@ const pathOf = (name: string): DocumentPath => {
 
 /** What to tell a browser when the app did not do what it was asked for. */
 const refusalOf = (error: unknown) => {
+  if (error instanceof Unreadable) return refuse(reasons.unreadable);
   if (error instanceof Refusal && (error.status === 403 || error.status === 404)) return refuse(reasons.ended);
   log("WARN", "the app does not answer as it should", { error });
   return refuse(reasons.unavailable);
@@ -95,6 +96,16 @@ const readable = (document: Y.Doc, name: string) => {
   }
 };
 
+/** The copy for reading stays as it is, and is all that people get, when the text has something that no editor can show. */
+const firstOf = ({ documentId }: DocumentPath, seed: unknown[]) => {
+  try {
+    return firstState(seed);
+  } catch (error) {
+    log("ERROR", "a text cannot be opened for editing, so it can only be read", { document: documentId, error });
+    throw error;
+  }
+};
+
 export function createService({ app, secret, storeAfter = 1000, storeWithin = 2000, checkEvery = 5000, retryAfter = 1000, trustFor = 8000, authenticateWithin = 5000 }: Options): Service {
   const texts = new WeakMap<Y.Doc, Open>();
   const stopping = new AbortController();
@@ -109,7 +120,7 @@ export function createService({ app, secret, storeAfter = 1000, storeWithin = 20
       const found = await app.load(path);
       if (found.schemaVersion > schemaVersion) throw new Error(`the text has schema ${found.schemaVersion}, and this service knows ${schemaVersion}`);
       if (found.state) return { ...found, state: found.state };
-      const state = firstState(found.seed);
+      const state = firstOf(path, found.seed);
       try {
         const version = await app.store(path, { version: found.version, schemaVersion, state, first: true });
         return { ...found, state, version };
@@ -138,7 +149,7 @@ export function createService({ app, secret, storeAfter = 1000, storeWithin = 20
 
   const rest = (open: Open) =>
     new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, open.restUntil - Date.now());
+      const timer = setTimeout(resolve, Math.max(0, open.restUntil - Date.now()));
       open.wake = () => {
         clearTimeout(timer);
         resolve();
@@ -338,11 +349,16 @@ export function createService({ app, secret, storeAfter = 1000, storeWithin = 20
   /**
    * Gives a text new blocks, unless it is not the version that they were made from. Everyone who has
    * it open sees that, but only once it is stored: an answer that it did not work has to be true.
+   * With 422 it is the stored text that no editor can show, and with 400 it is the new one.
    */
   const replace = async (name: string, body: string): Promise<number> => {
     const giveUpAt = Date.now() + replaceWithin;
     const { version, content, user_id: userId } = JSON.parse(body) as { version: number; content: unknown[]; user_id: string };
-    const opened = await hocuspocus.openDirectConnection(name, { userId, name: "", sessionId: "", admittedAt: 0 });
+    const opened = await hocuspocus.openDirectConnection(name, { userId, name: "", sessionId: "", admittedAt: 0 }).catch((error: unknown) => {
+      if ((error as { reason?: unknown }).reason === reasons.unreadable) return null;
+      throw error;
+    });
+    if (!opened) return 422;
     try {
       const document = opened.document as Document;
       const open = texts.get(document)!;
@@ -350,9 +366,17 @@ export function createService({ app, secret, storeAfter = 1000, storeWithin = 20
       return await document.saveMutex.runExclusive(async () => {
         await store(document, true); // whatever somebody typed counts as another version
         if (open.gone) return 404;
+        const stored = readable(document, name);
+        if (stored && isSame(stored, content)) return 204; // nothing changes, so it does not matter what it was made from
         if (version > open.version) await catchUp(document, open);
         if (open.version !== version || !Y.equalSnapshots(Y.snapshot(document), open.stored)) return 409;
-        const next = replaced(document, content);
+        let next: Y.Doc;
+        try {
+          next = replaced(document, content);
+        } catch (error) {
+          if (error instanceof Unreadable) return 400;
+          throw error;
+        }
         const state = Y.encodeStateAsUpdate(next);
         if (state.length > maxStateBytes) return 413;
         if (Date.now() > giveUpAt) throw new Error("replacing the text took too long");

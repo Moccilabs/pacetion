@@ -2,6 +2,7 @@ package document
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -25,15 +26,17 @@ type Access func(ctx context.Context, user httpapi.User, workspaceID uuid.UUID) 
 const quiet = 10 * time.Minute
 
 var (
-	errOutdatedPage = httpapi.NewProblem(http.StatusConflict, "editor_outdated", "Pacetion was updated. Reload to keep editing this page.")
+	errOutdatedPage = httpapi.NewProblem(http.StatusConflict, "editor_outdated", "Pacetion was updated. Reload to keep editing this text.")
 	errNewerText    = httpapi.NewProblem(http.StatusConflict, "document_newer",
 		"A newer version of Pacetion wrote this text, so this one can only show it.")
 	errUnavailable = httpapi.NewProblem(http.StatusServiceUnavailable, "collaboration_unavailable",
-		"Editing is paused while Pacetion reconnects. You can still read this page.")
+		"Editing is paused while Pacetion reconnects. You can still read this text.")
 	errMissing = httpapi.NewProblem(http.StatusServiceUnavailable, "collaboration_missing",
-		"This installation has no collab service yet, so pages can only be read. Whoever runs the server can add it with the current compose.yaml.")
-	errReadOnly = httpapi.NewProblem(http.StatusConflict, "read_only", "This text can only be read now, not changed.")
-	errNoState  = httpapi.NewProblem(http.StatusConflict, "state_conflict", "Another state has been stored in the meantime.")
+		"This installation has no collab service yet, so texts can only be read. Whoever runs the server can add it with the current compose.yaml.")
+	errReadOnly   = httpapi.NewProblem(http.StatusConflict, "read_only", "This text can only be read now, not changed.")
+	errUnreadable = httpapi.NewProblem(http.StatusConflict, "document_unreadable",
+		"This text cannot be opened for editing, so it can only be read. Nothing in it was changed.")
+	errNoState = httpapi.NewProblem(http.StatusConflict, "state_conflict", "Another state has been stored in the meantime.")
 )
 
 // session is what a browser needs to open a text for editing it together with others.
@@ -45,25 +48,27 @@ type session struct {
 
 // open lets a browser connect to the collab service. schemaVersion is the one of its editor.
 func (s *Service) open(ctx context.Context, user httpapi.User, actor authz.Actor, ownerType string, ownerID uuid.UUID, schemaVersion int) (opened session, err error) {
-	shared, ok := s.shared[ownerType]
-	if !ok {
-		return opened, httpapi.NotFound()
+	owner, err := s.owner(ownerType)
+	if err != nil {
+		return opened, err
 	}
 	var stored row
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		if _, opened.Write, err = shared.TextAccess(ctx, tx, actor, ownerID); err != nil {
+		if _, opened.Write, err = owner.TextAccess(ctx, tx, actor, ownerID); err != nil {
 			return err
 		}
-		stored, err = store.New(tx).GetDocument(ctx, store.GetDocumentParams{WorkspaceID: actor.WorkspaceID, OwnerType: ownerType, OwnerID: ownerID})
+		if s.collab == nil {
+			return errMissing
+		}
+		if schemaVersion != editorschema.Version() {
+			return errOutdatedPage // an old editor would drop the blocks that it does not know (AD-14)
+		}
+		stored, err = s.found(ctx, tx, owner, actor.WorkspaceID, ownerType, ownerID)
 		return err
 	})
 	switch {
 	case err != nil:
 		return opened, err
-	case s.collab == nil:
-		return opened, errMissing
-	case schemaVersion != editorschema.Version():
-		return opened, errOutdatedPage // an old editor would drop the blocks that it does not know (AD-14)
 	case int(stored.SchemaVersion) > editorschema.Version():
 		return opened, errNewerText
 	case !s.collab.works(ctx):
@@ -77,27 +82,57 @@ func (s *Service) open(ctx context.Context, user httpapi.User, actor authz.Actor
 	return opened, err
 }
 
-// replace gives a text that people edit together a new content. Whoever has it open sees that at once.
-func (s *Service) replace(ctx context.Context, actor authz.Actor, shared Shared, ownerType string, ownerID uuid.UUID, in input) (d Document, err error) {
+// found returns the document of a thing. What has none yet gets an empty one, which everybody who opens
+// it from now on shares.
+func (s *Service) found(ctx context.Context, tx pgx.Tx, owner Owner, workspaceID uuid.UUID, ownerType string, ownerID uuid.UUID) (row, error) {
+	q, key := store.New(tx), store.GetDocumentParams{WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID}
+	stored, err := q.GetDocument(ctx, key)
+	starter, ok := owner.(Starter)
+	if !errors.Is(err, pgx.ErrNoRows) || !ok {
+		return stored, err
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return stored, err
+	}
+	added, err := q.StartDocument(ctx, store.StartDocumentParams{ID: id, WorkspaceID: workspaceID, OwnerType: ownerType, OwnerID: ownerID, SchemaVersion: int32(editorschema.Version())})
+	if err != nil {
+		return stored, err
+	}
+	if added > 0 {
+		if err := starter.AttachText(ctx, tx, workspaceID, ownerID, id); err != nil {
+			return stored, err
+		}
+	}
+	return q.GetDocument(ctx, key)
+}
+
+// save replaces the whole text. Whoever has it open sees that at once. The answer is a 409 when someone
+// else has changed it since the version that the actor started from (INV-5).
+func (s *Service) save(ctx context.Context, actor authz.Actor, ownerType string, ownerID uuid.UUID, in input) (d Document, err error) {
+	owner, err := s.owner(ownerType)
+	if err != nil {
+		return d, err
+	}
 	if _, _, err := in.check(); err != nil {
 		return d, err
 	}
 	var stored row
 	if err := s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
-		_, write, err := shared.TextAccess(ctx, tx, actor, ownerID)
+		_, write, err := owner.TextAccess(ctx, tx, actor, ownerID)
 		if err == nil && !write {
 			err = errReadOnly
+		}
+		if err == nil && s.collab == nil {
+			err = errMissing
 		}
 		if err != nil {
 			return err
 		}
-		stored, err = store.New(tx).GetDocument(ctx, store.GetDocumentParams{WorkspaceID: actor.WorkspaceID, OwnerType: ownerType, OwnerID: ownerID})
+		stored, err = s.found(ctx, tx, owner, actor.WorkspaceID, ownerType, ownerID)
 		return err
 	}); err != nil {
 		return d, err
-	}
-	if s.collab == nil {
-		return d, errMissing
 	}
 	refused, err := s.collab.replace(ctx, stored.WorkspaceID, stored.ID, replacement{Version: in.Version, Content: in.Blocks, UserID: actor.UserID})
 	if err != nil {
@@ -171,11 +206,11 @@ func (s *Service) may(ctx context.Context, tx pgx.Tx, actor authz.Actor, owners 
 	if at < 0 {
 		return false, false, nil
 	}
-	shared, known := s.shared[owners[at].OwnerType]
+	owner, known := s.owners[owners[at].OwnerType]
 	if !known {
 		return false, false, nil
 	}
-	_, write, err = shared.TextAccess(ctx, tx, actor, owners[at].OwnerID)
+	_, write, err = owner.TextAccess(ctx, tx, actor, owners[at].OwnerID)
 	var problem *httpapi.Problem
 	if errors.As(err, &problem) && problem.Status == http.StatusNotFound {
 		return false, false, nil
@@ -265,15 +300,26 @@ func (s *Service) keep(ctx context.Context, workspaceID, id uuid.UUID, in change
 	err = s.db.InWorkspace(ctx, workspaceID, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		if in.First {
-			changed, err := q.SetFirstState(ctx, store.SetFirstStateParams{WorkspaceID: workspaceID, ID: id, State: in.State})
+			opened, err := q.SetFirstState(ctx, store.SetFirstStateParams{WorkspaceID: workspaceID, ID: id, State: in.State})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return refusedState(ctx, q, workspaceID, id)
+			}
 			if err != nil {
 				return err
 			}
-			if changed == 0 {
-				return refusedState(ctx, q, workspaceID, id)
+			version = opened.Version
+			var blocks []any
+			if err := json.Unmarshal(opened.Content, &blocks); err != nil {
+				return err
 			}
-			version = in.Version
-			return nil
+			return s.kept(ctx, tx, workspaceID, opened.OwnerType, opened.OwnerID, nil, editorschema.EmbedsOf(blocks))
+		}
+		var embeds editorschema.Embeds
+		if params.Blocks != nil && len(in.UserIDs) > 0 {
+			embeds = editorschema.EmbedsOf(in.Content)
+			if embeds.Files, err = newFiles(ctx, q, workspaceID, id, in.Version, embeds.Files); err != nil {
+				return err
+			}
 		}
 		saved, err := q.SetState(ctx, params)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -283,14 +329,58 @@ func (s *Service) keep(ctx context.Context, workspaceID, id uuid.UUID, in change
 			return err
 		}
 		version = saved.Version
-		if shared, ok := s.shared[saved.OwnerType]; ok && params.Blocks != nil {
-			if err := shared.TextKept(ctx, tx, workspaceID, saved.OwnerID, in.UserIDs, editorschema.EmbedsOf(in.Content)); err != nil {
-				return err
-			}
+		if err := s.kept(ctx, tx, workspaceID, saved.OwnerType, saved.OwnerID, in.UserIDs, embeds); err != nil {
+			return err
 		}
 		return s.tell(ctx, tx, workspaceID, id, in, saved)
 	})
 	return version, err
+}
+
+// newFiles returns those of the files that the copy of a text does not have yet. The others were
+// looked at when they came: who types next to them has not put them there, and may see more than
+// whoever did (INV-1). Without that version, the state will not be stored either.
+func newFiles(ctx context.Context, q *store.Queries, workspaceID, id uuid.UUID, version int32, files []uuid.UUID) ([]uuid.UUID, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	encoded, err := q.GetCopy(ctx, store.GetCopyParams{WorkspaceID: workspaceID, ID: id, Version: version})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var blocks []any
+	if err := json.Unmarshal(encoded, &blocks); err != nil {
+		return nil, err
+	}
+	before := editorschema.EmbedsOf(blocks).Files
+	return slices.DeleteFunc(files, func(file uuid.UUID) bool { return slices.Contains(before, file) }), nil
+}
+
+// kept tells the owner of a text what is in the new copy of it. The files are only those that are new.
+func (s *Service) kept(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ownerType string, ownerID uuid.UUID, by []uuid.UUID, embeds editorschema.Embeds) error {
+	owner, ok := s.owners[ownerType]
+	if !ok {
+		return nil
+	}
+	if len(embeds.Mentions)+len(embeds.Files) == 0 {
+		return nil
+	}
+	// An image may come from a thing of another module. Whoever sees it there may put it here.
+	var files []uuid.UUID
+	if len(embeds.Files) > 0 && len(by) > 0 {
+		for _, module := range s.owners {
+			seen, err := module.TextFiles(ctx, tx, workspaceID, by, embeds.Files)
+			if err != nil {
+				return err
+			}
+			files = append(files, seen...)
+		}
+	}
+	embeds.Files = files
+	return owner.TextKept(ctx, tx, workspaceID, ownerID, by, embeds)
 }
 
 // refusedState says why a state could not be stored.
@@ -303,7 +393,7 @@ func refusedState(ctx context.Context, q *store.Queries, workspaceID, id uuid.UU
 
 // tell publishes that people have written something, and not again for each of them while they go on.
 func (s *Service) tell(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID, in change, saved store.SetStateRow) error {
-	shared, ok := s.shared[saved.OwnerType]
+	owner, ok := s.owners[saved.OwnerType]
 	if !ok {
 		return nil
 	}
@@ -317,7 +407,7 @@ func (s *Service) tell(ctx context.Context, tx pgx.Tx, workspaceID, id uuid.UUID
 			continue
 		}
 		if projectID == uuid.Nil {
-			if projectID, err = shared.TextProject(ctx, tx, workspaceID, saved.OwnerID); err != nil {
+			if projectID, err = owner.TextProject(ctx, tx, workspaceID, saved.OwnerID); err != nil {
 				return err
 			}
 		}

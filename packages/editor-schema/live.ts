@@ -8,6 +8,8 @@ export const reasons = {
   unavailable: "unavailable",
   /** The change would make the text larger than one may be. */
   tooLarge: "document_too_large",
+  /** The text cannot be made ready for editing without changing it. It can be read all the same. */
+  unreadable: "document_unreadable",
 } as const;
 
 /** How the WebSocket ends then: a close code that is free for own use. */

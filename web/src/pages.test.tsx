@@ -10,7 +10,7 @@ import { streams } from "./test/stream";
 /** The texts that screens have opened, the last one at the end. */
 const texts: FakeText[] = [];
 vi.mock("./collab/open", () => ({
-  openPageText: (_slug: string, _page: string, user: { id: string; name: string }) => {
+  openText: (_slug: string, _owner: object, user: { id: string; name: string }) => {
     const text = new FakeText(user);
     texts.push(text);
     return text;

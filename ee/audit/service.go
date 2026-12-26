@@ -20,11 +20,17 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/tenancy"
 )
 
-// License is the license of the installation.
+// License is the license of the installation, or in the cloud what the workspaces pay for.
 type License interface {
 	entitlement.Source
-	// Ended returns when it ended, or nil if there is none or it is valid.
-	Ended(ctx context.Context) (*time.Time, error)
+	// Ended returns when it ended for a workspace, or nil if there is none or it is valid.
+	Ended(ctx context.Context, workspaceID uuid.UUID) (*time.Time, error)
+}
+
+// Plans are those of the cloud.
+type Plans interface {
+	entitlement.Plans
+	Ended(ctx context.Context, workspaceID uuid.UUID) (*time.Time, error)
 }
 
 // Service lets people read the log.
@@ -38,6 +44,27 @@ type Service struct {
 // New returns the service. The recorder writes what is left to write when an hour is over.
 func New(db *tenancy.DB, license License, recorder *Recorder) *Service {
 	return &Service{db, license, entitlement.New(everLicensed{license, db}), recorder}
+}
+
+// NewForPlans returns the service of the cloud. It records in every workspace as soon as one of the
+// plans has the audit log, and shows the entries to those that have such a plan or had one. The full
+// export has them for every workspace: owners get everything that is stored (INV-4).
+func NewForPlans(db *tenancy.DB, plans Plans, recorder *Recorder) *Service {
+	return &Service{db, plans, entitlement.ForPlans(everOffered{plans, db}), recorder}
+}
+
+// everOffered keeps the audit log in the installation when no plan has it any more: workspaces may
+// still have it.
+type everOffered struct {
+	entitlement.Plans
+	db *tenancy.DB
+}
+
+func (p everOffered) State(ctx context.Context, workspaceID uuid.UUID, feature entitlement.Feature) (entitlement.State, error) {
+	if workspaceID != uuid.Nil {
+		return p.Plans.State(ctx, workspaceID, feature)
+	}
+	return everLicensed{p.Plans, p.db}.State(ctx, workspaceID, feature)
 }
 
 // everLicensed is the license of the installation. Where recording has begun there was one, so that
@@ -242,7 +269,7 @@ func (s *Service) list(ctx context.Context, workspaceID uuid.UUID, f filter, cur
 		return p, err
 	}
 	if p.state == entitlement.Ended {
-		if p.ended, err = s.license.Ended(ctx); err != nil {
+		if p.ended, err = s.license.Ended(ctx, workspaceID); err != nil {
 			return p, err
 		}
 	}

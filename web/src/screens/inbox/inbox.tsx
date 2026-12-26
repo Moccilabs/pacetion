@@ -173,7 +173,7 @@ function withOpened(items: Notification[], tab: InboxTab, opened: Notification |
 
 const empty: Record<InboxTab, { title: string; description: string }> = {
   all: { title: "You're all caught up", description: "New mentions, assignments and updates will show up here." },
-  mentions: { title: "No mentions", description: "When somebody mentions you in a comment or a page, it shows up here." },
+  mentions: { title: "No mentions", description: "When somebody mentions you in a comment, a description or a page, it shows up here." },
   assigned: { title: "Nothing new is assigned to you", description: "When somebody assigns you a work item, it shows up here." },
   unread: { title: "You're all caught up", description: "New mentions, assignments and updates will show up here." },
 };

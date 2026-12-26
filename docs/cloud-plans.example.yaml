@@ -1,0 +1,43 @@
+# The plans of the cloud, for PACETION_CLOUD_PLANS_FILE. See docs/cloud.md.
+#
+# NOT FINAL: these names, prices, limits and features are only an example that matches the design.
+# Decide your own before anybody pays.
+
+currency: USD
+
+plans:
+  # One plan has to cost nothing. Every workspace begins with it.
+  - id: free
+    name: Free
+    description: For individuals and small teams getting started.
+    price: 0
+    limits:
+      seats: 10 # members who are not guests, and open invites
+      projects: 3 # that are not archived
+      storage: 5 GB # MB, GB or TB
+
+  - id: pro
+    name: Pro
+    description: For growing teams that ship every sprint.
+    price: 800 # for one seat and month, in the smallest unit of the currency
+    billed: yearly # or monthly
+    product: prod_pro # the ID at the payment provider
+    popular: true # at most a hint for people who choose
+    # trial_days: 14 # without it, there is no trial
+    limits:
+      seats: unlimited
+      projects: unlimited
+      storage: 100 GB
+    features: [integrations] # GitHub and Slack
+
+  - id: business
+    name: Business
+    description: For organizations with security needs.
+    price: 1600
+    billed: yearly
+    product: prod_business
+    limits:
+      seats: unlimited
+      projects: unlimited
+      storage: 1 TB
+    features: [integrations, audit_log]

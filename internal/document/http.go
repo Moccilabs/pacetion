@@ -97,8 +97,9 @@ func (s *Service) Register(members huma.API) {
 		Summary: "Save a formatted text",
 		Description: "For everyone who may change what it belongs to. If someone else has saved it since `version`, nothing changes and the " +
 			"answer is 409 with the code `version_conflict`; `current` is the text as it is now. An editor with an old `schema_version` " +
-			"gets 409 with the code `editor_outdated`: load the page again. Whoever has a page open sees the new text at once. While the service " +
-			"for editing together does not work, the text of a page cannot change, and the answer is 503.",
+			"gets 409 with the code `editor_outdated`: load the page again. Whoever has the text open sees the new one at once. While the service " +
+			"for editing together does not work, no text can change, and the answer is 503. A text that can only be read gets 409 with the code `read_only`, and one that " +
+			"cannot be made ready for editing `document_unreadable`.",
 		// More than the text may have, so that one that is too large gets an answer that says so.
 		MaxBodyBytes: 8 * maxBytes,
 		Errors:       []int{http.StatusForbidden, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity, http.StatusServiceUnavailable},
@@ -113,7 +114,7 @@ func (s *Service) Register(members huma.API) {
 	huma.Register(members, huma.Operation{
 		OperationID: "open-document", Method: http.MethodPost, Path: "/documents/{owner_type}/{owner_id}/open", Tags: tags,
 		Summary: "Open a text for editing it together",
-		Description: "For the text of a page. Work items have none of these. An editor with another `schema_version` than the server gets 409 with the code " +
+		Description: "For the text of a page or the description of a work item. An editor with another `schema_version` than the server gets 409 with the code " +
 			"`editor_outdated`, and one that opens a text of a newer server `document_newer`. The answer is 503 with the code `collaboration_unavailable` while the service " +
 			"for editing together does not work, and with `collaboration_missing` in an installation without it. The text can be read all the same.",
 		Errors: []int{http.StatusConflict, http.StatusUnprocessableEntity, http.StatusServiceUnavailable},

@@ -80,6 +80,7 @@ export type StatusChanges = components["schemas"]["StatusChangesBody"];
 export type Delivery = components["schemas"]["DeliveryBody"];
 export type PullRequest = components["schemas"]["PullRequestBody"];
 type Problem = components["schemas"]["Problem"];
+export type PlanLimit = components["schemas"]["PlanLimit"];
 
 /** Every failed request, including the ones that never reached the server. */
 export class ApiError extends Error {
@@ -91,6 +92,8 @@ export class ApiError extends Error {
   readonly fields: Readonly<Record<string, string>>;
   /** What is stored now, when someone else changed it first. */
   readonly current: unknown;
+  /** What the plan of the workspace allows, when that is the reason. */
+  readonly limit: PlanLimit | undefined;
   readonly request: string;
   readonly at = new Date();
 
@@ -102,8 +105,28 @@ export class ApiError extends Error {
     this.requestId = problem.request_id;
     this.fields = Object.fromEntries((problem.errors ?? []).map((e) => [e.location.replace(/^body\./, ""), e.message]));
     this.current = problem.current;
+    this.limit = problem.limit;
     this.request = `${request.method} ${new URL(request.url).pathname}`;
   }
+}
+
+type Listener = (error: ApiError) => void;
+const planListeners = new Set<Listener>();
+
+/** Calls the listener whenever a change is refused because of the plan of a workspace, wherever it was asked for. Returns how to stop that. */
+export function onPlanRefusal(listener: Listener): () => void {
+  planListeners.add(listener);
+  return () => void planListeners.delete(listener);
+}
+
+export const isPlanRefusal = (error: unknown): error is ApiError => error instanceof ApiError && (error.code === "plan_limit" || error.code === "plan_feature");
+
+/** The error for an answer that is not the expected one. */
+export function refused(request: Request, status: number, problem: Partial<Problem>): ApiError {
+  const error = new ApiError(request, status, problem);
+  // A page that cannot load says so itself.
+  if (request.method !== "GET" && isPlanRefusal(error)) for (const listener of planListeners) listener(error);
+  return error;
 }
 
 /** Long enough for a laptop that changes from one network to another, which breaks every open request. */
@@ -135,7 +158,7 @@ api.use({
     if (response.ok) return;
     // A proxy in front of Pacetion may answer with something else than JSON.
     const problem: Partial<Problem> = await response.json().catch(() => ({}));
-    throw new ApiError(request, response.status, problem);
+    throw refused(request, response.status, problem);
   },
   onError({ request, error }) {
     if (error instanceof DOMException && error.name === "AbortError") return;

@@ -93,6 +93,10 @@ func (s *Service) changeRole(ctx context.Context, actor authz.Actor, userID uuid
 				return err
 			}
 		}
+		seats, err := s.holdSeats(ctx, tx, actor.WorkspaceID)
+		if err != nil {
+			return err
+		}
 		lost := lostRoles(actor.WorkspaceID, authz.Role(member.Role), role)
 		if slices.Contains(lost, string(joinLinkRole)) {
 			if err := s.endJoinLink(ctx, tx, q, actor); err != nil {
@@ -110,6 +114,11 @@ func (s *Service) changeRole(ctx context.Context, actor authz.Actor, userID uuid
 		}
 		if err := s.keepAnOwner(ctx, tx, q, actor.WorkspaceID); err != nil {
 			return err
+		}
+		if !takesSeat(authz.Role(member.Role)) {
+			if err := seats.Check(ctx); err != nil {
+				return err
+			}
 		}
 		return s.publishMember(ctx, tx, event.MemberRoleChanged, actor.WorkspaceID, actor.UserID, userID,
 			map[string]event.Change{"role": {Old: member.Role, New: role}})

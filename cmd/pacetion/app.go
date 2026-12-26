@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"runtime"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/content"
 	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/document"
+	"github.com/Moccilabs/pacetion/internal/entitlement"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/identity/clerk"
 	"github.com/Moccilabs/pacetion/internal/integration"
@@ -36,6 +38,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/live"
 	"github.com/Moccilabs/pacetion/internal/platform/mail"
 	"github.com/Moccilabs/pacetion/internal/platform/metrics"
+	"github.com/Moccilabs/pacetion/internal/platform/quota"
 	"github.com/Moccilabs/pacetion/internal/platform/secret"
 	"github.com/Moccilabs/pacetion/internal/platform/signedid"
 	"github.com/Moccilabs/pacetion/internal/platform/storage"
@@ -119,12 +122,18 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if err != nil {
 		return nil, fmt.Errorf("derive the key for links: %w", err)
 	}
+	// Only the cloud has limits. Whoever adds something asks for them.
+	limits, entitlements := quota.New(), entitlement.New(nil)
 	if newPaidParts != nil {
-		if a.paid, err = newPaidParts(paidDeps{cfg, a.db, log, func() *river.Client[pgx.Tx] { return a.jobs }, withWorker}); err != nil {
+		if a.paid, err = newPaidParts(paidDeps{cfg, a.db, log, func() *river.Client[pgx.Tx] { return a.jobs }, withWorker, limits}); err != nil {
 			return nil, err
 		}
+		entitlements = a.paid.Entitlements()
 	}
-	if a.files, err = a.newStore(); err != nil {
+	if cfg.Cloud != nil {
+		limits.From(entitlements)
+	}
+	if a.files, err = a.newStore(limits); err != nil {
 		return nil, err
 	}
 	if cfg.Cloud != nil {
@@ -134,13 +143,15 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if err != nil {
 		return nil, fmt.Errorf("derive the key for stored secrets: %w", err)
 	}
-	a.connected = connection.New(box)
+	a.connected = connection.New(box, func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) error {
+		return entitlements.RequireInPlan(ctx, tx, workspaceID, entitlement.Integrations)
+	})
 	links, resetLinks, inboxLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL), notify.NewLinks(signer, cfg.BaseURL)
 	if a.jobs, err = a.newJobClient(links, resetLinks, inboxLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
 	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{}, content.NewUpkeep(a.jobs, document.Texts{}))
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{}, content.NewUpkeep(a.jobs, document.Texts{}), limits)
 	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
 	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep, readmodel.Directory{})
 	a.inbox = notify.New(a.db, notify.Parts{
@@ -149,12 +160,12 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	})
 	a.pages = content.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
 	if a.documents, err = document.New(a.db, a.jobs, document.Parts{
-		Users: identity.Directory{}, Owners: map[string]document.Owner{"work_item": a.workItems}, Shared: map[string]document.Shared{content.Subject: a.pages},
+		Users: identity.Directory{}, Owners: map[string]document.Owner{"work_item": a.workItems, content.Subject: a.pages},
 		Access: a.access, Collab: cfg.CollabURL, Secret: cfg.InternalSecret, Log: log,
 	}); err != nil {
 		return nil, err
 	}
-	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files)
+	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files, limits)
 	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, a.passwordRule(), resetLinks, cfg.SMTP != nil, a.files); err != nil {
 		return nil, err
 	}
@@ -186,15 +197,26 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	return a, nil
 }
 
+// inTexts is the storage.Owner of what work items and pages have. Images are copied from the text of one to
+// that of another, so each of them may need a file that came with the other.
+func inTexts(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) ([]uuid.UUID, error) {
+	items, err := workitem.NeededFiles(ctx, tx, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	pages, err := content.NeededFiles(ctx, tx, workspaceID, ids)
+	return append(items, pages...), err
+}
+
 // newStore returns the files that people upload. Every module that owns things with files is here.
-func (a *app) newStore() (*storage.Store, error) {
+func (a *app) newStore(limits *quota.Limits) (*storage.Store, error) {
 	cfg := storage.Config{
 		DB: a.db, Disk: storage.NewDisk(a.cfg.DataDir), MaxBytes: a.cfg.MaxFileBytes, Jobs: func() *river.Client[pgx.Tx] { return a.jobs },
 		Workspaces: workspace.Directory{}.IDs,
 		Owners: map[string]storage.Owner{
-			storage.Person: identity.NeededFiles, workspace.FileOwner: workspace.NeededFiles, workitem.FileOwner: workitem.NeededFiles,
-			content.Subject: content.NeededFiles,
+			storage.Person: identity.NeededFiles, workspace.FileOwner: workspace.NeededFiles, workitem.FileOwner: inTexts, content.Subject: inTexts,
 		},
+		Limits: limits,
 	}
 	if s3 := a.cfg.S3; s3 != nil {
 		bucket := storage.S3Config(*s3)
@@ -303,6 +325,9 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, i
 		}
 		if a.cloud != nil {
 			cfg.Queues[clerk.Queue] = river.QueueConfig{MaxWorkers: clerk.QueueWorkers}
+		}
+		if a.paid != nil {
+			maps.Copy(cfg.Queues, a.paid.Queues())
 		}
 	} else {
 		cfg.PeriodicJobs = nil

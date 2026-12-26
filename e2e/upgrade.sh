@@ -9,6 +9,8 @@ root=$PWD
 
 # The old version, a commit. When there are releases, this becomes the last tag.
 old=ce1736ce93e00eeaa51278dbcaeea5dcb9349419
+# The last version in which only one person at a time could write the description of a work item.
+alone=e697a4010e3f18a027090858bc3f3d30837faab6
 
 # This script deletes the volumes of its project, so it ignores COMPOSE_PROJECT_NAME.
 export COMPOSE_PROJECT_NAME="${E2E_PROJECT:-pacetion-e2e-upgrade}"
@@ -90,7 +92,7 @@ serves() {
 }
 
 step "install the old version $(echo "$old" | cut -c1-7)"
-git cat-file -e "$old^{commit}" || fail "this clone does not have the commit $old"
+for commit in "$old" "$alone"; do git cat-file -e "$commit^{commit}" || fail "this clone does not have the commit $commit"; done
 git init -q -b main "$origin"
 git archive "$old" | tar -x -C "$origin"
 publish "old version"
@@ -174,6 +176,22 @@ readme 'docker compose up -d --wait' || fail "the old version does not start"
 serves "the old version does not work"
 [ "$(create_workspace after-failure)" = 201 ] || fail "the old version does not accept data"
 
+step "upgrade to the version $(echo "$alone" | cut -c1-7), where people write descriptions"
+cd "$root"
+find "$origin" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -r {} +
+git archive "$alone" | tar -x -C "$origin"
+publish "descriptions of one person"
+on_server
+readme 'git pull' || fail "git pull"
+readme 'docker compose build' || fail "build"
+readme 'docker compose run --rm migrate' || fail "the upgrade failed"
+readme 'docker compose up -d --wait' || fail "the version does not start"
+serves "the version does not know the old session"
+write_description "Written before the upgrade" || fail "nobody can write a description"
+curl -fsS -b "$work/cookies" "$description" >"$work/description"
+backup=$(newest_backup)
+old_container=$(app_container)
+
 step "E05-REQ-07, E05-REQ-11: upgrade from the old version to this one"
 cd "$root"
 this_version
@@ -203,6 +221,17 @@ made=$(docker compose exec -T app cat /run/pacetion/internal-secret)
 [ "$(docker compose exec -T app stat -c '%a %u' /run/pacetion/internal-secret)" = "600 10001" ] || fail "owner or mode of the secret"
 write_page "Written after the upgrade" || fail "nobody can write a page"
 [ "$(read_page)" = "Written after the upgrade" ] || fail "the page has another text"
+
+step "E10-REQ-11: a description from before the upgrade says the same, also after it was opened"
+curl -fsS -b "$work/cookies" "$description" | same - "$work/description" "the description has changed"
+opened() { echo "SELECT count(*) FROM documents WHERE owner_type = 'work_item' AND state IS NOT NULL" | sql; }
+[ "$(opened)" = 0 ] || fail "somebody has opened the description"
+# Saving what is there opens it, and has nothing to change.
+write_text "Written before the upgrade" "$description" || fail "nobody can write the description"
+[ "$(opened)" = 1 ] || fail "the description was not opened"
+curl -fsS -b "$work/cookies" "$description" | same - "$work/description" "opening the description has changed it"
+write_text "Written again" "$description" || fail "nobody can change the description"
+[ "$(read_text "$description")" = "Written again" ] || fail "the description has another text"
 
 step "a start without pending migrations makes no backup and disconnects nobody"
 ls "$backups" >"$work/files"
@@ -253,6 +282,7 @@ same "$work/before" "$work/after" "the installation is different from before the
 readme 'docker compose up -d --wait' || fail "the old version does not start"
 serves "the old version does not work"
 [ "$(read_page)" = "Written after the upgrade" ] || fail "the page is missing"
+[ "$(read_text "$description")" = "Written again" ] || fail "the description is missing"
 [ "$(create_workspace after-going-back)" = 201 ] || fail "the old version does not accept data"
 
 step "README.md and secrets"

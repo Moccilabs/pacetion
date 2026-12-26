@@ -38,6 +38,7 @@ export function WorkItemScreen({ user, workspace, project, code }: ScreenProps) 
   const { data: details, error } = useQuery(workItemDetailsQuery(slug, code));
   useAccessCheck(error);
   const origin = useOrigin();
+  const [bar, setBar] = useState<HTMLElement | null>(null);
   useRemember(user.id, workspace.id, details?.work_item.id);
   // The route has loaded it.
   if (!details) return null;
@@ -57,12 +58,13 @@ export function WorkItemScreen({ user, workspace, project, code }: ScreenProps) 
         </>
       }
       actions={<InviteButton workspace={workspace} />}
+      banner={<div ref={setBar} className="shrink-0" />}
     >
       <title>{`${item.code} ${item.title} · Pacetion`}</title>
       <UnsavedGuard>
         {/* It stays while people go from one to the next, and so does the focus on its buttons. */}
         <TopBar slug={slug} project={project} details={details} origin={origin} />
-        <Content key={item.id} user={user} slug={slug} details={details} />
+        <Content key={item.id} user={user} slug={slug} details={details} bar={bar} />
       </UnsavedGuard>
     </AppShell>
   );
@@ -185,7 +187,9 @@ function ItemActions({ slug, project, item }: { slug: string; project: string; i
   );
 }
 
-function Content({ user, slug, details }: { user: User; slug: string; details: WorkItemDetails }) {
+type ContentProps = { user: User; slug: string; details: WorkItemDetails; bar: HTMLElement | null };
+
+function Content({ user, slug, details, bar }: ContentProps) {
   const { work_item: item, project, parent, archived_at: archivedAt } = details;
   const place = { slug, project: project.id };
   const statuses = useQuery(statusesQuery(slug, project.id)).data?.items ?? [];
@@ -223,7 +227,7 @@ function Content({ user, slug, details }: { user: User; slug: string; details: W
               <span className="text-muted-foreground">Updated {shortTimeAgo(item.updated_at)}</span>
             </div>
             <Title place={place} item={item} readOnly={readOnly} />
-            <Description slug={slug} id={item.id} readOnly={readOnly} />
+            <Description user={user} slug={slug} id={item.id} project={project.id} readOnly={readOnly} bar={bar} />
           </div>
           <SubTasks place={place} item={item} statuses={statuses} readOnly={readOnly} />
           <Attachments slug={slug} id={item.id} readOnly={readOnly} />

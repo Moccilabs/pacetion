@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { type Editor, Toolbar } from "../../editor/toolbar";
+import { type Editor, Toolbar } from "./toolbar";
 
 type Props = {
   editor: Editor;

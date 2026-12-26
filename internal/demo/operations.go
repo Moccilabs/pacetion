@@ -218,6 +218,14 @@ var Operations = map[string]bool{
 	"receive-payment-report": false,
 	"sign-in-with-clerk":     false, // only in the cloud
 	"receive-clerk-report":   false,
+	"get-billing":            false,
+	"open-checkout":          false,
+	"cancel-checkout":        false,
+	"open-payment-page":      false,
+	"list-invoices":          false,
+	"download-invoice":       false,
+	"download-invoices":      false,
+	"receive-billing-report": false,
 	"probe-paid-feature":     false, // only in builds for tests
 	"probe-paid-settings":    false,
 }

@@ -56,7 +56,7 @@ export const nameOfPage = ({ title, state }: NonNullable<Notification["page"]>) 
 export const pageLeft = { open: "", archived: "It was archived.", deleted: "It was deleted for good." };
 
 /** One line about it, below the title of the work item. */
-export function detail({ reason, comment, status, due_date: due, work_item: item, cycle, page }: Notification, timezone: string): string {
+export function detail({ reason, comment, status, due_date: due, work_item: item, cycle, page, in_description: isInDescription }: Notification, timezone: string): string {
   if (cycle) return openIn(cycle);
   if (page) return pageLeft[page.state] || `Page in ${page.project}`;
   if (!item) return ""; // from a newer version
@@ -64,6 +64,7 @@ export function detail({ reason, comment, status, due_date: due, work_item: item
   switch (reason) {
     case "mention":
     case "comment":
+      if (isInDescription) return "In the description";
       return comment?.excerpt ?? "This comment has been deleted.";
     case "assignment": {
       const parts = [item.due_date && `Due ${shortDate(item.due_date, today(timezone))}`, item.priority && item.priority !== "none" && `${priorities[item.priority]} priority`];

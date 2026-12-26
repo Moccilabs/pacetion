@@ -80,6 +80,8 @@ export function answerWorkItemPage(state: State, method: string, parts: string[]
     const page = pageOf(state, item);
     page.description ??= { version: 0, schema_version: 3, content: [] };
     if (method === "GET") return { body: page.description };
+    // Tests about writing have a text without a server, see FakeText.
+    if (other === "open") return problem(503, "collaboration_missing", "This installation cannot edit texts together.");
     const { version, content, schema_version: schema } = body as StoredDocument;
     if (version !== page.description.version) return problem(409, "version_conflict", "Someone else changed the text in the meantime.", { current: page.description });
     page.description = { version: version + 1, schema_version: schema, content, updated_by: me };

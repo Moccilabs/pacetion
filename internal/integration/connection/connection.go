@@ -21,11 +21,18 @@ type Connection = store.IntegrationConnection
 
 // Connections works inside the transactions of the modules for the services.
 type Connections struct {
-	box *secret.Box
+	box     *secret.Box
+	allowed Allowed
 }
 
+// Allowed returns a problem when a workspace may not connect anything new. Connections that are there
+// go on. tx is inside the workspace.
+type Allowed func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) error
+
 // New returns it.
-func New(box *secret.Box) *Connections { return &Connections{box: box} }
+func New(box *secret.Box, allowed Allowed) *Connections {
+	return &Connections{box: box, allowed: allowed}
+}
 
 // Prepare returns the connection with a service, and makes one if there is none yet. Its ID stays
 // the same until it is deleted.
@@ -37,6 +44,9 @@ func (c *Connections) Prepare(ctx context.Context, tx pgx.Tx, workspaceID uuid.U
 		return Connection{}, err
 	}
 	if added > 0 {
+		if err := c.allowed(ctx, tx, workspaceID); err != nil {
+			return Connection{}, err
+		}
 		if err := q.AddAddress(ctx, store.AddAddressParams{ConnectionID: id, WorkspaceID: workspaceID}); err != nil {
 			return Connection{}, err
 		}
@@ -73,6 +83,17 @@ func (c *Connections) Workspace(ctx context.Context, tx pgx.Tx, id uuid.UUID) (w
 
 // Save stores everything but the secrets. Whoever changes what a form shows raises Version.
 func (c *Connections) Save(ctx context.Context, tx pgx.Tx, row Connection) (Connection, error) {
+	if row.ConnectedAt != nil {
+		before, err := c.Get(ctx, tx, row.WorkspaceID, row.Provider)
+		if err != nil {
+			return Connection{}, err
+		}
+		if before.ConnectedAt == nil { // a draft from when it was allowed
+			if err := c.allowed(ctx, tx, row.WorkspaceID); err != nil {
+				return Connection{}, err
+			}
+		}
+	}
 	return store.New(tx).SaveConnection(ctx, store.SaveConnectionParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Settings: row.Settings, Account: row.Account, Problem: row.Problem,
 		ConnectedBy: row.ConnectedBy, ConnectedAt: row.ConnectedAt, Version: row.Version,

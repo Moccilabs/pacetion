@@ -5,15 +5,14 @@ import { type EditorState, Plugin } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { PageFile } from "../../api/client";
-import { sendPageFile } from "../../api/files";
-import { useMaxFileSize } from "../../api/queries";
-import { Button } from "../../components/button";
-import { Icon } from "../../components/icon";
-import type { TextPlace } from "../../editor/embeds";
-import type { Editor } from "../../editor/toolbar";
-import { useUnsaved } from "../work-item/unsaved";
-import { explain, tooLarge } from "../work-item/uploads";
+import { sendAttachment, sendPageFile } from "../api/files";
+import { useMaxFileSize } from "../api/queries";
+import { Button } from "../components/button";
+import { Icon } from "../components/icon";
+import type { TextPlace } from "./embeds";
+import type { Editor } from "./toolbar";
+import { useUnsaved } from "../screens/work-item/unsaved";
+import { explain, tooLarge } from "../screens/work-item/uploads";
 
 /** Where an image goes: next to the block with this ID. The text may change while the file is on its way. */
 type Spot = { block: string; side: "before" | "after" };
@@ -36,7 +35,7 @@ export const imageTypes = [...kinds].join(",");
 
 let lastId = 0;
 
-/** The images that are on their way into the text of a page. They are sent one after the other, and stand there in their order. */
+/** The images that are on their way into a text. They are sent one after the other, and stand there in their order. */
 export class ImageUploads {
   editor: Editor | undefined;
   /** Whether the text can be changed now. */
@@ -124,7 +123,9 @@ export class ImageUploads {
   }
   async #send({ id, file }: Upload): Promise<void> {
     const { slug, owner } = this.#place;
-    const { done, stop } = sendPageFile(slug, owner.id, file, (sent) => this.#change(id, { sent: Math.min(sent, file.size) }));
+    const progress = (sent: number) => this.#change(id, { sent: Math.min(sent, file.size) });
+    // The images of a work item are attachments like its other files.
+    const { done, stop } = owner.type === "page" ? sendPageFile(slug, owner.id, file, progress) : sendAttachment(slug, owner.id, file, false, progress);
     this.#stop = { id, stop };
     this.#change(id, { state: "sending" });
     try {
@@ -135,11 +136,11 @@ export class ImageUploads {
     this.#stop = undefined;
     this.#next();
   }
-  #insert(id: number, { id: file, name }: PageFile): void {
+  #insert(id: number, { id: file, name }: { id: string; name: string }): void {
     const { editor } = this;
     const upload = this.#all.find((one) => one.id === id);
     if (!editor || !upload) return;
-    if (!this.#canEdit) return this.#change(id, { state: "failed", problem: "The page can’t be changed now.", canRetry: true });
+    if (!this.#canEdit) return this.#change(id, { state: "failed", problem: "The text can’t be changed now.", canRetry: true });
     const { block, side } = upload.spot;
     const isThere = editor.getBlock(block) !== undefined;
     this.said = `${name} is in the text.`;

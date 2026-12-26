@@ -69,6 +69,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [about("integrations")] };
     case "import":
       return { queries: [about("imports")] };
+    case "billing":
+      return { queries: [about("billing"), about("audit-log")] };
     case "export":
       return { queries: [about("exports")] };
     case "member":

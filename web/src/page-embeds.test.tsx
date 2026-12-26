@@ -1,11 +1,12 @@
 import type { Block, Inline } from "@pacetion/editor-schema";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { References } from "./api/client";
+import { EmbedView } from "./editor/embeds";
 import { open, press } from "./test/open";
 import { FakeText, page, paragraph, withoutLayout, write } from "./test/pages";
 import { project } from "./test/projects";
@@ -15,7 +16,7 @@ import { workItem } from "./test/work-items";
 
 const texts: FakeText[] = [];
 vi.mock("./collab/open", () => ({
-  openPageText: (_slug: string, _page: string, user: { id: string; name: string }) => {
+  openText: (_slug: string, _owner: object, user: { id: string; name: string }) => {
     const text = new FakeText(user);
     texts.push(text);
     return text;
@@ -138,10 +139,44 @@ test("names that could not be loaded are not called missing, and come later", as
   await waitFor(() => expect(editor.textContent).toContain("@Emil Kurnia"));
 });
 
-test("an image that cannot be loaded says so", async () => {
+/** Lets an image fail once for each of these pauses, after which it has to be asked for again. */
+const failThrough = (pauses: number[]) => {
+  for (const pause of pauses) {
+    fireEvent.error(screen.getByRole("img", { name: "empty.png" }));
+    act(() => void vi.advanceTimersByTime(pause - 1));
+    expect(screen.queryByRole("img", { name: "empty.png" })).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+  }
+};
+
+test("an image that was copied here is asked for again until the server lets people see it", async () => {
   start([content.at(-1)!]);
-  fireEvent.error(await screen.findByRole("img", { name: "empty.png" }));
-  expect(await screen.findByText("The image “empty.png” can’t be shown.")).toBeTruthy();
+  await screen.findByRole("img", { name: "empty.png" });
+  vi.useFakeTimers();
+  failThrough([1000, 2000]);
+  fireEvent.load(screen.getByRole("img", { name: "empty.png" }));
+  act(() => void vi.advanceTimersByTime(60_000));
+  expect(screen.getByRole<HTMLImageElement>("img", { name: "empty.png" }).src).toContain(`${base}/page-files/${file}`);
+});
+
+test("an image that cannot be loaded says so after 15 seconds", async () => {
+  start([content.at(-1)!]);
+  await screen.findByRole("img", { name: "empty.png" });
+  vi.useFakeTimers();
+  failThrough([1000, 2000, 4000, 8000]);
+  expect(screen.queryByText(/can’t be shown/)).toBeNull();
+  fireEvent.error(screen.getByRole("img", { name: "empty.png" }));
+  expect(screen.getByText("The image “empty.png” can’t be shown.")).toBeTruthy();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("nobody asks for an image that is gone", () => {
+  vi.useFakeTimers();
+  const { unmount } = render(<EmbedView embed={{ type: "image", file, name: "empty.png" }} />);
+  fireEvent.error(screen.getByRole("img", { name: "empty.png" }));
+  expect(vi.getTimerCount()).toBe(1);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test("@ finds a person of the project, and links them with the keyboard alone", async () => {

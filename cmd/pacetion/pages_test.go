@@ -35,7 +35,14 @@ const (
 )
 
 func pagePath(page map[string]any) string { return acme + "/pages/" + page["id"].(string) }
-func textPath(page map[string]any) string { return acme + "/documents/page/" + page["id"].(string) }
+
+// textPath is where the text of a page is, or the description of a work item.
+func textPath(of map[string]any) string {
+	if of["code"] != nil {
+		return documentPath(of)
+	}
+	return acme + "/documents/page/" + of["id"].(string)
+}
 
 func (c *client) createPage(title string) map[string]any {
 	c.t.Helper()
@@ -92,6 +99,14 @@ func (s *syncBuffer) String() string {
 // startPages returns a team with the project WEB and the collab service.
 func startPages(t *testing.T, options ...func(*config.App)) (team, *collabService) {
 	t.Helper()
+	tm, c := startCollab(t, options...)
+	tm.rafi.createProject("WEB")
+	return tm, c
+}
+
+// startCollab returns a team with the collab service, for whatever changes a text.
+func startCollab(t *testing.T, options ...func(*config.App)) (team, *collabService) {
+	t.Helper()
 	if _, err := os.Stat(collabBundle); err != nil {
 		t.Fatal("the collab service is not built. Run `make collab` first")
 	}
@@ -116,7 +131,6 @@ func startPages(t *testing.T, options ...func(*config.App)) (team, *collabServic
 			t.Logf("the collab service said:\n%s", c.log)
 		}
 	})
-	tm.rafi.createProject("WEB")
 	return tm, c
 }
 
@@ -611,8 +625,15 @@ func TestWithoutTheCollabService(t *testing.T) {
 	tm.jon.patch(pagePath(page), object{"version": 1, "title": "New goals"}).want(t, http.StatusOK, "")
 	tm.jon.createPage("Another one")
 	tm.jon.get("/healthz").want(t, http.StatusOK, "")
-	item := tm.jon.createItem("WEB", "Not a page")
-	tm.jon.write(item, 0, block("paragraph", "Still works")).want(t, http.StatusOK, "")
+
+	// The same goes for a description, and the rest of the work item can change.
+	item := tm.jon.createItem("WEB", "Still works", object{"description": "As it was"})
+	tm.jon.write(item, 1, block("paragraph", "New")).want(t, http.StatusServiceUnavailable, "collaboration_unavailable")
+	tm.jon.post(documentPath(item)+"/open", object{"schema_version": schema}).want(t, http.StatusServiceUnavailable, "collaboration_unavailable")
+	tm.jon.patch(itemPath(item), object{"version": 1, "priority": "high"}).want(t, http.StatusOK, "")
+	if got := tm.maya.textOf(item); got != "As it was" {
+		t.Errorf("description = %q", got)
+	}
 	collab.start()
 	open.want(online)
 }

@@ -184,3 +184,10 @@ WHERE m.role = 'owner' AND w.archived_at IS NULL AND w.created_at < @created_bef
 -- The invite of an address that can still be used.
 SELECT i.id FROM invites i JOIN workspaces w ON w.id = i.workspace_id
 WHERE i.workspace_id = @workspace_id AND i.email = @email AND i.expires_at > now() AND w.archived_at IS NULL;
+
+-- name: ListSeatIDs :many
+-- Guests take no seat in a plan.
+SELECT user_id FROM memberships WHERE workspace_id = @workspace_id AND role <> 'guest';
+
+-- name: CountSeatInvites :one
+SELECT count(*) FROM invites WHERE workspace_id = @workspace_id AND role <> 'guest' AND expires_at > now();

@@ -61,6 +61,17 @@ func (q *Queries) CountInvites(ctx context.Context, workspaceID uuid.UUID) (int6
 	return count, err
 }
 
+const countSeatInvites = `-- name: CountSeatInvites :one
+SELECT count(*) FROM invites WHERE workspace_id = $1 AND role <> 'guest' AND expires_at > now()
+`
+
+func (q *Queries) CountSeatInvites(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countSeatInvites, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createInvite = `-- name: CreateInvite :one
 INSERT INTO invites (id, workspace_id, email, role, invited_by, expires_at)
 VALUES ($1, $2, $3, $4, $5::uuid, now() + $6::interval)
@@ -801,6 +812,31 @@ func (q *Queries) ListRoles(ctx context.Context, arg ListRolesParams) ([]ListRol
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSeatIDs = `-- name: ListSeatIDs :many
+SELECT user_id FROM memberships WHERE workspace_id = $1 AND role <> 'guest'
+`
+
+// Guests take no seat in a plan.
+func (q *Queries) ListSeatIDs(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSeatIDs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

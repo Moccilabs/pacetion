@@ -1,8 +1,8 @@
 import { Archive01Icon, WifiOff02Icon } from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
-import type { Snapshot } from "../../collab/shared-text";
-import { Button } from "../../components/button";
-import { Icon, type IconSvgElement } from "../../components/icon";
+import type { Snapshot } from "../collab/shared-text";
+import { Button } from "./button";
+import { Icon, type IconSvgElement } from "./icon";
 
 type BarProps = {
   icon?: IconSvgElement;
@@ -32,6 +32,8 @@ export const ArchivedBar = ({ action }: Pick<BarProps, "action">) => (
 );
 
 type Props = {
+  /** What has the text. */
+  what: "page" | "description";
   snapshot: Snapshot;
   isArchived: boolean;
   onRetry: () => void;
@@ -42,7 +44,7 @@ type Props = {
 /** What is in the way of writing, if anything. It is always there, so that a change is announced. */
 export const StatusBar = (props: Props) => <output className="block shrink-0">{barFor(props)}</output>;
 
-function barFor({ snapshot: { status, isLoaded, canWrite, isSaved, isKept }, isArchived, onRetry, onDiscard }: Props) {
+function barFor({ what, snapshot: { status, isLoaded, canWrite, isSaved, isKept }, isArchived, onRetry, onDiscard }: Props) {
   const retry = { label: "Try now", run: onRetry };
   const discard = isSaved ? undefined : { label: "Discard my changes", run: onDiscard };
   if (isArchived) return <ArchivedBar action={discard} />;
@@ -51,24 +53,32 @@ function barFor({ snapshot: { status, isLoaded, canWrite, isSaved, isKept }, isA
       return (
         <Bar action={retry}>
           {!isLoaded || !canWrite
-            ? "You are offline. You can still read this page."
+            ? `You are offline. You can still read this ${what}.`
             : isKept
               ? "You are offline. Keep writing: your changes are kept in this browser and sent when you are back."
               : "You are offline. This browser cannot keep your changes, so leave this tab open until you are back."}
         </Bar>
       );
     case "paused":
-      return <Bar action={retry}>Editing is paused while Pacetion reconnects. You can still read this page.</Bar>;
+      return (
+        <Bar action={retry}>
+          {what === "page"
+            ? "Editing is paused while Pacetion reconnects. You can still read this page."
+            : "Editing the description is paused while Pacetion reconnects. You can still read it, and change everything else."}
+        </Bar>
+      );
     case "outdated":
-      return <Bar action={{ label: "Reload", run: () => window.location.reload() }}>Pacetion was updated. Reload to keep editing this page.</Bar>;
+      return <Bar action={{ label: "Reload", run: () => window.location.reload() }}>Pacetion was updated. Reload to keep editing this {what}.</Bar>;
     case "newer":
-      return <Bar>A newer version of Pacetion wrote this page, so this one can only show it.</Bar>;
+      return <Bar>A newer version of Pacetion wrote this {what}, so this one can only show it.</Bar>;
+    case "unreadable":
+      return <Bar>This {what} can’t be opened for editing without changing it, so it can only be read. Whoever runs the server finds the reason in the log of the collab service.</Bar>;
     case "missing":
-      return <Bar>This installation has no collab service yet, so pages can only be read. Whoever runs the server can add it with the current compose.yaml.</Bar>;
+      return <Bar>This installation has no collab service yet, so {what}s can only be read. Whoever runs the server can add it with the current compose.yaml.</Bar>;
     case "too_large":
-      return <Bar action={{ label: "Discard my changes", run: onDiscard }}>This page is too large for your last change, so nothing more is saved. Copy what you need, then discard it.</Bar>;
+      return <Bar action={{ label: "Discard my changes", run: onDiscard }}>This {what} is too large for your last change, so nothing more is saved. Copy what you need, then discard it.</Bar>;
     case "online":
-      if (!canWrite && discard) return <Bar action={discard}>You can no longer change this page. Your last changes are not saved.</Bar>;
+      if (!canWrite && discard) return <Bar action={discard}>You can no longer change this {what}. Your last changes are not saved.</Bar>;
       return null;
     default:
       return null;

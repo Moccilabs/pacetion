@@ -82,7 +82,7 @@ var only = map[event.Type][]string{event.WorkItemUpdated: {"assignee_id", "statu
 // out when something happens to them later.
 func wants(t event.Type, imported bool) bool {
 	switch t {
-	case event.WorkItemCreated, event.WorkItemUpdated, event.CommentCreated, event.CommentUpdated, event.PageMentioned:
+	case event.WorkItemCreated, event.WorkItemUpdated, event.CommentCreated, event.CommentUpdated, event.WorkItemMentioned, event.PageMentioned:
 		return !imported
 	}
 	return false
@@ -95,13 +95,20 @@ type consumer struct {
 
 func (c consumer) handle(ctx context.Context, tx pgx.Tx, e event.Event) error {
 	reasons := map[uuid.UUID][]string{} // of people who are meant themselves
-	if e.Type == event.PageMentioned {
-		// Nobody follows a page, so only those who are mentioned hear of it.
+	if e.Type == event.PageMentioned || e.Type == event.WorkItemMentioned {
+		// Nobody follows a page, and being mentioned is no reason to follow a work item. So only those who
+		// are mentioned hear of it.
 		for _, id := range ids(e.Changes["mentioned_ids"].New) {
 			reasons[id] = []string{mention}
 		}
 		delete(reasons, e.ActorID)
-		return c.tell(ctx, tx, notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, PageID: &e.SubjectID, EventID: e.ID, ActorID: actorOf(e)}, reasons)
+		about := notice{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, EventID: e.ID, ActorID: actorOf(e)}
+		if e.Type == event.PageMentioned {
+			about.PageID = &e.SubjectID
+		} else {
+			about.WorkItemID = &e.SubjectID
+		}
+		return c.tell(ctx, tx, about, reasons)
 	}
 	news := "" // the reason of those who only follow
 	following := []uuid.UUID{e.ActorID}

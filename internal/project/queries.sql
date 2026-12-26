@@ -162,3 +162,7 @@ ORDER BY archived_at, id LIMIT 1 FOR UPDATE;
 -- name: DeleteProject :exec
 -- Statuses and members go with it. The identifiers stay taken.
 DELETE FROM projects WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: CountProjects :one
+-- Archived ones take no place in a plan.
+SELECT count(*) FROM projects WHERE workspace_id = @workspace_id AND archived_at IS NULL;

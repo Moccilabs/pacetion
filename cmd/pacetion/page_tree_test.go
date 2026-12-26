@@ -579,13 +579,35 @@ func TestImagesInPages(t *testing.T) {
 	hidden := tm.rafi.pageImage(secret, "plan.png")
 	tm.jon.writeText(page, 2, imageOf(shot), imageOf(hidden)).want(t, http.StatusOK, "")
 	tm.jon.pageFile(hidden).want(t, http.StatusNotFound, "not_found")
-	// Copied by somebody who sees both, it belongs to both, and outlives the first one.
+	// Somebody who sees it, and writes next to it, has not put it there.
 	tm.rafi.writeText(page, 3, imageOf(shot), imageOf(hidden), block("paragraph", "Look")).want(t, http.StatusOK, "")
+	tm.jon.pageFile(hidden).want(t, http.StatusNotFound, "not_found")
+	// Copied by somebody who sees both, it belongs to both, and outlives the first one.
+	tm.rafi.writeText(page, 4, imageOf(shot)).want(t, http.StatusOK, "")
+	tm.rafi.writeText(page, 5, imageOf(shot), imageOf(hidden)).want(t, http.StatusOK, "")
 	tm.jon.pageFile(hidden).want(t, http.StatusOK, "")
 
 	// Taken out of the text, it stays with the page: somebody can undo that.
-	tm.maya.writeText(page, 4, paragraph()).want(t, http.StatusOK, "")
+	tm.maya.writeText(page, 6, paragraph()).want(t, http.StatusOK, "")
 	tm.jon.pageFile(shot).want(t, http.StatusOK, "")
+
+	last := tm.rafi.pageImage(secret, "last.png")
+	tm.rafi.archivePage(page)
+	tm.lastWords(t, page, tm.id(t, "rafi@company.com"), imageOf(last), paragraph(mentionOf(tm.id(t, "jon@company.com"))))
+	tm.rafi.restorePage(page).want(t, http.StatusOK, "")
+	tm.jon.pageFile(last).want(t, http.StatusOK, "")
+	if n := tm.count(t, "SELECT count(*) FROM page_mentions"); n != 0 {
+		t.Errorf("%d people are mentioned in an archived page", n)
+	}
+}
+
+// lastWords stores what somebody has typed before a text could only be read, as the collab service does.
+func (tm team) lastWords(t *testing.T, of map[string]any, user string, blocks ...object) {
+	t.Helper()
+	stored := tm.internal(t, http.MethodGet, of, "", nil).want(t, http.StatusOK, "").body
+	tm.internal(t, http.MethodPut, of, "", object{
+		"version": stored["version"], "first": false, "schema_version": schema, "state": stored["state"], "content": blocks, "user_ids": []string{user},
+	}).want(t, http.StatusOK, "")
 }
 
 // E10-REQ-10

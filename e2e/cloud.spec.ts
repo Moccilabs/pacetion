@@ -1,26 +1,7 @@
-import { readFileSync } from "node:fs";
-import { expect, type Page, test as base } from "@playwright/test";
-import { capture, cloud, heading, listenWithTLS, password, watch } from "./helpers";
+import { expect } from "@playwright/test";
+import { app, call, clerk, signIn, signUp, sql, test } from "./cloud-browser";
+import { capture, heading, watch } from "./helpers";
 
-const app = "https://cloud.example";
-/** It acts as Clerk: cmd/fake-clerk. The real form of Clerk is not in these tests. */
-const clerk = "https://clerk.cloud.example";
-
-/** Only this browser finds the two servers by their names. */
-const test = base.extend<object, { clerkAddress: string }>({
-  clerkAddress: [async ({}, use) => use(cloud("port", "clerk", "443")), { scope: "worker" }],
-  browser: [
-    async ({ playwright, clerkAddress }, use) => {
-      const file = (name: string) => readFileSync(`${process.env.E2E_CERTIFICATES}/${name}`);
-      const proxy = await listenWithTLS({ key: file("cloud.key"), cert: file("cloud.pem") }, cloud("port", "app", "8080"));
-      const browser = await playwright.chromium.launch({ args: [`--host-resolver-rules=MAP cloud.example 127.0.0.1:${proxy.port},MAP clerk.cloud.example ${clerkAddress}`] });
-      await use(browser);
-      await browser.close();
-      proxy.close();
-    },
-    { scope: "worker" },
-  ],
-});
 test.use({ baseURL: app, ignoreHTTPSErrors: true });
 test.describe.configure({ mode: "serial" });
 test.beforeEach(({ context }) => {
@@ -29,33 +10,6 @@ test.beforeEach(({ context }) => {
 
 const rafi = { first: "Rafi", last: "Pratama", email: "rafi@acme.com" };
 const maya = { first: "Maya", last: "Arif", email: "maya@acme.com" };
-const submit = (page: Page) => page.getByRole("button", { name: "Continue" }).click();
-
-async function signUp(page: Page, person: typeof rafi) {
-  await page.getByLabel("First name").fill(person.first);
-  await page.getByLabel("Last name").fill(person.last);
-  await page.getByLabel("Email address").fill(person.email);
-  await page.getByLabel("Password").fill(password);
-  await submit(page);
-}
-
-async function signIn(page: Page, email: string) {
-  await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await submit(page);
-}
-
-const sql = (query: string) => cloud("exec", "-T", "postgres", "psql", "-U", "pacetion_owner", "-d", "pacetion", "-At", "-c", query);
-
-/** Calls the API from a page, because only the browser knows where the installation is. */
-const call = (page: Page, method: string, path: string, body?: unknown) =>
-  page.evaluate(
-    async ([method, path, body]) => {
-      const answer = await fetch(path!, { method, headers: { "Content-Type": "application/json" }, body });
-      return { status: answer.status, body: await answer.json().catch(() => null) };
-    },
-    [method, `/api/v1${path}`, body === undefined ? undefined : JSON.stringify(body)] as const,
-  );
 
 // E17-REQ-02
 test("a team signs up and creates its workspace", async ({ page }) => {

@@ -168,8 +168,42 @@ SELECT * FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_
 -- name: ListCommentFiles :many
 SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND comment_id = @comment_id ORDER BY file_id;
 
+-- name: Detach :exec
+DELETE FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_id = @file_id;
+
 -- name: ListNeededFiles :many
-SELECT file_id FROM work_item_attachments WHERE workspace_id = @workspace_id AND file_id = ANY (sqlc.arg(ids)::uuid[]);
+SELECT a.file_id FROM work_item_attachments a WHERE a.workspace_id = @workspace_id AND a.file_id = ANY (sqlc.arg(ids)::uuid[])
+UNION
+SELECT i.file_id FROM work_item_images i WHERE i.workspace_id = @workspace_id AND i.file_id = ANY (sqlc.arg(ids)::uuid[]);
+
+-- name: ListFilePlaces :many
+-- The work items that have some files, as an attachment or as an image that was copied into the
+-- description. Without those that nobody can restore any more.
+SELECT f.file_id::uuid AS file_id, w.project_id, w.archived_at FROM (
+    SELECT a.workspace_id, a.file_id, a.work_item_id FROM work_item_attachments a WHERE a.workspace_id = @workspace_id AND a.file_id = ANY (sqlc.arg(file_ids)::uuid[])
+    UNION ALL
+    SELECT i.workspace_id, i.file_id, i.work_item_id FROM work_item_images i WHERE i.workspace_id = @workspace_id AND i.file_id = ANY (sqlc.arg(file_ids)::uuid[])
+) f JOIN work_items w ON w.workspace_id = f.workspace_id AND w.id = f.work_item_id
+WHERE w.archived_at IS NULL OR w.archived_at > now() - sqlc.arg(retention)::interval;
+
+-- name: AddImages :exec
+-- What is an attachment of the work item needs nothing more.
+INSERT INTO work_item_images (workspace_id, work_item_id, file_id)
+SELECT @workspace_id::uuid, @work_item_id::uuid, f.id FROM unnest(sqlc.arg(file_ids)::uuid[]) AS f (id)
+WHERE NOT EXISTS (SELECT FROM work_item_attachments a WHERE a.workspace_id = @workspace_id AND a.work_item_id = @work_item_id AND a.file_id = f.id)
+ON CONFLICT DO NOTHING;
+
+-- name: ListKnownMentions :many
+SELECT mention_id FROM work_item_mentions WHERE workspace_id = @workspace_id AND work_item_id = @work_item_id;
+
+-- name: AddItemMentions :exec
+INSERT INTO work_item_mentions (workspace_id, work_item_id, mention_id, user_id)
+SELECT @workspace_id, @work_item_id, m.id, m.user_id FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(user_ids)::uuid[]) AS user_id) m
+ON CONFLICT DO NOTHING;
+
+-- name: AddItemStrangers :exec
+-- The same for mentions of people who may not see the work item.
+INSERT INTO work_item_mentions (workspace_id, work_item_id, mention_id) SELECT @workspace_id, @work_item_id, unnest(sqlc.arg(ids)::uuid[]) ON CONFLICT DO NOTHING;
 
 -- name: FindExpired :one
 -- A project with a work item that was archived long enough ago.
