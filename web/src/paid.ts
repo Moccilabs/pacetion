@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ComponentType } from "react";
 import type { Instance, User, Workspace } from "./api/client";
 import type { IconSvgElement } from "./components/icon";
+import { can, type Permission } from "./roles";
 
 type PageProps = { user: User; workspace: Workspace };
 
@@ -11,6 +12,17 @@ type InstallationPage = {
   icon: IconSvgElement;
   /** Loads what the page shows. A 404 means that the user may not know about the page. */
   load: (queryClient: QueryClient) => Promise<unknown>;
+  Component: ComponentType<PageProps>;
+};
+
+/** A page under Settings about one workspace. */
+type WorkspacePage = {
+  title: string;
+  icon: IconSvgElement;
+  /** Who may open the page. */
+  permission: Permission;
+  /** The server lists its name in the features of the instance once there was a license for it. */
+  feature: string;
   Component: ComponentType<PageProps>;
 };
 
@@ -27,6 +39,8 @@ type SignInMethod = {
 export type PaidParts = {
   /** By the last part of their address, /…/settings/<name>. */
   installationPages: Record<string, InstallationPage>;
+  /** By the last part of their address, too. */
+  workspacePages: Record<string, WorkspacePage>;
   /** Above every page of a workspace, for the admins of the installation. */
   InstallationNotice: ComponentType<{ workspace: Workspace }>;
   signIn: SignInMethod;
@@ -39,6 +53,21 @@ const found = import.meta.glob<PaidParts>("./ee/index.ts", { eager: true, import
 /** Undefined in the core, when the server is one without paid features, and for everyone else than admins of the installation. */
 export function installationParts(instance: Instance | undefined, user: User): PaidParts | undefined {
   return instance?.edition === "enterprise" && user.is_instance_admin ? found["./ee/index.ts"] : undefined;
+}
+
+export type WorkspacePages = [name: string, WorkspacePage][];
+
+/** The pages about the workspace that the menu offers. Without a license, only an admin of the installation can do something about that. */
+export function workspacePages(instance: Instance | undefined, user: User, workspace: Workspace): WorkspacePages {
+  const pages = instance?.edition === "enterprise" ? found["./ee/index.ts"]?.workspacePages : undefined;
+  return Object.entries(pages ?? {}).filter(([, page]) => can(workspace, page.permission) && (user.is_instance_admin || instance!.features.includes(page.feature)));
+}
+
+/** One of them by its address, for everyone who may open it. The page itself explains that it needs a license. */
+export function workspacePage(instance: Instance, workspace: Workspace, name: string): WorkspacePage | undefined {
+  const pages = instance.edition === "enterprise" ? found["./ee/index.ts"]?.workspacePages : undefined;
+  const page = pages && Object.hasOwn(pages, name) ? pages[name] : undefined;
+  return page && can(workspace, page.permission) ? page : undefined;
 }
 
 /** What the sign-in page needs of a SignInMethod. */

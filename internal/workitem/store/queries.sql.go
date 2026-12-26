@@ -142,6 +142,43 @@ func (q *Queries) ClearAssignee(ctx context.Context, arg ClearAssigneeParams) ([
 	return items, nil
 }
 
+const clearCycle = `-- name: ClearCycle :many
+UPDATE work_items SET cycle_id = NULL, version = version + 1, updated_at = now()
+WHERE workspace_id = $1 AND project_id = $2 AND cycle_id = $3::uuid
+RETURNING id, version
+`
+
+type ClearCycleParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	CycleID     uuid.UUID
+}
+
+type ClearCycleRow struct {
+	ID      uuid.UUID
+	Version int32
+}
+
+func (q *Queries) ClearCycle(ctx context.Context, arg ClearCycleParams) ([]ClearCycleRow, error) {
+	rows, err := q.db.Query(ctx, clearCycle, arg.WorkspaceID, arg.ProjectID, arg.CycleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClearCycleRow
+	for rows.Next() {
+		var i ClearCycleRow
+		if err := rows.Scan(&i.ID, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearParents = `-- name: ClearParents :many
 UPDATE work_items w SET parent_id = NULL, version = w.version + 1, updated_at = now()
 FROM work_items p
@@ -243,9 +280,9 @@ func (q *Queries) CreateComment(ctx context.Context, arg CreateCommentParams) (W
 }
 
 const createItem = `-- name: CreateItem :one
-INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by, parent_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id
+INSERT INTO work_items (id, workspace_id, project_id, number, title, status_id, priority, assignee_id, assignee_text, due_date, estimate, document_id, rank, created_by, parent_id, cycle_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id, cycle_id
 `
 
 type CreateItemParams struct {
@@ -264,6 +301,7 @@ type CreateItemParams struct {
 	Rank         string
 	CreatedBy    *uuid.UUID
 	ParentID     *uuid.UUID
+	CycleID      *uuid.UUID
 }
 
 func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkItem, error) {
@@ -283,6 +321,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkIte
 		arg.Rank,
 		arg.CreatedBy,
 		arg.ParentID,
+		arg.CycleID,
 	)
 	var i WorkItem
 	err := row.Scan(
@@ -305,6 +344,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (WorkIte
 		&i.ArchivedAt,
 		&i.AssigneeText,
 		&i.ParentID,
+		&i.CycleID,
 	)
 	return i, err
 }
@@ -574,6 +614,40 @@ func (q *Queries) ListCommentFiles(ctx context.Context, arg ListCommentFilesPara
 	return items, nil
 }
 
+const listInvolved = `-- name: ListInvolved :many
+SELECT w.created_by::uuid AS user_id FROM work_items w WHERE w.workspace_id = $1 AND w.id = $2 AND w.created_by IS NOT NULL
+UNION
+SELECT a.assignee_id::uuid FROM work_items a WHERE a.workspace_id = $1 AND a.id = $2 AND a.assignee_id IS NOT NULL
+UNION
+SELECT c.created_by::uuid FROM work_item_comments c WHERE c.workspace_id = $1 AND c.work_item_id = $2 AND c.created_by IS NOT NULL
+`
+
+type ListInvolvedParams struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+}
+
+// Who created a work item, has it, or has commented on it. Nobody once it is deleted.
+func (q *Queries) ListInvolved(ctx context.Context, arg ListInvolvedParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listInvolved, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItemLabels = `-- name: ListItemLabels :many
 SELECT work_item_id, label_id FROM work_item_labels
 WHERE workspace_id = $1 AND work_item_id = ANY ($2::uuid[])
@@ -611,7 +685,7 @@ func (q *Queries) ListItemLabels(ctx context.Context, arg ListItemLabelsParams) 
 }
 
 const listItems = `-- name: ListItems :many
-SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id, cycle_id FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
 `
 
 type ListItemsParams struct {
@@ -648,6 +722,7 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]WorkIte
 			&i.ArchivedAt,
 			&i.AssigneeText,
 			&i.ParentID,
+			&i.CycleID,
 		); err != nil {
 			return nil, err
 		}
@@ -790,7 +865,7 @@ func (q *Queries) LockExpired(ctx context.Context, arg LockExpiredParams) ([]Loc
 }
 
 const lockItems = `-- name: LockItems :many
-SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
+SELECT id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id, cycle_id FROM work_items WHERE workspace_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR NO KEY UPDATE
 `
 
 type LockItemsParams struct {
@@ -828,6 +903,7 @@ func (q *Queries) LockItems(ctx context.Context, arg LockItemsParams) ([]WorkIte
 			&i.ArchivedAt,
 			&i.AssigneeText,
 			&i.ParentID,
+			&i.CycleID,
 		); err != nil {
 			return nil, err
 		}
@@ -1069,9 +1145,10 @@ func (q *Queries) UpdateComment(ctx context.Context, arg UpdateCommentParams) (W
 
 const updateItem = `-- name: UpdateItem :one
 UPDATE work_items SET title = $1, status_id = $2, priority = $3, assignee_id = $4,
-    assignee_text = $5, due_date = $6, estimate = $7, rank = $8, parent_id = $9, version = version + 1, updated_at = now()
-WHERE workspace_id = $10 AND id = $11
-RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id
+    assignee_text = $5, due_date = $6, estimate = $7, rank = $8, parent_id = $9,
+    cycle_id = $10, version = version + 1, updated_at = now()
+WHERE workspace_id = $11 AND id = $12
+RETURNING id, workspace_id, project_id, number, title, status_id, priority, assignee_id, due_date, estimate, document_id, rank, created_by, version, created_at, updated_at, archived_at, assignee_text, parent_id, cycle_id
 `
 
 type UpdateItemParams struct {
@@ -1084,6 +1161,7 @@ type UpdateItemParams struct {
 	Estimate     *int32
 	Rank         string
 	ParentID     *uuid.UUID
+	CycleID      *uuid.UUID
 	WorkspaceID  uuid.UUID
 	ID           uuid.UUID
 }
@@ -1099,6 +1177,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkIte
 		arg.Estimate,
 		arg.Rank,
 		arg.ParentID,
+		arg.CycleID,
 		arg.WorkspaceID,
 		arg.ID,
 	)
@@ -1123,6 +1202,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (WorkIte
 		&i.ArchivedAt,
 		&i.AssigneeText,
 		&i.ParentID,
+		&i.CycleID,
 	)
 	return i, err
 }

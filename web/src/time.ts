@@ -28,6 +28,13 @@ export function shortTimeAgo(at: string, now = Date.now()): string {
   return `${Math.floor(ago / (7 * day))}w ago`;
 }
 
+/** For the end of a row: "2h", "3d". */
+export function tinyTimeAgo(at: string, now = Date.now()): string {
+  const ago = now - Date.parse(at);
+  if (ago < minute) return "now";
+  return ago >= day && ago < 2 * day ? "1d" : shortTimeAgo(at, now).replace(" ago", "");
+}
+
 /** For a time in the past: "2 hours ago". */
 export function timeAgo(at: string, now = Date.now()): string {
   const ago = now - Date.parse(at);

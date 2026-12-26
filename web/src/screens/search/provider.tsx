@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, use, useEffect, useState } from "react";
-import type { User, Workspace } from "../../api/client";
+import type { Project, User, Workspace } from "../../api/client";
 import { Palette } from "./palette";
 
 const PaletteContext = createContext<() => void>(() => {});
@@ -7,8 +7,16 @@ const PaletteContext = createContext<() => void>(() => {});
 /** Opens the search. */
 export const useOpenPalette = () => use(PaletteContext);
 
+type Props = {
+  user: User;
+  workspace: Workspace;
+  /** The one that the page is about. */
+  project: Project | undefined;
+  children: ReactNode;
+};
+
 /** Lets every page below open the search, and everyone with Ctrl+K or Cmd+K. */
-export function PaletteProvider({ user, workspace, children }: { user: User; workspace: Workspace; children: ReactNode }) {
+export function PaletteProvider({ user, workspace, project, children }: Props) {
   const [isOpen, setOpen] = useState(false);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -24,7 +32,7 @@ export function PaletteProvider({ user, workspace, children }: { user: User; wor
   return (
     <PaletteContext value={() => setOpen(true)}>
       {children}
-      {isOpen && <Palette user={user} workspace={workspace} onClose={() => setOpen(false)} />}
+      {isOpen && <Palette user={user} workspace={workspace} project={project} onClose={() => setOpen(false)} />}
     </PaletteContext>
   );
 }

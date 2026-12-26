@@ -124,6 +124,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the demo of the signed-in visitor */
+        get: operations["get-demo"];
+        put?: never;
+        /**
+         * Open a demo
+         * @description Creates a workspace with examples, and signs in its visitor. Both are gone after 24 hours. With the session of a demo that is still valid, the answer is that demo, and nothing changes. Only an installation that lists the feature `demo` has this operation; others answer 404. After too many demos from one address within an hour the answer is 429, and 503 while all demos are in use. Both have a Retry-After header. In a demo, operations that need a real account answer 403 with the code `demo_disabled`.
+         */
+        post: operations["open-demo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instance": {
         parameters: {
             query?: never;
@@ -311,6 +332,46 @@ export interface paths {
          * @description Works once, with the setup token from the server log. The account becomes admin of the installation and is signed in.
          */
         post: operations["setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop the emails that a link is about
+         * @description Needs no account. A link that this server did not make gets 400. Mail programs send a POST to the link itself instead (RFC 8058).
+         */
+        post: operations["unsubscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/unsubscribe/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See which emails a link would stop
+         * @description Needs no account, and changes nothing. A link that this server did not make gets 400.
+         */
+        post: operations["look-up-unsubscribe-link"];
         delete?: never;
         options?: never;
         head?: never;
@@ -692,6 +753,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your notifications
+         * @description The latest first, without those that are done or snoozed. Those of projects that you may no longer see are missing, and come back when you see the project again.
+         */
+        get: operations["list-inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/inbox/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count your notifications
+         * @description How many each tab of list-inbox has.
+         */
+        get: operations["count-inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/inbox/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark everything in the inbox as read */
+        post: operations["read-inbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/inbox/{notification}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one of your notifications
+         * @description Also one that is done or snoozed. It does not mark it as read.
+         */
+        get: operations["get-notification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Read, finish or snooze a notification
+         * @description Send only what changes. A notification that is done comes back with `done` set to false.
+         */
+        patch: operations["update-notification"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/invites": {
         parameters: {
             query?: never;
@@ -929,6 +1071,30 @@ export interface paths {
         patch: operations["change-member-role"];
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get what you are notified of
+         * @description The settings are yours alone, and count in this workspace.
+         */
+        get: operations["get-notification-settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Choose what you are notified of
+         * @description Send only what changes. What is off is not made any more; what is in the inbox already stays there.
+         */
+        patch: operations["update-notification-settings"];
+        trace?: never;
+    };
     "/api/v1/workspaces/{slug}/pictures": {
         parameters: {
             query?: never;
@@ -1031,6 +1197,75 @@ export interface paths {
          * @description For owners, admins and the lead. The project disappears for everyone, with everything in it. It can be restored for 90 days.
          */
         post: operations["archive-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the cycles of a project
+         * @description The active one first, then the next ones, then the completed ones, the last one first.
+         */
+        get: operations["list-cycles"];
+        put?: never;
+        /**
+         * Plan a cycle
+         * @description For everyone who sees the project but guests. Days that another cycle of the project has already get 409 with the code `cycle_overlap`.
+         */
+        post: operations["create-cycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a cycle */
+        get: operations["get-cycle"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a cycle
+         * @description For everyone who sees the project but guests. Its work items stay, without a cycle. A completed cycle gets 409 with the code `cycle_completed`.
+         */
+        delete: operations["delete-cycle"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a cycle
+         * @description For everyone who sees the project but guests. Fields that are missing stay as they are. Days that another cycle of the project has already get 409 with the code `cycle_overlap`. An outdated version gets 409 with the code `version_conflict`, and a completed cycle 409 with the code `cycle_completed`.
+         */
+        patch: operations["update-cycle"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the progress of a cycle
+         * @description How far its work items are, for everyone and day by day, and how the cycle has grown. All numbers are from one moment.
+         */
+        get: operations["get-cycle-progress"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1616,6 +1851,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{slug}/work-items/{item}/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find out whether you follow a work item
+         * @description Whoever creates, gets or comments on a work item follows it, until they choose something else.
+         */
+        get: operations["get-subscription"];
+        /**
+         * Follow a work item, or stop following it
+         * @description The choice stays, also when you comment on the work item or get it later.
+         */
+        put: operations["set-subscription"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1748,6 +2007,48 @@ export interface components {
             /** @description Missing on the last page. */
             next_cursor?: string;
         };
+        BurndownBody: {
+            /** @description Every day of the cycle. */
+            days: components["schemas"]["BurndownDayBody"][];
+            /**
+             * Format: int64
+             * @description Everything that is in the cycle now, in this unit.
+             */
+            scope: number;
+            /**
+             * @description points when every work item of the cycle has an estimate, otherwise items. It holds for all days.
+             * @enum {string}
+             */
+            unit: "items" | "points";
+        };
+        BurndownDayBody: {
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            day: string;
+            /**
+             * Format: double
+             * @description What would remain at the end of the day if every day did the same amount of work: everything on the first day, nothing on the last one.
+             */
+            ideal: number;
+            /**
+             * Format: int64
+             * @description What remained at the end of the day, and for today what remains now. Missing for days that are still to come.
+             */
+            remaining?: number;
+        };
+        CarriedOverBody: {
+            /** Format: int64 */
+            count: number;
+            /** @description The earlier cycle. */
+            from: components["schemas"]["CycleRefBody"];
+        };
+        ChangeSettingsInputBody: {
+            /** @description Turns all emails off or on, and leaves the choices for each kind as they are. */
+            email_enabled?: boolean;
+            kinds?: components["schemas"]["KindChangeBody"][];
+        };
         CommentBody: {
             attachments: components["schemas"]["AttachmentBody"][];
             /** @description Missing when the account is gone. */
@@ -1782,6 +2083,119 @@ export interface components {
             /** @description In the order of the request. */
             items: components["schemas"]["InviteBody"][];
         };
+        CycleBody: {
+            /** Format: date-time */
+            completed_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Can be empty. */
+            description: string;
+            /**
+             * Format: date
+             * @description The last day, which belongs to the cycle.
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            id: string;
+            /** @description Missing when nobody leads the cycle. */
+            lead?: components["schemas"]["CycleLeadBody"];
+            name: string;
+            /**
+             * Format: date
+             * @description The first day, in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            starts_on: string;
+            /**
+             * @description Upcoming until the first day. From then on active, also after the last day, until someone completes the cycle.
+             * @enum {string}
+             */
+            state: "upcoming" | "active" | "completed";
+            /**
+             * Format: int32
+             * @description Send it along when you change the cycle.
+             */
+            version: number;
+        };
+        CycleChangeBody: {
+            /** @description Empty removes it. */
+            description?: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            ends_on?: string;
+            /** @description Someone who can see the project. null removes the lead. */
+            lead_id?: string | null;
+            name?: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            starts_on?: string;
+            /**
+             * Format: int32
+             * @description The version that the change is based on. If the cycle has changed since then, the answer is 409.
+             */
+            version: number;
+        };
+        CycleLeadBody: {
+            name: string;
+            user_id: string;
+        };
+        CycleListBody: {
+            /** @description How many cycles the project has, whatever the search. */
+            counts: components["schemas"]["CycleListBodyCountsStruct"];
+            items: components["schemas"]["ListedCycleBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+            /**
+             * Format: date
+             * @description The day that it is in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            today: string;
+        };
+        CycleListBodyCountsStruct: {
+            /** Format: int32 */
+            active: number;
+            /** Format: int32 */
+            completed: number;
+            /** Format: int32 */
+            upcoming: number;
+        };
+        CycleProgressBody: {
+            /** @description Those with the most work items first, and what is nobody's last. At most 100 people. */
+            assignees: components["schemas"]["CycleShareBody"][];
+            burndown: components["schemas"]["BurndownBody"];
+            cycle: components["schemas"]["ListedCycleBody"];
+            scope_changes: components["schemas"]["ScopeChangesBody"];
+            /**
+             * Format: date
+             * @description The day that it is in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            today: string;
+        };
+        CycleRefBody: {
+            id: string;
+            name: string;
+        };
+        CycleShareBody: {
+            /** Format: int64 */
+            completed: number;
+            /** @description Missing for the work items of nobody. */
+            person?: components["schemas"]["PersonBody"];
+            /** Format: int64 */
+            total: number;
+        };
+        DemoBody: {
+            /**
+             * Format: date-time
+             * @description When the workspace is deleted, with everything in it.
+             */
+            expires_at: string;
+        };
         DocumentBody: {
             /** @description BlockNote blocks, as packages/editor-schema/schema.json describes them. */
             content: unknown[];
@@ -1806,6 +2220,12 @@ export interface components {
         EditorBody: {
             name: string;
             user_id: string;
+        };
+        EmailSettingsBody: {
+            /** @description Where emails go: the address of the account. */
+            address: string;
+            /** @description Without it, no email is sent, whatever the choices for each kind are. */
+            enabled: boolean;
         };
         ExcerptBody: {
             /** @description The words that were searched for. */
@@ -1862,7 +2282,7 @@ export interface components {
         };
         FieldChangeBody: {
             /** @enum {string} */
-            field: "title" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate" | "parent";
+            field: "title" | "status" | "priority" | "assignee" | "labels" | "due_date" | "estimate" | "parent" | "cycle";
             /** @description The value before, with the names from then. Empty for none, several for labels. */
             from: string[];
             /** @description The value after. */
@@ -2082,6 +2502,26 @@ export interface components {
             status_id: string;
             value: string;
         };
+        InboxBody: {
+            items: components["schemas"]["NotificationBody"][];
+            /** @description Missing on the last page. */
+            next_cursor?: string;
+        };
+        InboxCountsBody: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            assigned: number;
+            /** Format: int64 */
+            mentions: number;
+            /**
+             * Format: date-time
+             * @description When the latest one arrived. Send it along to mark everything up to it as read.
+             */
+            newest_at?: string;
+            /** Format: int64 */
+            unread: number;
+        };
         InstanceBody: {
             /** @enum {string} */
             edition: "core" | "enterprise";
@@ -2168,6 +2608,23 @@ export interface components {
             name: string;
             /** Format: int64 */
             rows: number;
+        };
+        KindChangeBody: {
+            email?: boolean;
+            in_app?: boolean;
+            /** @enum {string} */
+            kind: "mention" | "assignment" | "status" | "comment" | "due_date";
+        };
+        KindSettingsBody: {
+            /** @description Whether these are sent by email when they stay unread. Missing when the installation sends no email. */
+            email?: boolean;
+            /** @description Whether these arrive in the inbox. Always for mentions. */
+            in_app: boolean;
+            /**
+             * @description The same as the reason of a notification.
+             * @enum {string}
+             */
+            kind: "mention" | "assignment" | "status" | "comment" | "due_date";
         };
         LabelBody: {
             /**
@@ -2264,6 +2721,56 @@ export interface components {
             /** @description Missing when the account is gone. */
             uploaded_by?: components["schemas"]["PersonBody"];
         };
+        ListedCycleBody: {
+            /**
+             * Format: int64
+             * @description How many people have work items in the cycle.
+             */
+            assignee_count: number;
+            /** @description The people with the most work items in the cycle, at most 3. */
+            assignees: components["schemas"]["PersonBody"][];
+            /** @description Those with a status of the category done. */
+            completed: components["schemas"]["ShareBody"];
+            /** Format: date-time */
+            completed_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Can be empty. */
+            description: string;
+            /**
+             * Format: date
+             * @description The last day, which belongs to the cycle.
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            id: string;
+            in_progress: components["schemas"]["ShareBody"];
+            /** @description Missing when nobody leads the cycle. */
+            lead?: components["schemas"]["PersonBody"];
+            name: string;
+            not_started: components["schemas"]["ShareBody"];
+            /**
+             * Format: date
+             * @description The first day, in the timezone of the workspace.
+             * @example 2026-11-12
+             */
+            starts_on: string;
+            /**
+             * @description Upcoming until the first day. From then on active, also after the last day, until someone completes the cycle.
+             * @enum {string}
+             */
+            state: "upcoming" | "active" | "completed";
+            /**
+             * Format: int64
+             * @description How many work items the cycle has, without archived ones. Each of them counts in exactly one of the three parts, and unless there are none, the percentages add up to 100.
+             */
+            total: number;
+            /**
+             * Format: int32
+             * @description Send it along when you change the cycle.
+             */
+            version: number;
+        };
         ListedImportBody: {
             /**
              * Format: int32
@@ -2313,6 +2820,8 @@ export interface components {
             created_at: string;
             /** @description Missing when the account is gone. */
             created_by?: components["schemas"]["PersonBody"];
+            /** @description The cycle that it belongs to. Missing when it is in none. */
+            cycle_id?: string;
             /**
              * Format: int32
              * @description How many of the sub-tasks have a status that means done.
@@ -2447,6 +2956,24 @@ export interface components {
              */
             total: number;
         };
+        NewCycleBody: {
+            description?: string;
+            /**
+             * Format: date
+             * @description The last day. A cycle has up to 366 days.
+             * @example 2026-11-12
+             */
+            ends_on: string;
+            /** @description Someone who can see the project. Without it, nobody leads the cycle. */
+            lead_id?: string;
+            name: string;
+            /**
+             * Format: date
+             * @description The first day. It can be in the past.
+             * @example 2026-11-12
+             */
+            starts_on: string;
+        };
         NewInviteBody: {
             email: string;
             /** @enum {string} */
@@ -2492,6 +3019,8 @@ export interface components {
         NewWorkItemBody: {
             /** @description Someone who can see the project. */
             assignee_id?: string;
+            /** @description A cycle of the project that is not completed. */
+            cycle_id?: string;
             /** @description Plain text. Every line becomes a paragraph. */
             description?: string;
             /**
@@ -2525,6 +3054,101 @@ export interface components {
              */
             timezone?: string;
             use_cases?: ("product" | "engineering" | "design" | "marketing")[];
+        };
+        NotificationBody: {
+            /** @description Who did it. Missing when the account is gone, or when the system did it. */
+            actor?: components["schemas"]["PersonBody"];
+            /**
+             * Format: date-time
+             * @description When it arrived, or came back after a snooze.
+             */
+            at: string;
+            /** @description For the reasons mention and comment. Missing when the comment is deleted. */
+            comment?: components["schemas"]["NotifiedCommentBody"];
+            done: boolean;
+            /**
+             * Format: date
+             * @description For the reason due_date: the date that it reminds of. The work item may have another one now.
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            id: string;
+            read: boolean;
+            /**
+             * @description The most important reason for it. due_date is a reminder on the day before.
+             * @enum {string}
+             */
+            reason: "mention" | "assignment" | "comment" | "status" | "due_date";
+            /**
+             * Format: date-time
+             * @description Set while it is not in the inbox because of a snooze.
+             */
+            snoozed_until?: string;
+            /** @description For the reason status. Missing when the work item is deleted. */
+            status?: components["schemas"]["NotifiedStatusBody"];
+            work_item: components["schemas"]["NotifiedItemBody"];
+        };
+        NotificationSettingsBody: {
+            /** @description Missing when the installation sends no email. */
+            email?: components["schemas"]["EmailSettingsBody"];
+            /** @description In the order in which to show them. Clients ignore kinds that they do not know. */
+            kinds: components["schemas"]["KindSettingsBody"][];
+        };
+        NotifiedCommentBody: {
+            /** @description How the comment begins, on one line and with the names of the people in it. */
+            excerpt: string;
+            id: string;
+        };
+        NotifiedItemBody: {
+            /**
+             * @description Empty when it is not known any more.
+             * @example WEB-12
+             */
+            code: string;
+            /**
+             * Format: date
+             * @example 2026-11-12
+             */
+            due_date?: string;
+            id: string;
+            /** @enum {string} */
+            priority?: "none" | "low" | "medium" | "high" | "urgent";
+            /**
+             * @description An archived work item can be restored, a deleted one is gone for good.
+             * @enum {string}
+             */
+            state: "open" | "archived" | "deleted";
+            /** @description Empty when it is deleted. */
+            title: string;
+        };
+        NotifiedStatusBody: {
+            /** @description Whether the work item was completed. */
+            completed: boolean;
+            /** @description The name of the status before. */
+            from: string;
+            /** @description The name of the status after. The same as before when somebody changed it back. */
+            to: string;
+        };
+        OpenBody: {
+            /**
+             * @description Where the visitor is, as an IANA name. The examples are dated for it.
+             * @example Asia/Jakarta
+             */
+            timezone?: string;
+        };
+        OpenedBody: {
+            /**
+             * Format: date-time
+             * @description When the workspace is deleted, with everything in it.
+             */
+            expires_at: string;
+            /**
+             * @description The identifier of the project to look at first.
+             * @example WEB
+             */
+            project: string;
+            /** @example acme-k3v7q2mzp4xw6tya */
+            workspace_slug: string;
         };
         PasswordChangeBody: {
             current_password: string;
@@ -2727,6 +3351,13 @@ export interface components {
              */
             total: number;
         };
+        ReadInboxInputBody: {
+            /**
+             * Format: date-time
+             * @description newest_at of the counts that the page shows. What arrived later stays unread.
+             */
+            until: string;
+        };
         RegisterBody: {
             /** @description Needed with a join link. An invite already has an address, and no other one is accepted. */
             email?: string;
@@ -2778,6 +3409,15 @@ export interface components {
              * @description The version that the text is based on.
              */
             version: number;
+        };
+        ScopeChangesBody: {
+            /**
+             * Format: int64
+             * @description How many of the work items came into the cycle after its first day. Those that were carried over are not among them.
+             */
+            added: number;
+            /** @description How many came directly from earlier cycles of the project that had started already. */
+            carried_over: components["schemas"]["CarriedOverBody"][];
         };
         SessionBody: {
             /** Format: date-time */
@@ -2836,11 +3476,11 @@ export interface components {
             percent: number;
         };
         SignalBody: {
-            /** @description The ID of the event. */
+            /** @description The ID of the event. inbox.changed has one of its own. */
             id: string;
             /** @description Missing for what belongs to no project. */
             project_id?: string;
-            /** @description The work item, project, person and so on that it is about. */
+            /** @description The work item, project, person and so on that it is about. inbox.changed is only sent to the person it is about. */
             subject_id: string;
             /**
              * @description What happened. Clients ignore names they do not know.
@@ -2915,6 +3555,22 @@ export interface components {
             /** @description All statuses of the project in their new order. */
             status_ids: string[];
         };
+        SubscriberBody: {
+            /** @description Who gets the emails. */
+            email: string;
+            /** @description Whether all of this still arrives in the inbox. */
+            in_inbox: boolean;
+            /** @description What the emails are about. Clients ignore kinds that they do not know. */
+            kinds: ("mention" | "assignment" | "status" | "comment" | "due_date")[];
+            /** @description Whether all of these kinds are turned off for email already. Email as a whole does not count, because it can come back on. */
+            stopped: boolean;
+            workspace_name: string;
+            workspace_slug: string;
+        };
+        SubscriptionBody: {
+            /** @description Whether you are notified of comments and changes of the status. Mentions and assignments arrive anyway. */
+            following: boolean;
+        };
         TeamMemberBody: {
             is_lead: boolean;
             name: string;
@@ -2926,6 +3582,10 @@ export interface components {
             /** @description The member who becomes the owner. */
             user_id: string;
         };
+        UnsubscribeInputBody: {
+            /** @description The last part of the link in the email. */
+            token: string;
+        };
         UpdateCommentInputBody: {
             /** @description Plain text. Write <@ID of a person> to mention someone who can see the project. */
             body: string;
@@ -2934,6 +3594,17 @@ export interface components {
              * @description The version that the change is based on.
              */
             version: number;
+        };
+        UpdateNotificationInputBody: {
+            /** @description Whether it is finished. That also marks it as read, and takes it out of the inbox. */
+            done?: boolean;
+            /** @description Whether you have read it. A snoozed one stays unread. */
+            read?: boolean;
+            /**
+             * Format: date-time
+             * @description Takes it out of the inbox until then. It comes back as unread.
+             */
+            snoozed_until?: string;
         };
         UserBody: {
             email: string;
@@ -2976,6 +3647,8 @@ export interface components {
             created_at: string;
             /** @description Missing when the account is gone. */
             created_by?: components["schemas"]["ItemPersonBody"];
+            /** @description The cycle that it belongs to. Missing when it is in none. */
+            cycle_id?: string;
             /**
              * Format: date
              * @example 2026-11-12
@@ -3005,6 +3678,8 @@ export interface components {
         WorkItemChangeBody: {
             /** @description Someone who can see the project. null leaves it to nobody. Both replace assignee_text. */
             assignee_id?: string | null;
+            /** @description A cycle of the project that is not completed. It replaces the one that the work item is in. null takes it out. */
+            cycle_id?: string | null;
             /**
              * Format: date
              * @description null removes it.
@@ -3045,9 +3720,9 @@ export interface components {
         WorkItemGroupBody: {
             /** Format: int64 */
             count: number;
-            /** @description The ID of the status, person or label, the priority, or none for work items of nobody. */
+            /** @description The ID of the status, person, cycle or label, the priority, or none for work items of nobody and those without a cycle. */
             key: string;
-            /** @description Empty for nobody. */
+            /** @description Empty for nobody and for no cycle. */
             name: string;
         };
         WorkItemGroupsBody: {
@@ -3095,6 +3770,8 @@ export interface components {
         WorkItemsChangeBody: {
             /** @description Someone who can see the project. null leaves it to nobody. Both replace assignee_text. */
             assignee_id?: string | null;
+            /** @description A cycle of the project that is not completed. It replaces the one that the work item is in. null takes it out. */
+            cycle_id?: string | null;
             /**
              * Format: date
              * @description null removes it.
@@ -3485,6 +4162,114 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "open-demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenedBody"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4021,6 +4806,108 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unsubscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnsubscribeInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriberBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "look-up-unsubscribe-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnsubscribeInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriberBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5378,6 +6265,224 @@ export interface operations {
             };
         };
     };
+    "list-inbox": {
+        parameters: {
+            query?: {
+                tab?: "all" | "mentions" | "assigned" | "unread";
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "count-inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxCountsBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "read-inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadInboxInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-notification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the notification. */
+                notification: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-notification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the notification. */
+                notification: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNotificationInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "list-invites": {
         parameters: {
             query?: {
@@ -6361,6 +7466,83 @@ export interface operations {
             };
         };
     };
+    "get-notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSettingsInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "list-pictures": {
         parameters: {
             query?: {
@@ -6734,6 +7916,344 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "list-cycles": {
+        parameters: {
+            query?: {
+                state?: "active" | "upcoming" | "completed";
+                /** @description Part of a name. */
+                search?: string;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleListBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "create-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCycleBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "delete-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "update-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleChangeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-cycle-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the project, or any identifier that it has or had. */
+                project: string;
+                cycle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CycleProgressBody"];
                 };
             };
             /** @description Unprocessable Entity */
@@ -7521,12 +9041,16 @@ export interface operations {
                 assignee?: string[];
                 /** @description Only work items with at least one of these labels. */
                 label?: string[];
+                /** @description IDs of cycles, active for the cycle that is active now, or none for work items without a cycle. */
+                cycle?: string[];
+                /** @description Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from. */
+                scope?: string;
                 /** @description Part of the title. */
                 title?: string;
                 /** @description Whether work items in a status that means done are listed too. */
                 completed?: boolean;
                 /** @description A work item with several labels counts for each of them. */
-                group_by?: "status" | "priority" | "assignee" | "label";
+                group_by?: "status" | "priority" | "assignee" | "cycle" | "label";
             };
             header?: never;
             path: {
@@ -7578,12 +9102,16 @@ export interface operations {
                 assignee?: string[];
                 /** @description Only work items with at least one of these labels. */
                 label?: string[];
+                /** @description IDs of cycles, active for the cycle that is active now, or none for work items without a cycle. */
+                cycle?: string[];
+                /** @description Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from. */
+                scope?: string;
                 /** @description Part of the title. */
                 title?: string;
                 /** @description Whether work items in a status that means done are listed too. */
                 completed?: boolean;
                 /** @description Together with group: only one group of the list. */
-                group_by?: "status" | "priority" | "assignee";
+                group_by?: "status" | "priority" | "assignee" | "cycle";
                 /** @description The key of a group from list-work-item-groups. */
                 group?: string;
                 /** @description Only the sub-tasks of the work item with this ID. */
@@ -8714,11 +10242,15 @@ export interface operations {
                 assignee?: string[];
                 /** @description Only work items with at least one of these labels. */
                 label?: string[];
+                /** @description IDs of cycles, active for the cycle that is active now, or none for work items without a cycle. */
+                cycle?: string[];
+                /** @description Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from. */
+                scope?: string;
                 /** @description Part of the title. */
                 title?: string;
                 /** @description Whether work items in a status that means done are listed too. */
                 completed?: boolean;
-                group_by?: "status" | "priority" | "assignee" | "none";
+                group_by?: "status" | "priority" | "assignee" | "cycle" | "none";
                 sort?: "due_date" | "priority" | "created" | "updated" | "manual";
             };
             header?: never;
@@ -8739,6 +10271,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NeighborsBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "get-subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionBody"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "set-subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's part of the URL. */
+                slug: string;
+                /** @description The ID of the work item, or its code. */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionBody"];
                 };
             };
             /** @description Unprocessable Entity */

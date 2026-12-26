@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { follow, type Message } from "./live/connection";
+import { inboxChanged } from "./live/signals";
 import { heading, open } from "./test/open";
 import { label, project } from "./test/projects";
 import { acme, fakeServer, member, problem, rafi } from "./test/server";
@@ -200,17 +201,18 @@ describe("the tabs of one browser", () => {
     streams[0]!.connect();
     streams[0]!.send("reset"); // something changed while the page was loading
     streams[0]!.signal("label.created");
-    await waitFor(() => expect(tabs.every(({ got }) => got.length === 2)).toBe(true));
-    expect(tabs.at(-1)!.got).toMatchObject(["reload", { signal: { type: "label.created" } }]);
+    await waitFor(() => expect(tabs.every(({ got }) => got.length === 3)).toBe(true));
+    expect(tabs.at(-1)!.got).toMatchObject([{ signal: inboxChanged }, "reload", { signal: { type: "label.created" } }]);
 
     tabs[0]!.close();
     await waitFor(() => expect(streams).toHaveLength(1));
-    streams[0]!.connect();
+    streams[0]!.connect(); // what the inbox missed until then, only a new load can tell
+    await waitFor(() => expect(tabs[9]!.got.slice(3)).toEqual([{ signal: inboxChanged }]));
     streams[0]!.drop();
     streams[0]!.connect();
-    await waitFor(() => expect(tabs[9]!.got).toHaveLength(3));
+    await waitFor(() => expect(tabs[9]!.got).toHaveLength(5));
     expect(tabs[9]!.got.at(-1)).toBe("reload");
-    expect(tabs[0]!.got).toHaveLength(2);
+    expect(tabs[0]!.got).toHaveLength(3);
     for (const { close } of tabs) close();
     await waitFor(() => expect(streams).toHaveLength(0));
   });
@@ -220,11 +222,12 @@ describe("the tabs of one browser", () => {
     const tabs = [tab("joining"), tab("joining")];
     await waitFor(() => expect(streams).toHaveLength(1));
     streams[0]!.connect();
+    await waitFor(() => expect(tabs[1]!.got).toEqual([{ signal: inboxChanged }]));
     const early = tab("joining");
     await pause(50);
     expect(early.got).toEqual([]);
     streams[0]!.signal("label.created");
-    await waitFor(() => expect(tabs[1]!.got).toHaveLength(1));
+    await waitFor(() => expect(tabs[1]!.got).toHaveLength(2));
     const late = tab("joining");
     await waitFor(() => expect(late.got).toEqual(["reload"]));
 
@@ -238,7 +241,7 @@ describe("the tabs of one browser", () => {
     await pause(50);
     expect(answers).toEqual([{ missed: "overlapping" }, { missed: "old" }]);
     stopAsking();
-    for (const { got } of [...tabs, early]) expect(got).toHaveLength(1);
+    expect([...tabs, early].map(({ got }) => got.length)).toEqual([2, 2, 1]);
     for (const { close } of [...tabs, early, late]) close();
   });
 

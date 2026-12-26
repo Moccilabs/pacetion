@@ -56,6 +56,16 @@ type Items interface {
 	DeleteSome(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (more bool, err error)
 }
 
+// Cycles is what this module needs to know about cycles. The methods run inside the transaction of
+// the caller, which holds the lock on the project, or on the whole workspace.
+type Cycles interface {
+	// CycleLeads returns everyone who leads a cycle of the project.
+	CycleLeads(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) ([]uuid.UUID, error)
+	// ClearCycleLead leaves the cycles that someone leads without a lead, except in the projects
+	// that they still see.
+	ClearCycleLead(ctx context.Context, tx pgx.Tx, actor authz.Actor, userID uuid.UUID, except authz.ProjectScope) error
+}
+
 // Imports is what this module needs to know about imports.
 type Imports interface {
 	DeleteImports(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) error
@@ -68,12 +78,13 @@ type Service struct {
 	members Members
 	users   Users
 	items   Items
+	cycles  Cycles
 	imports Imports
 }
 
 // New returns the service.
-func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items, imports Imports) *Service {
-	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items, imports: imports}
+func New(db *tenancy.DB, jobs *river.Client[pgx.Tx], members Members, users Users, items Items, cycles Cycles, imports Imports) *Service {
+	return &Service{db: db, events: event.NewPublisher(jobs), members: members, users: users, items: items, cycles: cycles, imports: imports}
 }
 
 // Visibility says who sees a project besides the people in it, owners and admins.

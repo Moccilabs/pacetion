@@ -387,6 +387,30 @@ func (q *Queries) ListAccess(ctx context.Context, arg ListAccessParams) ([]ListA
 	return items, nil
 }
 
+const listArchivedProjects = `-- name: ListArchivedProjects :many
+SELECT id FROM projects WHERE workspace_id = $1 AND archived_at IS NOT NULL
+`
+
+func (q *Queries) ListArchivedProjects(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listArchivedProjects, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEveryProject = `-- name: ListEveryProject :many
 SELECT id, identifier FROM projects WHERE workspace_id = $1 ORDER BY identifier
 `
@@ -480,6 +504,41 @@ func (q *Queries) ListLabelsByName(ctx context.Context, arg ListLabelsByNamePara
 	for rows.Next() {
 		var i ListLabelsByNameRow
 		if err := rows.Scan(&i.Wanted, &i.ID, &i.LabelGroup); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectNames = `-- name: ListProjectNames :many
+SELECT id, name FROM projects WHERE workspace_id = $1 AND id = ANY ($2::uuid[])
+`
+
+type ListProjectNamesParams struct {
+	WorkspaceID uuid.UUID
+	Ids         []uuid.UUID
+}
+
+type ListProjectNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// Also of archived projects.
+func (q *Queries) ListProjectNames(ctx context.Context, arg ListProjectNamesParams) ([]ListProjectNamesRow, error) {
+	rows, err := q.db.Query(ctx, listProjectNames, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectNamesRow
+	for rows.Next() {
+		var i ListProjectNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

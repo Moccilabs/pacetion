@@ -20,11 +20,17 @@ export function useUnsaved(unsaved: boolean, what: Unsaved = "text") {
   }, [report, id, unsaved, what]);
 }
 
+type GuardProps = {
+  /** Whether the parameters of the URL may change like this, because everything that was typed stays on the page. */
+  keeps?: (current: object, next: object) => boolean;
+  children: ReactNode;
+};
+
 /** Asks before the page goes away with something that is not saved. */
-export function UnsavedGuard({ children }: { children: ReactNode }) {
+export function UnsavedGuard({ keeps, children }: GuardProps) {
   const [unsaved] = useState(() => new Map<string, Unsaved>());
   const [report] = useState(() => (id: string, what: Unsaved | undefined) => void (what ? unsaved.set(id, what) : unsaved.delete(id)));
-  const blocker = useBlocker({ shouldBlockFn: () => unsaved.size > 0, enableBeforeUnload: () => unsaved.size > 0, withResolver: true });
+  const blocker = useBlocker({ shouldBlockFn: ({ current, next }) => unsaved.size > 0 && !(current.pathname === next.pathname && keeps?.(current.search, next.search)), enableBeforeUnload: () => unsaved.size > 0, withResolver: true });
   return (
     <UnsavedContext value={report}>
       {children}

@@ -227,6 +227,8 @@ func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, app AppRole) error {
 			"REVOKE INSERT, UPDATE, DELETE ON goose_db_version, schema_info, river_migration FROM %s",
 			// Events are a record of what happened: append only.
 			"REVOKE UPDATE, DELETE ON events, instance_events FROM %s",
+			// So is the audit log, and that this installation has one.
+			"REVOKE UPDATE, DELETE ON audit_entries, audit_recording FROM %s",
 		} {
 			if _, err := tx.Exec(ctx, fmt.Sprintf(grant, quoted)); err != nil {
 				return fmt.Errorf("grant access to role %s: %w", role, err)

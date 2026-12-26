@@ -1,8 +1,8 @@
-import { Add01Icon, Archive01Icon, CubeIcon, Folder01Icon, Home01Icon, CommandIcon, Search01Icon, Settings01Icon, Tag01Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Archive01Icon, CubeIcon, Folder01Icon, Home01Icon, CommandIcon, InboxIcon, RefreshIcon, Search01Icon, Settings01Icon, Tag01Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, linkOptions, type LinkProps } from "@tanstack/react-router";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import type { FoundWorkItem, User, Workspace, WorkItemRef } from "../../api/client";
+import type { FoundWorkItem, Project, User, Workspace, WorkItemRef } from "../../api/client";
 import { projectsQuery, searchQuery, workItemRefsQuery } from "../../api/queries";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
@@ -37,10 +37,10 @@ type Option = {
 } & ({ target: Target } | { run: () => void });
 type Group = { name: string; options: Option[] };
 
-type Props = { user: User; workspace: Workspace; onClose: () => void };
+type Props = { user: User; workspace: Workspace; project: Project | undefined; onClose: () => void };
 
 /** The search over the page. It is open while it is rendered. */
-export function Palette({ user, workspace, onClose }: Props) {
+export function Palette({ user, workspace, project, onClose }: Props) {
   const { slug } = workspace;
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -58,7 +58,7 @@ export function Palette({ user, workspace, onClose }: Props) {
   const found = useQuery({ ...searchQuery(slug, search), enabled: asks, placeholderData: keepPreviousData });
   const [recentIds] = useState(() => recentItems(user.id, workspace.id));
   const recent = useQuery({ ...workItemRefsQuery(slug, recentIds), enabled: recentIds.length > 0 });
-  const { actions, isPending: findsProjects } = useActions(workspace, search, onClose);
+  const { actions, isPending: findsProjects } = useActions(workspace, project, search, onClose);
 
   const failed = asks && found.isError;
   const hits = asks && !failed ? (found.data?.items ?? []) : [];
@@ -305,7 +305,7 @@ type Action = {
 };
 
 /** What the person may do. While `isPending`, projects can be missing that the search is about. */
-function useActions(workspace: Workspace, search: string, onClose: () => void): { actions: Action[]; isPending: boolean } {
+function useActions(workspace: Workspace, current: Project | undefined, search: string, onClose: () => void): { actions: Action[]; isPending: boolean } {
   const { slug } = workspace;
   const create = useNewWorkItem();
   const first = useInfiniteQuery(projectsQuery(slug));
@@ -326,9 +326,14 @@ function useActions(workspace: Workspace, search: string, onClose: () => void): 
     const option = { key: "action:create", icon: <Icon icon={Add01Icon} className="text-muted-foreground" />, title: "Create work item", shortcut: "C", run };
     actions.push({ words: "Create new work item", always: true, usual: true, option });
   }
+  if (current) {
+    const cycles = linkOptions({ to: "/$slug/projects/$project/cycles", params: { slug, project: current.identifier } });
+    actions.push(go("Cycles", RefreshIcon, cycles, { always: true, usual: true }));
+  }
   actions.push(
     go("Home", Home01Icon, linkOptions({ to: "/$slug", params: { slug } }), { always: true }),
     go("Projects", Folder01Icon, linkOptions({ to: "/$slug/projects", params: { slug } }), { always: true, usual: true }),
+    go("Inbox", InboxIcon, linkOptions({ to: "/$slug/inbox", params: { slug } })),
     go("Archive", Archive01Icon, linkOptions({ to: "/$slug/archive", params: { slug } })),
     go("Settings", Settings01Icon, linkOptions({ to: can(workspace, "workspace.manage") ? "/$slug/settings/general" : "/$slug/settings/profile", params: { slug } }), { always: true }),
   );

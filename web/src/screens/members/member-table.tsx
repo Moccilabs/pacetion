@@ -14,6 +14,7 @@ import { Menu, MenuItem } from "../../components/menu";
 import { Modal, ModalActions } from "../../components/modal";
 import { Select } from "../../components/select";
 import { Cell, type Column, Row, Table } from "../../components/table";
+import { useDemo } from "../../demo";
 import { can, canManage, manageableRoles, type Role, roles } from "../../roles";
 import { count, isOnline, lastActive } from "../../time";
 import { cityOf } from "../../timezone";
@@ -189,7 +190,8 @@ export function MemberRole({ workspace, member, isUser, actions, className }: Pe
 }
 
 export function MemberMenu({ workspace, member, isUser, actions }: PersonProps) {
-  if (!isUser && !canManage(workspace, member)) return null;
+  const demo = useDemo();
+  if (isUser ? demo : !canManage(workspace, member)) return null;
   return (
     <Menu
       label={`Actions for ${member.name}`}

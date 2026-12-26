@@ -38,6 +38,7 @@ Commands:
   active-members [-week YYYY-MM-DD]
                             count who worked in a week, from Monday in UTC. The default is
                             the last full week; any day of another one chooses that
+  unread-notifications      count the notifications that were still unread after 7 days
   openapi [-paid]           print the API description, or only the part for paid features
   version                   print the version, then exit
 `
@@ -164,6 +165,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return restoreWorkspace(ctx, flags.Arg(0), stdout, stderr)
 	case "active-members":
 		return activeMembers(ctx, monday, stdout, stderr)
+	case "unread-notifications":
+		return unreadNotifications(ctx, stdout, stderr)
 	case "openapi":
 		if onlyPaid {
 			return printPaidOpenAPI(stdout)

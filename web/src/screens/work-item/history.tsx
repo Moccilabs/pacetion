@@ -3,6 +3,7 @@ import {
   Archive02Icon,
   Attachment01Icon,
   Calendar03Icon,
+  CalendarSyncIcon,
   Delete02Icon,
   Download01Icon,
   Flag02Icon,
@@ -70,6 +71,7 @@ const icons: Record<FieldChange["field"], IconSvgElement> = {
   due_date: Calendar03Icon,
   estimate: HourglassIcon,
   parent: GitBranchIcon,
+  cycle: CalendarSyncIcon,
 };
 
 const entryOf = (change: FieldChange): Entry => ({ icon: icons[change.field], text: sentence(change) });
@@ -95,6 +97,10 @@ function sentence({ field, from, to }: FieldChange): string {
     return after ? `assigned ${after}` : `unassigned ${before ?? "someone"}`;
   }
   if (field === "parent") return after ? `made this a sub-task of ${after}` : `removed this from ${before ?? "its parent"}`;
+  if (field === "cycle") {
+    if (before && after) return `moved this from ${before} to ${after}`;
+    return after ? `added this to ${after}` : `took this out of ${before ?? "its cycle"}`;
+  }
   const name = { title: "title", status: "status", priority: "priority", due_date: "due date", estimate: "estimate" }[field];
   if (before && after) return `changed ${name} from ${before} to ${after}`;
   return after ? `set the ${name} to ${after}` : `removed the ${name}${before ? ` ${before}` : ""}`;

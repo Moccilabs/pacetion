@@ -27,6 +27,9 @@ type fields struct {
 	DueDate  httpapi.Optional[httpapi.Date]
 	Estimate httpapi.Optional[int32]
 	ParentID httpapi.Optional[uuid.UUID] // needs the project to be held alone
+	CycleID  httpapi.Optional[uuid.UUID]
+	// category is the one of StatusID, once check has found the status.
+	category string
 }
 
 // people returns the new assignee, if there is one.
@@ -50,12 +53,24 @@ func (s *Service) check(ctx context.Context, tx pgx.Tx, actor authz.Actor, roles
 	}
 	if in.StatusID != nil {
 		for _, project := range projects {
-			statuses, _, err := s.projects.Statuses(ctx, tx, actor.WorkspaceID, project)
+			categories, err := s.projects.StatusCategories(ctx, tx, actor.WorkspaceID, project)
 			if err != nil {
 				return err
 			}
-			if !slices.Contains(statuses, *in.StatusID) {
+			if in.category = categories[*in.StatusID]; in.category == "" {
 				problems = append(problems, errStatus)
+				break
+			}
+		}
+	}
+	if id := in.CycleID.Value; id != nil {
+		for _, project := range projects {
+			ok, err := s.cycles.TakesItems(ctx, tx, actor.WorkspaceID, project, *id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				problems = append(problems, errCycle)
 				break
 			}
 		}
@@ -132,7 +147,7 @@ func (s *Service) create(ctx context.Context, actor authz.Actor, project string,
 	return item, err
 }
 
-// NewItem is a work item that an import creates.
+// NewItem is a work item that an import or a demo creates.
 type NewItem struct {
 	Title, Description string
 	StatusID           uuid.UUID
@@ -142,13 +157,20 @@ type NewItem struct {
 	LabelIDs           []uuid.UUID
 	DueDate            *time.Time
 	Estimate           *int32
+	ParentID, CycleID  *uuid.UUID // imports have neither
 }
 
 // Import adds work items to the end of a project, in their order, in the transaction of an
 // import. The rules are the same as for anyone who creates them one by one.
 func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, importID uuid.UUID, items []NewItem) error {
+	_, err := s.addMany(ctx, tx, actor, projectID, importID, items)
+	return err
+}
+
+// addMany does the same as Import, and returns the new work items.
+func (s *Service) addMany(ctx context.Context, tx pgx.Tx, actor authz.Actor, projectID, importID uuid.UUID, items []NewItem) ([]store.WorkItem, error) {
 	if len(items) == 0 {
-		return nil
+		return nil, nil
 	}
 	added := make([]newItem, len(items))
 	var people []uuid.UUID
@@ -158,6 +180,8 @@ func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, proj
 			Assignee: httpapi.Optional[uuid.UUID]{Sent: true, Value: item.AssigneeID},
 			DueDate:  httpapi.Optional[httpapi.Date]{Sent: true, Value: httpapi.NewDate(item.DueDate)},
 			Estimate: httpapi.Optional[int32]{Sent: true, Value: item.Estimate},
+			ParentID: httpapi.Optional[uuid.UUID]{Sent: true, Value: item.ParentID},
+			CycleID:  httpapi.Optional[uuid.UUID]{Sent: true, Value: item.CycleID},
 		}}
 		if item.AssigneeID != nil {
 			people = append(people, *item.AssigneeID)
@@ -167,10 +191,11 @@ func (s *Service) Import(ctx context.Context, tx pgx.Tx, actor authz.Actor, proj
 	}
 	actor, roles, err := s.hold(ctx, tx, actor, people)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c := command{tx: tx, q: store.New(tx), actor: actor, roles: roles, identifiers: map[uuid.UUID]string{}}
-	return s.add(ctx, &c, projectID, importID, added)
+	err = s.add(ctx, &c, projectID, importID, added)
+	return c.rows, err
 }
 
 // add creates work items at the end of a project. c.rows are the new ones afterwards. The
@@ -239,7 +264,7 @@ func (s *Service) insert(ctx context.Context, c command, projectID uuid.UUID, nu
 	row := store.CreateItemParams{
 		ID: id, WorkspaceID: workspaceID, ProjectID: projectID, Number: number, Title: *in.Title, StatusID: *in.StatusID, Priority: *in.Priority,
 		AssigneeID: in.Assignee.Value, AssigneeText: in.AssigneeText, DueDate: in.DueDate.Value.Stored(), Estimate: in.Estimate.Value,
-		Rank: place, CreatedBy: &c.actor.UserID, ParentID: in.ParentID.Value,
+		Rank: place, CreatedBy: &c.actor.UserID, ParentID: in.ParentID.Value, CycleID: in.CycleID.Value,
 	}
 	if description := strings.TrimSpace(in.Description); description != "" {
 		document, err := s.texts.CreatePlain(ctx, c.tx, workspaceID, subject, id, description)
@@ -255,9 +280,9 @@ func (s *Service) insert(ctx context.Context, c command, projectID uuid.UUID, nu
 		return created, e, err
 	}
 	return created, changed(c.actor, projectID, id, event.WorkItemCreated, created.Version, map[string]event.Change{
-		"title": {New: row.Title}, "status_id": {New: row.StatusID}, "priority": {New: row.Priority}, "assignee_id": {New: row.AssigneeID},
+		"title": {New: row.Title}, "status_id": {New: row.StatusID, NewCategory: in.category}, "priority": {New: row.Priority}, "assignee_id": {New: row.AssigneeID},
 		"assignee_text": {New: row.AssigneeText}, "label_ids": {New: *in.LabelIDs}, "due_date": {New: in.DueDate.Value},
-		"estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID}, "parent_id": {New: row.ParentID},
+		"estimate": {New: row.Estimate}, "document_id": {New: row.DocumentID}, "parent_id": {New: row.ParentID}, "cycle_id": {New: row.CycleID},
 	}), nil
 }
 
@@ -275,6 +300,7 @@ func (in *fields) apply(row *store.WorkItem, labels *[]uuid.UUID) map[string]eve
 	}
 	setOptional(changes, "estimate", &row.Estimate, in.Estimate)
 	setOptional(changes, "parent_id", &row.ParentID, in.ParentID)
+	setOptional(changes, "cycle_id", &row.CycleID, in.CycleID)
 	if in.DueDate.Sent && !sameDay(row.DueDate, in.DueDate.Value.Stored()) {
 		changes["due_date"] = event.Change{Old: httpapi.NewDate(row.DueDate), New: in.DueDate.Value}
 		row.DueDate = in.DueDate.Value.Stored()
@@ -385,7 +411,7 @@ func (s *Service) save(ctx context.Context, c command, row store.WorkItem, label
 	}
 	return c.q.UpdateItem(ctx, store.UpdateItemParams{
 		WorkspaceID: row.WorkspaceID, ID: row.ID, Title: row.Title, StatusID: row.StatusID, Priority: row.Priority,
-		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank, ParentID: row.ParentID,
+		AssigneeID: row.AssigneeID, AssigneeText: row.AssigneeText, DueDate: row.DueDate, Estimate: row.Estimate, Rank: row.Rank, ParentID: row.ParentID, CycleID: row.CycleID,
 	})
 }
 

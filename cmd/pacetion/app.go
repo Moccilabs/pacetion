@@ -16,9 +16,12 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/Moccilabs/pacetion/internal/demo"
 	"github.com/Moccilabs/pacetion/internal/document"
 	"github.com/Moccilabs/pacetion/internal/identity"
 	"github.com/Moccilabs/pacetion/internal/integration"
+	"github.com/Moccilabs/pacetion/internal/notify"
+	"github.com/Moccilabs/pacetion/internal/planning"
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/db"
@@ -51,8 +54,12 @@ const (
 	rescueAfter = 2 * time.Minute
 )
 
-// consumers receive every event. Later modules add theirs here.
-var consumers []event.Consumer
+// consumers receive every event. Later modules add theirs here. sendsEmail is whether there is SMTP.
+func consumers(sendsEmail bool) []event.Consumer {
+	return []event.Consumer{
+		notify.Consumer(workspace.Directory{}, project.Directory{}, workitem.Directory{}, sendsEmail),
+	}
+}
 
 // app wires the modules together.
 type app struct {
@@ -62,7 +69,8 @@ type app struct {
 	db         *tenancy.DB
 	jobs       *river.Client[pgx.Tx]
 	live       *live.Hub
-	paid       paidParts // nil without the code in ee/
+	paid       paidParts     // nil without the code in ee/
+	demo       *demo.Service // nil unless this is a public demo
 	withWorker bool
 	softStop   time.Duration // shutdownTimeout, and less in tests
 
@@ -70,8 +78,10 @@ type app struct {
 	workspaces *workspace.Service
 	projects   *project.Service
 	workItems  *workitem.Service
+	planning   *planning.Service
 	documents  *document.Service
 	imports    *integration.Service
+	inbox      *notify.Service
 	readmodel  *readmodel.Service
 	files      *storage.Store
 }
@@ -102,12 +112,18 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 	if a.files, err = a.newStore(); err != nil {
 		return nil, err
 	}
-	links, resetLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL)
-	if a.jobs, err = a.newJobClient(links, resetLinks); err != nil {
+	links, resetLinks, inboxLinks := workspace.NewLinks(signer, cfg.BaseURL), identity.NewLinks(signer, cfg.BaseURL), notify.NewLinks(signer, cfg.BaseURL)
+	if a.jobs, err = a.newJobClient(links, resetLinks, inboxLinks); err != nil {
 		return nil, fmt.Errorf("prepare background jobs: %w", err)
 	}
-	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{}), integration.Directory{})
-	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, document.Texts{}, a.files)
+	itemUpkeep := workitem.NewUpkeep(a.jobs, identity.Directory{}, project.Directory{}, document.Texts{})
+	a.projects = project.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, itemUpkeep, planning.NewUpkeep(a.jobs), integration.Directory{})
+	a.workItems = workitem.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, planning.Directory{}, document.Texts{}, a.files)
+	a.planning = planning.New(a.db, a.jobs, workspace.Directory{}, identity.Directory{}, project.Directory{}, itemUpkeep)
+	a.inbox = notify.New(a.db, notify.Parts{
+		Members: workspace.Directory{}, Users: identity.Directory{}, Projects: project.Directory{}, Items: a.workItems, Involved: workitem.Directory{},
+		Links: inboxLinks, SendsEmail: cfg.SMTP != nil,
+	})
 	a.documents = document.New(a.db, a.jobs, identity.Directory{}, map[string]document.Owner{"work_item": a.workItems})
 	a.workspaces = workspace.New(a.db, a.jobs, identity.Directory{}, a.projects, links, cfg.SMTP != nil, a.files)
 	if a.identity, err = identity.New(a.db, a.jobs, a.workspaces, a.passwordRule(), resetLinks, cfg.SMTP != nil, a.files); err != nil {
@@ -119,6 +135,11 @@ func newApp(ctx context.Context, cfg config.App, log *slog.Logger, withWorker bo
 		Labels: a.projects, People: a.readmodel, Items: importedItems{a.workItems},
 		ProjectItems: a.readmodel, Files: a.files.Disk, Data: exportedData(a.files),
 	})
+	if cfg.Demo != nil {
+		if a.demo, err = a.newDemo(ctx); err != nil {
+			return nil, err
+		}
+	}
 	a.live = live.New(a.pool.Config().ConnConfig, a.db, log)
 	if a.paid != nil {
 		a.live.On(event.LicenseChanged, a.paid.Forget)
@@ -146,11 +167,12 @@ func (a *app) newStore() (*storage.Store, error) {
 func exportedData(files *storage.Store) *export.Registry {
 	r := export.NewRegistry()
 	for _, register := range []func(*export.Registry){
-		workspace.RegisterExport, project.RegisterExport, workitem.RegisterExport, document.RegisterExport,
-		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport,
+		workspace.RegisterExport, project.RegisterExport, planning.RegisterExport, workitem.RegisterExport, document.RegisterExport,
+		event.RegisterExport, integration.RegisterExport, readmodel.RegisterExport, files.RegisterExport, notify.RegisterExport,
 	} {
 		register(r)
 	}
+	exportPaidData(r)
 	return r
 }
 
@@ -182,7 +204,7 @@ func (a *app) close() {
 }
 
 // newJobClient returns a client that can queue jobs, and run them if this process works.
-func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (*river.Client[pgx.Tx], error) {
+func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links, inboxLinks *notify.Links) (*river.Client[pgx.Tx], error) {
 	cfg := &river.Config{
 		// River logs every maintenance pass; only problems matter here.
 		Logger:     slog.New(minLevel{a.log.Handler(), slog.LevelWarn}),
@@ -194,18 +216,20 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 	// These stay nil without SMTP. A nil *mail.Sender in an interface would not be nil.
 	var inviteMailer workspace.Mailer
 	var resetMailer identity.Mailer
+	var inboxMailer notify.Mailer
 	var paidMailer emailSender
 	if a.cfg.SMTP != nil {
 		sender := mail.NewSender(a.cfg.SMTP.URL, a.cfg.SMTP.From)
-		inviteMailer, resetMailer, paidMailer = sender, sender, sender
+		inviteMailer, resetMailer, inboxMailer, paidMailer = sender, sender, sender, sender
 	}
 	if err := errors.Join(
-		event.AddWorkers(cfg.Workers, a.db, consumers),
+		event.AddWorkers(cfg.Workers, a.db, consumers(a.cfg.SMTP != nil)),
 		identity.AddJobs(cfg, a.db, a.passwordRule(), resetLinks, resetMailer),
 		workspace.AddJobs(cfg, a.db, identity.Directory{}, links, inviteMailer, a.files),
 		a.files.AddJobs(cfg),
 		project.AddJobs(cfg, func() *project.Service { return a.projects }),
 		integration.AddJobs(cfg, func() *integration.Service { return a.imports }),
+		notify.AddJobs(cfg, notifyJobs(a.db, inboxLinks, inboxMailer)),
 	); err != nil {
 		return nil, err
 	}
@@ -214,8 +238,16 @@ func (a *app) newJobClient(links *workspace.Links, resetLinks *identity.Links) (
 			return nil, err
 		}
 	}
+	if a.cfg.Demo != nil {
+		if err := demo.AddJobs(cfg, func() *demo.Service { return a.demo }); err != nil {
+			return nil, err
+		}
+	}
 	if a.withWorker {
 		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4 * runtime.NumCPU()}, integration.Queue: {MaxWorkers: 2}, integration.ExportQueue: {MaxWorkers: 1}, storage.Queue: {MaxWorkers: 1}}
+		if a.cfg.Demo != nil {
+			cfg.Queues[demo.Queue] = river.QueueConfig{MaxWorkers: 1}
+		}
 	} else {
 		cfg.PeriodicJobs = nil
 	}
@@ -228,15 +260,25 @@ func (a *app) register(api huma.API) {
 	if a.cfg.BaseURL != nil {
 		cookie = httpapi.NewSessionCookie(a.cfg.BaseURL)
 	}
+	if a.demo != nil {
+		api = demo.Restrict(api)
+	}
 	authed := httpapi.RequireUser(api, cookie, a.identity.Authenticate)
 	a.registerInstance(api)
+	// Without the mode, these addresses do not exist. The description of the API has them anyway: it
+	// is made without a database, and says when they are there.
+	if a.demo != nil || a.db == nil {
+		a.demo.Register(api, authed, cookie, a.identity.Authenticate)
+	}
 	a.identity.Register(api, authed, cookie)
 	a.workspaces.Register(api, authed)
 	members := a.workspaces.MemberGroup(authed)
 	a.projects.Register(members)
 	a.workItems.Register(members)
+	a.planning.Register(members)
 	a.documents.Register(members)
 	a.imports.Register(members)
+	a.inbox.Register(api, members)
 	a.readmodel.Register(members)
 	a.live.Register(members, a.access)
 	if a.paid != nil {
@@ -274,6 +316,10 @@ func (a *app) registerInstance(api huma.API) {
 			return nil, err
 		}
 		features := []string{}
+		if a.demo != nil {
+			setupRequired = false // nobody ever sets up a demo
+			features = append(features, featureDemo)
+		}
 		if a.cfg.SMTP != nil {
 			features = append(features, featureEmail)
 		}
@@ -282,6 +328,13 @@ func (a *app) registerInstance(api huma.API) {
 			return nil, err
 		}
 		features = append(features, signIn...)
+		if a.paid != nil {
+			paid, err := a.paid.Features(ctx)
+			if err != nil {
+				return nil, err
+			}
+			features = append(features, paid...)
+		}
 		return &instanceOutput{Body: instanceBody{
 			Version: version.Version, Edition: edition, Features: features, SetupRequired: setupRequired, MaxFileBytes: a.cfg.MaxFileBytes,
 		}}, nil
@@ -291,15 +344,18 @@ func (a *app) registerInstance(api huma.API) {
 func (a *app) handler() http.Handler {
 	return httpapi.NewHandler(httpapi.Options{
 		BaseURL: a.cfg.BaseURL, Log: a.log, Healthy: a.db.Ping,
-		Web: httpapi.WebApp(web.Files()), CrossOrigin: paidCrossOrigin, Register: a.register,
+		Web: a.inbox.OneClick(httpapi.WebApp(web.Files())), CrossOrigin: paidCrossOrigin, Register: a.register,
 	})
 }
 
 // serve answers HTTP requests until ctx ends, then lets running requests and jobs finish.
 func (a *app) serve(ctx context.Context) error {
-	token, err := a.identity.IssueSetupToken(ctx)
-	if err != nil {
-		return err
+	var token string
+	if a.demo == nil {
+		var err error
+		if token, err = a.identity.IssueSetupToken(ctx); err != nil {
+			return err
+		}
 	}
 	if a.cfg.BaseURL.Scheme != "https" {
 		a.log.WarnContext(ctx, "PACETION_BASE_URL is not https: passwords and sessions travel unencrypted unless this is a local test")
@@ -326,6 +382,7 @@ func (a *app) serve(ctx context.Context) error {
 			"setup_token", token, "setup_url", a.cfg.BaseURL.JoinPath("setup").String())
 	}
 
+	var err error
 	select {
 	case err = <-failed:
 		err = fmt.Errorf("serve http: %w", err)

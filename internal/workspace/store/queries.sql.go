@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const addMember = `-- name: AddMember :execrows
@@ -128,9 +129,9 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 }
 
 const createWorkspace = `-- name: CreateWorkspace :one
-INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
+INSERT INTO workspaces (id, name, slug, team_size, use_cases, timezone, is_demo)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo
 `
 
 type CreateWorkspaceParams struct {
@@ -140,6 +141,7 @@ type CreateWorkspaceParams struct {
 	TeamSize *string
 	UseCases []string
 	Timezone string
+	IsDemo   bool
 }
 
 func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams) (Workspace, error) {
@@ -150,6 +152,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		arg.TeamSize,
 		arg.UseCases,
 		arg.Timezone,
+		arg.IsDemo,
 	)
 	var i Workspace
 	err := row.Scan(
@@ -166,6 +169,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }
@@ -248,12 +252,22 @@ func (q *Queries) DeleteMembership(ctx context.Context, arg DeleteMembershipPara
 	return err
 }
 
+const enterDemo = `-- name: EnterDemo :exec
+SELECT set_config('app.demo', 'on', true)
+`
+
+// The trigger on workspaces lets only a transaction that says so create or delete one of a demo.
+func (q *Queries) EnterDemo(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, enterDemo)
+	return err
+}
+
 const expireInvites = `-- name: ExpireInvites :many
 UPDATE invites i SET expires_at = now()
 FROM invites before
 WHERE i.workspace_id = $1 AND i.role = ANY ($2::text[]) AND i.expires_at > now()
   AND before.id = i.id
-RETURNING i.id, before.expires_at AS old_expires_at, i.expires_at
+RETURNING i.id, i.email, before.expires_at AS old_expires_at, i.expires_at
 `
 
 type ExpireInvitesParams struct {
@@ -263,6 +277,7 @@ type ExpireInvitesParams struct {
 
 type ExpireInvitesRow struct {
 	ID           uuid.UUID
+	Email        string
 	OldExpiresAt time.Time
 	ExpiresAt    time.Time
 }
@@ -276,7 +291,12 @@ func (q *Queries) ExpireInvites(ctx context.Context, arg ExpireInvitesParams) ([
 	var items []ExpireInvitesRow
 	for rows.Next() {
 		var i ExpireInvitesRow
-		if err := rows.Scan(&i.ID, &i.OldExpiresAt, &i.ExpiresAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.OldExpiresAt,
+			&i.ExpiresAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -418,7 +438,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMember
 }
 
 const getMemberWorkspace = `-- name: GetMemberWorkspace :one
-SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, m.role
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, w.is_demo, m.role
 FROM workspaces w JOIN memberships m ON m.workspace_id = w.id
 WHERE w.slug = $1 AND m.user_id = $2 AND w.archived_at IS NULL
 `
@@ -450,6 +470,7 @@ func (q *Queries) GetMemberWorkspace(ctx context.Context, arg GetMemberWorkspace
 		&i.Workspace.Version,
 		&i.Workspace.ArchivedAt,
 		&i.Workspace.LogoID,
+		&i.Workspace.IsDemo,
 		&i.Role,
 	)
 	return i, err
@@ -472,8 +493,20 @@ func (q *Queries) GetRole(ctx context.Context, arg GetRoleParams) (string, error
 	return role, err
 }
 
+const getToday = `-- name: GetToday :one
+SELECT (now() AT TIME ZONE timezone)::date AS today FROM workspaces WHERE id = $1
+`
+
+// The day that it is in the timezone of the workspace.
+func (q *Queries) GetToday(ctx context.Context, id uuid.UUID) (pgtype.Date, error) {
+	row := q.db.QueryRow(ctx, getToday, id)
+	var today pgtype.Date
+	err := row.Scan(&today)
+	return today, err
+}
+
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id FROM workspaces WHERE id = $1 AND archived_at IS NULL
+SELECT id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo FROM workspaces WHERE id = $1 AND archived_at IS NULL
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, error) {
@@ -493,6 +526,7 @@ func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, er
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }
@@ -560,6 +594,61 @@ func (q *Queries) ListInvites(ctx context.Context, arg ListInvitesParams) ([]Lis
 	return items, nil
 }
 
+const listLastingWorkspaceIDs = `-- name: ListLastingWorkspaceIDs :many
+SELECT id FROM workspaces WHERE archived_at IS NULL OR archived_at > now() - $1::interval
+`
+
+// Also of archived ones that can come back, but not of those that are purged.
+func (q *Queries) ListLastingWorkspaceIDs(ctx context.Context, retention time.Duration) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listLastingWorkspaceIDs, retention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastingWorkspaceIDsOfUser = `-- name: ListLastingWorkspaceIDsOfUser :many
+SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+WHERE m.user_id = $1 AND (w.archived_at IS NULL OR w.archived_at > now() - $2::interval)
+`
+
+type ListLastingWorkspaceIDsOfUserParams struct {
+	UserID    uuid.UUID
+	Retention time.Duration
+}
+
+func (q *Queries) ListLastingWorkspaceIDsOfUser(ctx context.Context, arg ListLastingWorkspaceIDsOfUserParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listLastingWorkspaceIDsOfUser, arg.UserID, arg.Retention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var workspace_id uuid.UUID
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemberIDs = `-- name: ListMemberIDs :many
 SELECT user_id FROM memberships WHERE workspace_id = $1 AND user_id = ANY ($2::uuid[])
 `
@@ -590,7 +679,7 @@ func (q *Queries) ListMemberIDs(ctx context.Context, arg ListMemberIDsParams) ([
 }
 
 const listMemberWorkspaces = `-- name: ListMemberWorkspaces :many
-SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, m.role, m.id AS membership_id
+SELECT w.id, w.name, w.slug, w.team_size, w.use_cases, w.created_at, w.updated_at, w.description, w.timezone, w.week_start, w.version, w.archived_at, w.logo_id, w.is_demo, m.role, m.id AS membership_id
 FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
 WHERE m.user_id = $1 AND m.id > $2::uuid AND w.archived_at IS NULL
 ORDER BY m.id
@@ -632,6 +721,7 @@ func (q *Queries) ListMemberWorkspaces(ctx context.Context, arg ListMemberWorksp
 			&i.Workspace.Version,
 			&i.Workspace.ArchivedAt,
 			&i.Workspace.LogoID,
+			&i.Workspace.IsDemo,
 			&i.Role,
 			&i.MembershipID,
 		); err != nil {
@@ -786,6 +876,18 @@ func (q *Queries) LockWorkspace(ctx context.Context, id uuid.UUID) (uuid.UUID, e
 	return id_2, err
 }
 
+const purgeDemo = `-- name: PurgeDemo :execrows
+DELETE FROM workspaces WHERE id = $1 AND is_demo
+`
+
+func (q *Queries) PurgeDemo(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeDemo, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeWorkspace = `-- name: PurgeWorkspace :execrows
 DELETE FROM workspaces WHERE id = $1 AND archived_at <= now() - $2::interval
 `
@@ -844,7 +946,7 @@ func (q *Queries) SetJoinLink(ctx context.Context, arg SetJoinLinkParams) (time.
 }
 
 const setLogo = `-- name: SetLogo :one
-UPDATE workspaces SET logo_id = $1, version = version + 1, updated_at = now() WHERE id = $2 RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
+UPDATE workspaces SET logo_id = $1, version = version + 1, updated_at = now() WHERE id = $2 RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo
 `
 
 type SetLogoParams struct {
@@ -869,6 +971,7 @@ func (q *Queries) SetLogo(ctx context.Context, arg SetLogoParams) (Workspace, er
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }
@@ -940,7 +1043,7 @@ const updateWorkspace = `-- name: UpdateWorkspace :one
 UPDATE workspaces SET name = $1, slug = $2, description = $3, timezone = $4,
     week_start = $5, version = version + 1, updated_at = now()
 WHERE id = $6
-RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id
+RETURNING id, name, slug, team_size, use_cases, created_at, updated_at, description, timezone, week_start, version, archived_at, logo_id, is_demo
 `
 
 type UpdateWorkspaceParams struct {
@@ -976,6 +1079,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.Version,
 		&i.ArchivedAt,
 		&i.LogoID,
+		&i.IsDemo,
 	)
 	return i, err
 }

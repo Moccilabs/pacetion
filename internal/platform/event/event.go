@@ -19,7 +19,7 @@ import (
 )
 
 // Type names an event as "<subject>.<what happened>". Names are part of the API
-// for webhooks and live updates, so they never change.
+// for webhooks and live updates, so they never change. registry.go says more about each.
 type Type string
 
 const (
@@ -84,6 +84,13 @@ const (
 	// WorkItemDeleted has no actor: it happens to what was archived long enough ago. It is all
 	// that remains of the work item, and names its code.
 	WorkItemDeleted Type = "work_item.deleted"
+
+	// CycleUpdated lists the fields that changed. It is also published when a cycle loses its lead,
+	// because that person no longer sees the project. Work items that lose their cycle with
+	// CycleDeleted have a WorkItemUpdated of their own.
+	CycleCreated Type = "cycle.created"
+	CycleUpdated Type = "cycle.updated"
+	CycleDeleted Type = "cycle.deleted"
 
 	// WorkItemSubTaskAdded and WorkItemSubTaskRemoved are about the parent, and name the other
 	// one in work_item_id. The sub-task has a WorkItemCreated or WorkItemUpdated of its own.
@@ -160,6 +167,11 @@ type Change struct {
 	// were, also when the status, label or person is gone.
 	OldName any `json:"old_name,omitempty"`
 	NewName any `json:"new_name,omitempty"`
+	// The categories that the statuses in Old and New had: a status can get another one later.
+	OldCategory string `json:"old_category,omitempty"`
+	NewCategory string `json:"new_category,omitempty"`
+	// Secret stands instead of all of these in what a Recorder gets.
+	Secret bool `json:"secret,omitempty"`
 }
 
 // Event is one change in a workspace.
@@ -174,11 +186,17 @@ type Event struct {
 	ActorID        uuid.UUID // empty when the system acted
 	SubjectType    string
 	SubjectID      uuid.UUID
+	// SubjectName is what people call the subject, for a Recorder that cannot look it up: because it
+	// is gone, or because Changes does not say it. It is not stored with the event.
+	SubjectName string
 	// SubjectVersion is the version that the subject got with this change. It is 0 for
 	// subjects that refuse every change based on an old version, and makes ChangedSince work.
 	SubjectVersion int32
 	Changes        map[string]Change
-	CauseID        uuid.UUID // empty when a person or schedule started it
+	// CycleID is the cycle that a work item came into with this change. It is stored on its own, so
+	// that an index leads to everything that was ever in a cycle.
+	CycleID uuid.UUID
+	CauseID uuid.UUID // empty when a person or schedule started it
 	// ImportID is set when an import did this, as one of many. Nobody is notified of these
 	// events: ImportCompleted and ImportFailed tell the person who started the import.
 	ImportID  uuid.UUID
@@ -191,6 +209,12 @@ func (e Event) CausedBy(cause Event) Event {
 	e.CauseID, e.Depth = cause.ID, cause.Depth+1
 	return e
 }
+
+type quietKey struct{}
+
+// Quietly returns a context in which Publish notifies nobody of what happens, for data that nobody
+// has been waiting for, such as the examples of a demo. Consumers are asked as for an import.
+func Quietly(ctx context.Context) context.Context { return context.WithValue(ctx, quietKey{}, true) }
 
 // Publisher writes events.
 type Publisher struct {
@@ -210,6 +234,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 		importID, projectID uuid.UUID
 		kind                Type
 	}
+	quiet := ctx.Value(quietKey{}) != nil
 	told := map[topic]bool{}
 	var rows pgx.Batch
 	jobs := make([]river.InsertManyParams, len(events))
@@ -217,14 +242,12 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 		if e.Depth > MaxDepth {
 			return ErrTooDeep
 		}
+		imported := quiet || e.ImportID != uuid.Nil
 		id, err := uuid.NewV7()
 		if err != nil {
 			return err
 		}
-		if e.Changes == nil {
-			e.Changes = map[string]Change{}
-		}
-		changes, err := json.Marshal(e.Changes)
+		changes, err := json.Marshal(workspaceKinds[e.Type].stored(e.Changes))
 		if err != nil {
 			return fmt.Errorf("encode changes of %s: %w", e.Type, err)
 		}
@@ -233,11 +256,11 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			version = &e.SubjectVersion
 		}
 		rows.Queue(`
-			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID))
+			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID), nullable(e.CycleID))
 		// A page loads the same again, however many work items an import has added to it.
-		if about := (topic{e.ImportID, e.ProjectID, e.Type}); e.ImportID == uuid.Nil || !told[about] {
+		if about := (topic{e.ImportID, e.ProjectID, e.Type}); !quiet && (e.ImportID == uuid.Nil || !told[about]) {
 			told[about] = true
 			signal, err := json.Marshal(Signal{ID: id, WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, OtherProjectID: e.OtherProjectID, Type: e.Type, SubjectID: e.SubjectID})
 			if err != nil {
@@ -245,8 +268,8 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			}
 			rows.Queue(notify, string(signal))
 		}
-		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id}
-		if e.ImportID != uuid.Nil {
+		jobs[n].Args = dispatchArgs{WorkspaceID: e.WorkspaceID, EventID: id, Type: e.Type, Imported: imported}
+		if imported {
 			// Thousands at once: what people do meanwhile goes first.
 			jobs[n].InsertOpts = &river.InsertOpts{Priority: 4}
 		}
@@ -257,7 +280,7 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 	if _, err := p.jobs.InsertManyTx(ctx, tx, jobs); err != nil {
 		return fmt.Errorf("queue dispatch of %s: %w", events[0].Type, err)
 	}
-	return nil
+	return recordWorkspace(ctx, tx, events)
 }
 
 // ChangedSince returns the fields of a subject that changed after the version since, up to
@@ -330,24 +353,24 @@ func RecordChanges(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(changes)
+	encoded, err := json.Marshal(instanceKinds[t].stored(changes))
 	if err != nil {
 		return fmt.Errorf("encode changes of %s: %w", t, err)
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO instance_events (id, type, actor_id, changes) VALUES ($1, $2, $3, $4)", id, t, nullable(actorID), encoded); err != nil {
 		return fmt.Errorf("record %s: %w", t, err)
 	}
-	return nil
+	return recordInstance(ctx, tx, InstanceEvent{Type: t, ActorID: actorID, Changes: changes})
 }
 
 func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	var e Event
-	var projectID, actorID, causeID, importID, otherProjectID *uuid.UUID
+	var projectID, actorID, causeID, importID, otherProjectID, cycleID *uuid.UUID
 	var version *int32
 	err := tx.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, created_at
+		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, created_at
 		FROM events WHERE id = $1`, id).
-		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &e.CreatedAt)
+		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &cycleID, &e.CreatedAt)
 	if projectID != nil {
 		e.ProjectID = *projectID
 	}
@@ -362,6 +385,9 @@ func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	}
 	if otherProjectID != nil {
 		e.OtherProjectID = *otherProjectID
+	}
+	if cycleID != nil {
+		e.CycleID = *cycleID
 	}
 	if version != nil {
 		e.SubjectVersion = *version

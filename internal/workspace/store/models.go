@@ -24,4 +24,5 @@ type Workspace struct {
 	Version     int32
 	ArchivedAt  *time.Time
 	LogoID      *uuid.UUID
+	IsDemo      bool
 }

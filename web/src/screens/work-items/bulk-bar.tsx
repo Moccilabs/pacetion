@@ -3,7 +3,7 @@ import type { Status, WorkItem } from "../../api/client";
 import { Button } from "../../components/button";
 import { Popover } from "../../components/popover";
 import { type Change, useArchive, useBulkChange } from "./changes";
-import { AssigneePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
+import { AssigneePicker, CyclePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "./pickers";
 
 type BulkBarProps = { place: { slug: string; project: string }; statuses: Status[]; items: WorkItem[]; onClear: () => void };
 
@@ -47,6 +47,9 @@ export function BulkBar({ place, statuses, items, onClear }: BulkBarProps) {
       ))}
       {pick("Due date", (set) => (
         <SameDueDate onPick={(date) => set({ due_date: date })} />
+      ))}
+      {pick("Cycle", (set) => (
+        <CyclePicker {...place} onPick={(id) => set({ cycle_id: id })} />
       ))}
       {items.every((item) => item.can_archive) && (
         <button type="button" disabled={busy} onClick={() => archive.mutate(items)} className={button}>

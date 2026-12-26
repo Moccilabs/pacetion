@@ -210,7 +210,10 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) (ss
 		if err := q.DeleteLoginAttemptsOf(ctx, taken.Email); err != nil {
 			return err
 		}
-		return deleteOtherSessions(ctx, tx, *taken.UserID, uuid.Nil)
+		if err := recordNewPassword(ctx, tx, *taken.UserID, methodResetLink); err != nil {
+			return err
+		}
+		return deleteOtherSessions(ctx, tx, *taken.UserID, uuid.Nil, reasonNewPassword)
 	})
 	return ssoRequired, err
 }

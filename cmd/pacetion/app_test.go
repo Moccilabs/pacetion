@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/platform/config"
 	"github.com/Moccilabs/pacetion/internal/platform/dbtest"
+	"github.com/Moccilabs/pacetion/internal/platform/event"
 )
 
 func TestMain(m *testing.M) { dbtest.Main(m) }
@@ -65,7 +67,31 @@ func start(t *testing.T, options ...func(*config.App)) *instance {
 	}
 	t.Cleanup(server.Close)
 	t.Cleanup(a.close) // first, because it ends the open streams
-	return &instance{app: a, url: server.URL, owner: dbtest.Pool(t, d.OwnerURL()), transport: server.Client().Transport}
+	i := &instance{app: a, url: server.URL, owner: dbtest.Pool(t, d.OwnerURL()), transport: server.Client().Transport}
+	t.Cleanup(func() { i.checkFields(t) })
+	return i
+}
+
+// checkFields compares everything that a test has published with the registry of the package event.
+// A field that is missing there would only be recorded as changed, like a secret.
+func (i *instance) checkFields(t *testing.T) {
+	t.Helper()
+	rows, err := i.owner.Query(context.Background(), `
+		SELECT type, field FROM events, jsonb_object_keys(changes) field UNION SELECT type, field FROM instance_events, jsonb_object_keys(changes) field`)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	kinds := event.Kinds()
+	var name, field string
+	if _, err := pgx.ForEachRow(rows, []any{&name, &field}, func() error {
+		if !slices.Contains(strings.Fields(kinds[name].Fields), field) {
+			t.Errorf("%s has the field %s, which is not in registry.go of the package event", name, field)
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
 }
 
 func (i *instance) count(t *testing.T, query string, args ...any) (n int) {
@@ -676,12 +702,12 @@ func TestCommands(t *testing.T) {
 	var stderr bytes.Buffer
 	for _, args := range [][]string{nil, {"dance"}, {"serve", "extra"}, {"serve", "-nope"},
 		{"reset-password"}, {"reset-password", "a@b.co", "extra"}, {"restore-workspace"},
-		{"active-members", "extra"}, {"active-members", "-week", "soon"}, {"active-members", "-week", "2999-01-01"}} {
+		{"active-members", "extra"}, {"unread-notifications", "extra"}, {"active-members", "-week", "soon"}, {"active-members", "-week", "2999-01-01"}} {
 		stderr.Reset()
 		if err := run(t.Context(), args, io.Discard, &stderr); err != errUsage {
 			t.Errorf("run(%q) = %v, want a usage error", args, err)
 		}
-		for _, command := range []string{"serve", "worker", "migrate", "reset-password", "restore-workspace", "active-members"} {
+		for _, command := range []string{"serve", "worker", "migrate", "reset-password", "restore-workspace", "active-members", "unread-notifications"} {
 			if !strings.Contains(stderr.String(), command) {
 				t.Errorf("run(%q) does not mention %s", args, command)
 			}
@@ -699,6 +725,7 @@ func TestCommandsNameEveryMissingVariable(t *testing.T) {
 		"reset-password someone@company.com": app,
 		"restore-workspace acme":             app,
 		"active-members":                     app,
+		"unread-notifications":               app,
 		"migrate":                            {"PACETION_OWNER_DATABASE_URL", "PACETION_DATABASE_URL"},
 	} {
 		t.Run(command, func(t *testing.T) {

@@ -1,9 +1,9 @@
-import { Add01Icon, ArrowUpDownIcon, CheckListIcon, CheckmarkCircle02Icon, Download01Icon, KanbanIcon, LeftToRightListBulletIcon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowUpDownIcon, Cancel01Icon, CheckListIcon, CheckmarkCircle02Icon, Download01Icon, KanbanIcon, LeftToRightListBulletIcon, PlusSignCircleIcon, PreferenceHorizontalIcon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
-import type { Priority, Project, Status, User, WorkItem, Workspace } from "../../api/client";
-import { statusesQuery, useAllLabels, workItemGroupsQuery, workItemsKey } from "../../api/queries";
+import type { Cycle, Priority, Project, Status, User, WorkItem, Workspace } from "../../api/client";
+import { statusesQuery, useAllCycles, useAllLabels, workItemGroupsQuery, workItemsKey } from "../../api/queries";
 import { AppShell } from "../../components/app-shell";
 import { Avatar } from "../../components/avatar";
 import { Badge } from "../../components/badge";
@@ -15,18 +15,20 @@ import { Popover } from "../../components/popover";
 import { SearchField, useSearch } from "../../components/search-field";
 import { Switch } from "../../components/switch";
 import { type Column, Table } from "../../components/table";
+import { useDemo } from "../../demo";
 import { canManageProject } from "../../roles";
 import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
 import { Board } from "./board";
 import { BulkBar } from "./bulk-bar";
 import type { Change } from "./changes";
-import { Assignee, PriorityIcon, roomFor, StatusIcon } from "./fields";
+import { Assignee, CycleIcon, PriorityIcon, roomFor, StatusIcon } from "./fields";
 import { Group, SkeletonRows } from "./group";
 import { useLoadedAt } from "./moves";
 import { useNewWorkItem } from "./new-work-item";
-import { AssigneeFilter, LabelFilter, OneOf, PriorityFilter, StatusFilter } from "./pickers";
+import { AssigneeFilter, CycleFilter, LabelFilter, OneOf, PriorityFilter, StatusFilter } from "./pickers";
 import {
+  addedLater,
   type FilterName,
   type Grouping,
   groupings,
@@ -35,6 +37,7 @@ import {
   layouts,
   type ListSearch,
   maxTitle,
+  noCycle,
   nobody,
   type Order,
   orders,
@@ -79,6 +82,7 @@ export function WorkItemsScreen({ user, workspace, project, search }: ScreenProp
 }
 
 function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search"> & { view: View }) {
+  const demo = useDemo();
   const { slug } = workspace;
   const place = useMemo(() => ({ slug, project: project.id }), [slug, project.id]);
   const list = useListOf(view);
@@ -103,6 +107,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
   const labels = useAllLabels(slug);
   const isBoard = view.layout === "board";
   const grouping = isBoard ? "status" : view.group;
+  const cycles = useAllCycles(slug, project.id, grouping === "cycle");
   const groups = useQuery({
     ...workItemGroupsQuery(slug, project.id, { ...filtersOf(view), group_by: grouping }),
     // While a filter changes, the old groups stay. Those of another field would have other keys.
@@ -209,7 +214,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
                   <Button icon={Add01Icon} onClick={() => openNew?.()}>
                     New work item
                   </Button>
-                  {canManageProject(project) && (
+                  {canManageProject(project) && !demo && (
                     <Link to="/$slug/settings/import-export/csv" params={{ slug }} search={{ project: project.identifier }} className={buttonClass({ variant: "outline" })}>
                       Import a CSV
                     </Link>
@@ -225,7 +230,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
                 </tbody>
               )}
               {groups.data?.groups.map(({ key, name, count }) => {
-                const heading = headingOf(view.group, key, name, statusList);
+                const heading = headingOf(view.group, key, name, statusList, cycles.items);
                 return (
                   <Group
                     key={`${view.group} ${key}`}
@@ -239,7 +244,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
                     open={!collapsed.has(key)}
                     onToggle={toggle}
                     onShow={show}
-                    onAdd={openNew && (() => openNew(heading.defaults))}
+                    onAdd={openNew && heading.defaults && (() => openNew(heading.defaults))}
                     statuses={statusList}
                     labels={labels.items}
                     today={now}
@@ -257,7 +262,7 @@ function WorkItems({ user, workspace, project, view }: Omit<ScreenProps, "search
                       <Button
                         variant="outline"
                         size="small"
-                        onClick={() => setView({ status: [], priority: [], assignee: [], label: [], title: "", completed: true })}
+                        onClick={() => setView({ status: [], priority: [], assignee: [], label: [], cycle: [], scope: "", title: "", completed: true })}
                       >
                         Clear filters
                       </Button>
@@ -279,8 +284,8 @@ function without(set: ReadonlySet<string>, key: string): ReadonlySet<string> | u
   return set.has(key) ? new Set([...set].filter((other) => other !== key)) : undefined;
 }
 
-/** How a group is shown, and what a new work item in it starts with. */
-function headingOf(grouping: Grouping, key: string, name: string, statuses: Status[]): { icon: ReactNode; name: string; defaults: Change } {
+/** How a group is shown, and what a new work item in it starts with. Nothing can be added to a group without `defaults`. */
+function headingOf(grouping: Grouping, key: string, name: string, statuses: Status[], cycles: Cycle[]): { icon: ReactNode; name: string; defaults?: Change } {
   switch (grouping) {
     case "status": {
       const status = statuses.find(({ id }) => id === key);
@@ -291,6 +296,11 @@ function headingOf(grouping: Grouping, key: string, name: string, statuses: Stat
     case "assignee":
       if (key === nobody) return { icon: <Assignee person={undefined} />, name: "Nobody", defaults: {} };
       return { icon: <Avatar id={key} name={name} size={24} />, name, defaults: { assignee: { user_id: key, name } } };
+    case "cycle": {
+      if (key === noCycle) return { icon: <CycleIcon />, name: "No cycle", defaults: {} };
+      const state = cycles.find(({ id }) => id === key)?.state;
+      return { icon: <CycleIcon state={state} />, name, ...(state && state !== "completed" && { defaults: { cycle_id: key } }) };
+    }
   }
 }
 
@@ -340,7 +350,7 @@ function DisplayMenu({ view, onChange }: ViewProps) {
 
 type ToolbarProps = ViewProps & { slug: string; project: string; statuses: Status[] };
 
-const filterLabels: Record<FilterName, string> = { status: "Status", priority: "Priority", assignee: "Assignee", label: "Labels" };
+const filterLabels: Record<FilterName, string> = { status: "Status", priority: "Priority", assignee: "Assignee", label: "Labels", cycle: "Cycle" };
 
 function Toolbar(props: ToolbarProps) {
   const { view, onChange } = props;
@@ -367,6 +377,7 @@ function Toolbar(props: ToolbarProps) {
           {() => <Filter {...props} name={name} />}
         </Popover>
       ))}
+      {view.scope && <ScopeFilter {...props} />}
       <TitleFilter view={view} onChange={onChange} />
       {/* A board has its own order. */}
       {view.layout === "list" && (
@@ -423,7 +434,7 @@ function LayoutSwitch({ value, onChange }: { value: Layout; onChange: (layout: L
 
 function Filter({ slug, project, statuses, view, onChange, name }: ToolbarProps & { name: FilterName }) {
   // How many there would be with each choice, next to the other filters.
-  const counts = useQuery(workItemGroupsQuery(slug, project, { ...filtersOf({ ...view, [name]: [] }), group_by: name }));
+  const counts = useQuery(workItemGroupsQuery(slug, project, { ...filtersOf({ ...view, [name]: [], ...withoutScope(name) }), group_by: name }));
   const props = {
     values: view[name],
     counts: counts.data && new Map(counts.data.groups.map(({ key, count }) => [key, count])),
@@ -431,6 +442,7 @@ function Filter({ slug, project, statuses, view, onChange, name }: ToolbarProps 
       onChange((current) => ({
         // Only what was clicked, so that two quick clicks both count.
         [name]: [...current[name].filter((value) => values.includes(value) || !view[name].includes(value)), ...values.filter((value) => !view[name].includes(value))],
+        ...withoutScope(name),
       })),
   };
   return (
@@ -440,16 +452,40 @@ function Filter({ slug, project, statuses, view, onChange, name }: ToolbarProps 
       {name === "priority" && <PriorityFilter {...props} />}
       {name === "assignee" && <AssigneeFilter slug={slug} project={project} {...props} />}
       {name === "label" && <LabelFilter slug={slug} {...props} />}
+      {name === "cycle" && <CycleFilter slug={slug} project={project} {...props} />}
       <hr className="-mx-1.5 my-1 border-border" />
       <button
         type="button"
         disabled={view[name].length === 0}
-        onClick={() => onChange({ [name]: [] })}
+        onClick={() => onChange({ [name]: [], ...withoutScope(name) })}
         className="flex h-8 w-full items-center rounded-sm px-2 text-[14px] text-muted-foreground focus-visible:outline-offset-[-2px] enabled:hover:bg-accent disabled:opacity-50"
       >
         Clear
       </button>
     </>
+  );
+}
+
+/** The scope is about the cycle that is chosen, so it does not outlive it. */
+const withoutScope = (name: FilterName) => (name === "cycle" ? { scope: "" } : {});
+
+/** Says that only a change of the scope of a cycle is listed. The page of the cycles leads here. */
+function ScopeFilter({ slug, project, view, onChange }: ToolbarProps) {
+  const cycles = useAllCycles(slug, project);
+  const name = (id: string | undefined, otherwise: string) => cycles.items.find((cycle) => cycle.id === id)?.name ?? otherwise;
+  const text = view.scope === addedLater ? `Added after ${name(view.cycle[0], "the cycle")} started` : `Carried over from ${name(view.scope, "another cycle")}`;
+  return (
+    <span className="flex h-[30px] shrink-0 items-center gap-1 rounded-md border border-border bg-muted pr-1 pl-2.5 text-[13px] font-medium">
+      {text}
+      <button
+        type="button"
+        aria-label={`Remove the filter: ${text}`}
+        onClick={() => onChange({ scope: "" })}
+        className="flex size-[22px] items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <Icon icon={Cancel01Icon} size={12} />
+      </button>
+    </span>
   );
 }
 
@@ -467,6 +503,6 @@ function TitleFilter({ view, onChange }: ViewProps) {
     if (!view.title) clear();
   }, [view.title]);
   return (
-    <SearchField label="Filter by title" placeholder="Filter work items…" search={field} maxLength={maxTitle} className="ml-auto h-8 w-[260px] shrink-0 text-[14px]" />
+    <SearchField label="Filter by title" placeholder="Filter work items…" search={field} maxLength={maxTitle} className="ml-auto h-8 w-[260px] shrink-0 lg:min-w-[180px] lg:shrink text-[14px]" />
   );
 }

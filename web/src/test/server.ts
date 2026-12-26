@@ -1,5 +1,7 @@
 import { vi } from "vitest";
-import type { Instance, Invite, Label, Member, Session, User, Workspace } from "../api/client";
+import type { Instance, Invite, Label, Member, Notification, Session, User, Workspace } from "../api/client";
+import { answerInbox, changed, settings } from "./inbox";
+import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
 import type { Page } from "./work-item-page";
 import type { FakeWorkItem } from "./work-items";
@@ -19,8 +21,8 @@ export const rafi: User = {
   has_password: true,
 };
 export const permissions = {
-  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
-  admin: ["workspace.view", "workspace.manage", "project.view", "project.create", "project.manage", "label.manage", "member.view", "member.manage"],
+  owner: ["workspace.view", "workspace.manage", "workspace.delete", "workspace.export", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage", "owner.manage"],
+  admin: ["workspace.view", "workspace.manage", "audit_log.view", "project.view", "project.create", "project.manage", "cycle.manage", "label.manage", "member.view", "member.manage"],
   member: ["workspace.view", "project.create", "member.view"],
   guest: ["workspace.view"],
 };
@@ -76,7 +78,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. `pictures` are those of other people, by their ID. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; pages?: Record<string, Page>; pictures?: Record<string, string> } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; pages?: Record<string, Page>; inbox?: Notification[]; pictures?: Record<string, string> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -88,7 +90,11 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     projects: initial.projects ?? [],
     labels: initial.labels ?? [],
     workItems: initial.workItems ?? [],
+    cycles: initial.cycles ?? [],
     pages: initial.pages ?? {},
+    inbox: initial.inbox ?? [],
+    following: {} as Record<string, boolean>,
+    settings: settings(initial.sendsEmail ? (initial.user ?? rafi).email : undefined),
   };
   const calls: { operation: string; query: string; body: unknown }[] = [];
   let pictures = 0;
@@ -208,8 +214,11 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
       case "PUT /join-link":
         if (operation.endsWith("reset")) state.joinToken = "fresh-token";
         return { body: { url: `http://localhost:3000/join/${state.joinToken}`, expires_at: new Date(Date.now() + 6.5 * 86_400_000).toISOString() } };
+      case "GET /notification-settings":
+      case "PATCH /notification-settings":
+        return { body: (state.settings = changed(state.settings, body)) };
       default:
-        return answerProjects(state, operation, url, body);
+        return answerInbox(state, operation.split(" ")[0]!, operation.split("/").slice(1), url, body) ?? answerProjects(state, operation, url, body);
     }
   };
 

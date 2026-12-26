@@ -9,6 +9,7 @@ import { Alert } from "../../components/feedback";
 import { SelectField, TextField } from "../../components/field";
 import { PictureControls, pictureHint, PictureProblem } from "../../components/picture-controls";
 import { TimezoneOptions } from "../../components/timezone-select";
+import { useDemo } from "../../demo";
 import { required, useFieldErrors } from "../../form";
 import { cityOf } from "../../timezone";
 import { Card, SettingsPage } from "./settings-page";
@@ -18,6 +19,7 @@ const valuesOf = ({ name, title, timezone }: User) => ({ name, title, timezone }
 export function ProfileScreen({ user, workspace }: { user: User; workspace: Workspace }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const demo = useDemo();
   const [loaded, setLoaded] = useState(valuesOf(user));
   const [values, setValues] = useState(loaded);
   const [typing, setTyping] = useState(false); // since the last time it was saved
@@ -67,7 +69,7 @@ export function ProfileScreen({ user, workspace }: { user: User; workspace: Work
       description="How you appear to teammates across Pacetion."
       aside={<PublicProfile user={user} />}
     >
-      <PhotoCard user={user} slug={workspace.slug} />
+      {!demo && <PhotoCard user={user} slug={workspace.slug} />}
       <form noValidate onSubmit={submit} className="flex flex-col gap-6">
         <Card title="Personal details" description="Your name and email are visible to everyone in the workspace." divided>
           <div className="flex flex-col gap-4 p-5">

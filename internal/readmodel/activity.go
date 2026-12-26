@@ -69,6 +69,41 @@ func (s *Service) ActiveMembers(ctx context.Context, start time.Time) (workspace
 	return workspaces, total, nil
 }
 
+// Unread says how many of the notifications in a workspace nobody read in their first week (OKR-1).
+type Unread struct {
+	Name, Slug    string // of the workspace, empty for the total
+	Unread, Total int
+}
+
+// UnreadNotifications counts, for every workspace and in total, the notifications of present members that
+// came between 180 and 7 days ago, and those among them that were still unread after 7 days. Deleted
+// workspaces are left out, and so is what the inbox does not show: notifications of archived projects
+// and of projects that the member may not see any more.
+func (s *Service) UnreadNotifications(ctx context.Context) (workspaces []Unread, total Unread, err error) {
+	var rows []store.ListWorkspacesInUseRow
+	if err := s.db.InGlobal(ctx, func(tx pgx.Tx) (err error) {
+		rows, err = store.New(tx).ListWorkspacesInUse(ctx, time.Now())
+		return err
+	}); err != nil {
+		return nil, Unread{}, err
+	}
+	for _, row := range rows {
+		var counts store.CountLongUnreadRow
+		if err := s.db.InWorkspace(ctx, row.ID, func(tx pgx.Tx) (err error) {
+			counts, err = store.New(tx).CountLongUnread(ctx, store.CountLongUnreadParams{
+				WorkspaceID: row.ID, AllRoles: authz.RolesWith(authz.ProjectView), OpenRoles: authz.RolesWith(authz.ProjectViewOpen),
+			})
+			return err
+		}); err != nil {
+			return nil, Unread{}, err
+		}
+		workspaces = append(workspaces, Unread{Name: row.Name, Slug: row.Slug, Unread: int(counts.Unread), Total: int(counts.Total)})
+		total.Unread += int(counts.Unread)
+		total.Total += int(counts.Total)
+	}
+	return workspaces, total, nil
+}
+
 // membersAt returns everyone who was in a workspace at a moment and not a guest: it takes the
 // present roles and undoes what has changed since then.
 func membersAt(ctx context.Context, q *store.Queries, workspaceID uuid.UUID, at time.Time) (map[uuid.UUID]bool, error) {

@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, ApiError, type User } from "./api/client";
 import { instanceQuery, meQuery } from "./api/queries";
+import { forgetDemo } from "./demo";
 
 /** Forgets everything of the previous user, then opens their page. */
 export function useStartSession() {
@@ -28,6 +29,7 @@ export function useSignOut(afterwards?: () => Promise<void>) {
     onSuccess: async () => {
       const instance = queryClient.getQueryData(instanceQuery.queryKey);
       queryClient.clear();
+      forgetDemo(); // it has not ended by itself
       if (instance) queryClient.setQueryData(instanceQuery.queryKey, instance);
       await (afterwards ? afterwards() : navigate({ to: "/sign-in" }));
     },

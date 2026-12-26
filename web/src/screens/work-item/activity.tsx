@@ -11,7 +11,8 @@ import { Icon } from "../../components/icon";
 import { Menu, MenuItem } from "../../components/menu";
 import { Modal, ModalActions } from "../../components/modal";
 import { useToast } from "../../components/toast";
-import { shortTimeAgo, timeAgo } from "../../time";
+import { useDemo } from "../../demo";
+import { count, shortTimeAgo, timeAgo } from "../../time";
 import { dayOf, plainDate, today } from "../work-items/view";
 import { CommentForm } from "./comment-form";
 import { CommentFiles, FileInput, UploadRow, useDrop } from "./files";
@@ -21,7 +22,23 @@ import { useUnsaved } from "./unsaved";
 import { useUploads } from "./uploads";
 
 type Place = { slug: string; project: string };
-type Props = { place: Place; id: string; timezone: string; readOnly: boolean };
+type Props = {
+  place: Place;
+  id: string;
+  timezone: string;
+  readOnly: boolean;
+  /** For the inbox, which shows it as a thread that somebody is asked to look at. */
+  thread?: Thread;
+};
+
+type Thread = {
+  /** How many comments there are. */
+  comments: number;
+  /** The comment that it is about. */
+  about?: { id: string; note: string } | undefined;
+  /** Whom a comment would answer. */
+  replyTo?: string | undefined;
+};
 
 /** A comment that its author is changing. It stays while the list below is loaded again or filtered. */
 type Edited = {
@@ -41,13 +58,14 @@ function useCommentsChanged({ slug, project }: Place) {
 }
 
 /** Comments and history of a work item, the oldest first. */
-export function Activity({ place, id, timezone, readOnly }: Props) {
+export function Activity({ place, id, timezone, readOnly, thread }: Props) {
   const [show, setShow] = useState<ActivityFilter>("all");
   const query = useInfiniteQuery(activityQuery(place.slug, id, show));
   const [draft, setDraft] = useState(emptyDraft);
   const [edited, setEdited] = useState<Edited>();
   const changed = useCommentsChanged(place);
   const files = useUploads({ slug: place.slug, item: id, draft: true });
+  const canAttach = !useDemo() && !readOnly;
   useUnsaved(files.uploads.length > 0, "files");
   useUnsaved(draft.text.trim() !== "" || (edited !== undefined && toBody(edited.draft) !== edited.comment.body));
 
@@ -72,8 +90,15 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
   };
   const input = useRef<HTMLInputElement>(null);
   const attach = useRef<HTMLButtonElement>(null);
-  const { over, handlers } = useDrop(files, !readOnly && !send.isPending);
+  const { over, handlers } = useDrop(files, canAttach && !send.isPending);
   const entries = query.data?.pages.flatMap((page) => page.items).toReversed();
+
+  // The comment in question may be among the earlier ones.
+  const { hasNextPage, isFetching, error, fetchNextPage } = query;
+  const isMissing = entries !== undefined && thread?.about !== undefined && !entries.some((entry) => entry.id === thread.about!.id);
+  useEffect(() => {
+    if (isMissing && hasNextPage && !isFetching && !error) void fetchNextPage();
+  }, [isMissing, hasNextPage, isFetching, error, fetchNextPage]);
 
   // A comment that is not there may also be among the earlier ones, or not be loaded yet.
   const isLoaded = query.isSuccess && !query.isFetching && show !== "history";
@@ -97,23 +122,27 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
   return (
     <section aria-labelledby="activity" className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
-        <h2 id="activity" className="text-[15px] font-semibold">
-          Activity
+        <h2 id="activity" className={`font-semibold ${thread ? "text-[14px]" : "text-[15px]"}`}>
+          {thread ? "Thread" : "Activity"}
         </h2>
-        <fieldset className="flex gap-0.5 rounded-md bg-muted p-[3px]">
-          <legend className="sr-only">Show</legend>
-          {(Object.keys(filters) as ActivityFilter[]).map((name) => (
-            <button
-              key={name}
-              type="button"
-              aria-pressed={show === name}
-              onClick={() => setShow(name)}
-              className={`rounded-sm px-2.5 py-1 text-[13px] leading-4 font-medium ${show === name ? "bg-background shadow-control" : "text-muted-foreground hover:text-foreground"}`}
-            >
-              {filters[name]}
-            </button>
-          ))}
-        </fieldset>
+        {thread ? (
+          <span className="text-[12px] text-muted-foreground">{count(thread.comments, "comment")}</span>
+        ) : (
+          <fieldset className="flex gap-0.5 rounded-md bg-muted p-[3px]">
+            <legend className="sr-only">Show</legend>
+            {(Object.keys(filters) as ActivityFilter[]).map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={show === name}
+                onClick={() => setShow(name)}
+                className={`rounded-sm px-2.5 py-1 text-[13px] leading-4 font-medium ${show === name ? "bg-background shadow-control" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {filters[name]}
+              </button>
+            ))}
+          </fieldset>
+        )}
       </div>
       {query.hasNextPage && (
         <Button variant="outline" size="small" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} className="self-start">
@@ -132,13 +161,14 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
           {query.error.message}
         </Alert>
       )}
-      <ol aria-label="Activity" aria-busy={query.isLoading} className="flex flex-col gap-4 empty:hidden">
+      <ol aria-label={thread ? "Thread" : "Activity"} aria-busy={query.isLoading} className="flex flex-col gap-4 empty:hidden">
         {entries?.map((entry) => (
           <ActivityEntry
             key={entry.id}
             entry={entry}
             place={place}
             timezone={timezone}
+            note={thread?.about?.id === entry.id ? thread.about.note : undefined}
             edited={edited?.comment.id === entry.id ? edited : undefined}
             canEdit={!edited && !readOnly}
             readOnly={readOnly}
@@ -154,6 +184,7 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
           <CommentForm
             place={place}
             label="Comment"
+            {...(thread?.replyTo && { placeholder: `Reply to ${thread.replyTo}…` })}
             draft={draft}
             onChange={setDraft}
             onSend={sendDraft}
@@ -179,7 +210,7 @@ export function Activity({ place, id, timezone, readOnly }: Props) {
               )
             }
             tools={
-              !readOnly && (
+              canAttach && (
                 <>
                   <FileInput input={input} onChoose={files.add} />
                   <Button ref={attach} variant="ghost" size="small" disabled={send.isPending} onClick={() => input.current?.click()}>
@@ -223,6 +254,8 @@ type EntryProps = {
   entry: Entry;
   place: Place;
   timezone: string;
+  /** Says why this is the comment that the page is about. */
+  note: string | undefined;
   edited: Edited | undefined;
   /** Whether an edit may begin: there is only one at a time. */
   canEdit: boolean;
@@ -270,8 +303,14 @@ const When = ({ at, children }: { at: string; children: string }) => (
 
 type BubbleProps = Omit<EntryProps, "entry" | "timezone"> & { author: string; comment: Comment };
 
-function CommentBubble({ place, author, comment, edited, canEdit, readOnly, onEdit, onReplace }: BubbleProps) {
+function CommentBubble({ place, author, comment, note, edited, canEdit, readOnly, onEdit, onReplace }: BubbleProps) {
   const changed = useCommentsChanged(place);
+  const bubble = useRef<HTMLElement>(null);
+  const isInQuestion = note !== undefined;
+  useEffect(() => {
+    // jsdom has no scrolling.
+    if (isInQuestion) bubble.current?.scrollIntoView?.({ block: "nearest" });
+  }, [isInQuestion]);
   const [deleting, setDeleting] = useState(false);
   const params = { path: { slug: place.slug, comment: comment.id } };
   const save = useMutation({
@@ -306,12 +345,17 @@ function CommentBubble({ place, author, comment, edited, canEdit, readOnly, onEd
     else save.mutate(edited);
   };
   return (
-    <article aria-label={`Comment by ${author}`} className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-lg border border-border px-3.5 py-3">
+    <article
+      ref={bubble}
+      aria-label={`Comment by ${author}`}
+      className={`flex min-w-0 flex-1 scroll-my-4 flex-col gap-1.5 rounded-lg border px-3.5 py-3 ${isInQuestion ? "border-info/30 bg-info-muted" : "border-border"}`}
+    >
       <div className="flex h-4 items-center gap-2">
         <span className="truncate text-[13px] font-semibold">{author}</span>
         <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
           <When at={comment.created_at}>{timeAgo(comment.created_at)}</When>
           {comment.edited_at && " · edited"}
+          {note && ` · ${note}`}
         </span>
         {comment.can_edit && !edited && (
           <Menu
@@ -355,7 +399,7 @@ function CommentBubble({ place, author, comment, edited, canEdit, readOnly, onEd
           </Button>
         </CommentForm>
       ) : (
-        <CommentText comment={comment} />
+        <CommentText comment={comment} plain={isInQuestion} />
       )}
       <CommentFiles slug={place.slug} files={comment.attachments} readOnly={readOnly} />
       {deleting && (
@@ -375,15 +419,15 @@ function CommentBubble({ place, author, comment, edited, canEdit, readOnly, onEd
   );
 }
 
-/** Plain text, in which only people and addresses stand out. */
-function CommentText({ comment }: { comment: Comment }) {
+/** Plain text, in which only people and addresses stand out. `plain` is for a background in the color of the people. */
+function CommentText({ comment, plain = false }: { comment: Comment; plain?: boolean }) {
   return (
     <p className="text-[14px] leading-[22px] break-words whitespace-pre-wrap">
       {partsOf(comment.body, comment.mentions).map((part, n) => {
         if (part.type === "text") return part.text;
         if (part.type === "person") {
           return (
-            <span key={n} className="rounded-[4px] bg-info-muted px-1 py-px font-medium text-info">
+            <span key={n} className={`font-medium text-info ${plain ? "" : "rounded-[4px] bg-info-muted px-1 py-px"}`}>
               @{part.name}
             </span>
           );

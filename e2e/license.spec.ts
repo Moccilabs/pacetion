@@ -35,6 +35,7 @@ test("the product owner makes keys with a private key that nobody else can read"
 });
 
 test("a license opens the paid features, and its end only locks their settings", async ({ page }) => {
+  test.setTimeout(120_000);
   await signIn(page, rafi);
   const statusOf = async (method: "GET" | "PUT") => {
     const answer = await page.request.fetch(settings, { method });
@@ -47,6 +48,10 @@ test("a license opens the paid features, and its end only locks their settings",
   await capture(page, "license-none");
   expect(await statusOf("PUT")).toBe("403 license_required");
   expect(await statusOf("GET")).toBe("403 license_required");
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Audit log" }).click();
+  await expect(heading(page, "The audit log needs a license")).toBeVisible();
+  await capture(page, "audit-log-never-licensed");
+  await page.getByRole("link", { name: "Go to License" }).click();
 
   const field = card(page, "License key").getByRole("textbox");
   const save = page.getByRole("button", { name: "Save key" });
@@ -91,6 +96,16 @@ test("a license opens the paid features, and its end only locks their settings",
   await capture(page, "license-ended");
   expect(await statusOf("PUT")).toBe("403 license_expired");
   expect(await statusOf("GET")).toBe("allowed");
+
+  // The audit log goes on.
+  await page.goto("/acme/settings/audit-log");
+  await expect(heading(page, `Your license ended on ${inWords(inDays(364))}`)).toBeVisible();
+  await expect(page.getByRole("cell", { name: "License installed" })).toHaveCount(1);
+  await capture(page, "audit-log-license-ended");
+  expect((await page.request.put("/api/v1/workspaces/acme/join-link")).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByRole("cell", { name: "Join link created" })).toHaveCount(1);
+  expect((await page.request.get("/api/v1/workspaces/acme/audit-log/export")).status()).toBe(200);
 
   // INV-4: the data can still be taken out.
   await page.goto("/acme/settings/import-export");

@@ -22,6 +22,10 @@ const SessionEnded Type = "session.ended"
 // license of the installation again.
 const LicenseChanged Type = "license.changed"
 
+// InboxChanged is no event of a workspace either: what somebody reads, finishes or follows is
+// nobody else's business, so it is only announced, and only to them.
+const InboxChanged Type = "inbox.changed"
+
 // Signal says that something happened, with names and IDs but never with content. Whoever
 // passes it on has to check first who may learn of it (INV-1).
 type Signal struct {
@@ -32,7 +36,8 @@ type Signal struct {
 	OtherProjectID uuid.UUID `json:"other_project_id,omitzero"`
 	Type           Type      `json:"type"`
 	SubjectID      uuid.UUID `json:"subject_id,omitzero"`
-	UserID         uuid.UUID `json:"user_id,omitzero"` // only for SessionEnded
+	// UserID is set when only this person may learn of it: SessionEnded and InboxChanged.
+	UserID uuid.UUID `json:"user_id,omitzero"`
 }
 
 // Since returns one signal for every type and projects of the events from the last moments. They
@@ -65,6 +70,21 @@ func AnnounceSessionEnded(ctx context.Context, tx pgx.Tx, userID uuid.UUID) erro
 // AnnounceLicenseChanged tells every process that the license changes with this transaction.
 func AnnounceLicenseChanged(ctx context.Context, tx pgx.Tx) error {
 	return announce(ctx, tx, Signal{Type: LicenseChanged})
+}
+
+// AnnounceInboxChanged tells the open pages of these people that something in their inbox, or what
+// they follow, is different after this transaction.
+func AnnounceInboxChanged(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, userIDs ...uuid.UUID) error {
+	for _, userID := range userIDs {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		if err := announce(ctx, tx, Signal{ID: id, WorkspaceID: workspaceID, Type: InboxChanged, SubjectID: userID, UserID: userID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func announce(ctx context.Context, tx pgx.Tx, signal Signal) error {

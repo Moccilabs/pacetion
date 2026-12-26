@@ -95,7 +95,7 @@ describe("the empty field", () => {
     await dialog.findByText("Recently opened");
     expect(rows()).toEqual([
       ["Recently opened", "*Ship it"],
-      ["Actions", "Create work item", "Go to Home", "Go to Projects", "Go to Settings"],
+      ["Actions", "Create work item", "Go to Cycles", "Go to Home", "Go to Projects", "Go to Settings"],
     ]);
     await userEvent.type(field(), "empty");
     await userEvent.click(await dialog.findByRole("option", { name: /Onboarding/ }));
@@ -113,7 +113,16 @@ describe("the empty field", () => {
     expect(rows()).toEqual([["Actions", "*Go to Home", "Go to Projects", "Go to Settings"]]);
     await userEvent.type(field(), "go to");
     await screen.findByText("No work items found", { selector: "p" });
-    expect(rows()).toEqual([["Actions", "*Go to Home", "Go to Projects", "Go to Archive", "Go to Settings"]]);
+    expect(rows()).toEqual([["Actions", "*Go to Home", "Go to Projects", "Go to Inbox", "Go to Archive", "Go to Settings"]]);
+  });
+
+  test("offers the cycles of the project that the page is about", async () => {
+    const { app } = await start({}, "/acme/projects/WEB/work-items", "Work items");
+    const dialog = await openPalette();
+    expect(rows().at(-1)).toContain("Go to Cycles");
+    await userEvent.click(dialog.getByRole("option", { name: "Go to Cycles" }));
+    await waitFor(() => expect(app.path()).toBe("/acme/projects/WEB/cycles"));
+    expect(palette()).toBeNull();
   });
 
   test("survives a broken memory", async () => {

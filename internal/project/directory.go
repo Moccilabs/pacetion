@@ -31,6 +31,16 @@ func (Directory) Names(ctx context.Context, tx pgx.Tx, workspaceID, projectID uu
 	return p.Name, p.Identifier, orNotFound(err)
 }
 
+// NamesOf returns the names of several projects, also of archived ones.
+func (Directory) NamesOf(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListProjectNames(ctx, store.ListProjectNamesParams{WorkspaceID: workspaceID, Ids: ids})
+	names := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, err
+}
+
 // Hold does the same as Identifier for a command: the project, its statuses and who sees it stay as they
 // are until the transaction ends. Others can hold it at the same time. Call it after
 // HoldRoles, and for several projects in the order of their IDs.
@@ -70,6 +80,12 @@ func (Directory) WithArchivedAccess(ctx context.Context, tx pgx.Tx, actor authz.
 	return withAccess(ctx, store.New(tx), actor, true)
 }
 
+// Archived returns the archived projects of a workspace. The scope of someone who may see all
+// projects covers them too.
+func (Directory) Archived(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	return store.New(tx).ListArchivedProjects(ctx, workspaceID)
+}
+
 // Statuses returns the statuses of a project in their order, and the one that new work items get.
 func (Directory) Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (ids []uuid.UUID, first uuid.UUID, err error) {
 	rows, err := store.New(tx).ListStatuses(ctx, store.ListStatusesParams{WorkspaceID: workspaceID, ProjectID: projectID})
@@ -80,6 +96,16 @@ func (Directory) Statuses(ctx context.Context, tx pgx.Tx, workspaceID, projectID
 		}
 	}
 	return ids, first, err
+}
+
+// StatusCategories returns the category of each status of a project: open, in_progress or done.
+func (Directory) StatusCategories(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := store.New(tx).ListStatuses(ctx, store.ListStatusesParams{WorkspaceID: workspaceID, ProjectID: projectID})
+	categories := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		categories[row.ID] = row.Category
+	}
+	return categories, err
 }
 
 // StatusNames returns the names of the statuses of a project.

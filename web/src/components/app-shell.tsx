@@ -8,9 +8,12 @@ import {
   Download01Icon,
   Folder01Icon,
   Home01Icon,
+  InboxIcon,
   Logout01Icon,
   Menu01Icon,
+  Notification01Icon,
   PreferenceHorizontalIcon,
+  RefreshIcon,
   Search01Icon,
   SecurityCheckIcon,
   Settings01Icon,
@@ -22,21 +25,23 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useRef } from "react";
 import type { Project, User, Workspace } from "../api/client";
-import { instanceQuery, projectsQuery } from "../api/queries";
+import { inboxCountsQuery, instanceQuery, projectsQuery } from "../api/queries";
+import { useDemo } from "../demo";
 import { modifierKey } from "../device";
-import { installationParts, type PaidParts } from "../paid";
+import { installationParts, type PaidParts, type WorkspacePages, workspacePages } from "../paid";
 import { can } from "../roles";
 import { PaletteProvider, useOpenPalette } from "../screens/search/provider";
 import { NewWorkItemProvider, useNewWorkItem } from "../screens/work-items/new-work-item";
 import { useSignOut } from "../session";
 import { initials, Picture } from "./avatar";
 import { WorkspaceLogo } from "./brand";
+import { DemoNotice } from "./demo-notice";
 import { Icon, type IconSvgElement } from "./icon";
 import { usePicture } from "./pictures";
 
 const accountMenuId = "account-menu";
 
-type Section = "home" | "projects" | "archive" | "settings";
+type Section = "home" | "projects" | "inbox" | "archive" | "settings";
 
 type ShellProps = {
   user: User;
@@ -56,17 +61,20 @@ type ShellProps = {
 export function AppShell({ user, workspace, title, section = "home", project, parent, actions, children }: ShellProps) {
   const instance = useQuery({ ...instanceQuery, staleTime: 60_000 }).data;
   const parts = installationParts(instance, user);
+  const pages = workspacePages(instance, user, workspace);
+  const demo = useDemo();
   return (
     <NewWorkItemProvider user={user} workspace={workspace} project={project}>
-      <PaletteProvider user={user} workspace={workspace}>
+      <PaletteProvider user={user} workspace={workspace} project={project}>
         <div className="flex h-dvh flex-col md:flex-row md:gap-2 md:bg-canvas md:p-2">
           <IconRail user={user} workspace={workspace} section={section} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background md:overflow-hidden md:rounded-[14px] md:border md:border-border">
+            {demo && <DemoNotice />}
             {parts && <parts.InstallationNotice workspace={workspace} />}
             <Header workspace={workspace} title={title} section={section} parent={parent} actions={actions} />
-            <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} />
+            <MobileTopBar workspace={workspace} title={title} section={section} project={project} parts={parts} pages={pages} />
             <div className="flex min-h-0 flex-1">
-              <Sidebar workspace={workspace} section={section} project={project} parts={parts} className="hidden border-r border-border md:flex" />
+              <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} className="hidden border-r border-border md:flex" />
               <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
             </div>
           </div>
@@ -83,6 +91,7 @@ const railItem = (active: boolean) =>
 
 function IconRail({ user, workspace, section }: { user: User; workspace: Workspace; section: Section }) {
   const picture = usePicture(user.id);
+  const unread = useUnread(workspace);
   return (
     <nav aria-label="Main" className="hidden w-12 shrink-0 flex-col items-center gap-1.5 py-1 md:flex">
       <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} aria-label="Pacetion home" className="mb-4 rounded-[10px]">
@@ -112,13 +121,39 @@ function IconRail({ user, workspace, section }: { user: User; workspace: Workspa
         )}
       </button>
       <span className="h-px w-4 bg-border" />
+      <Link to="/$slug/inbox" params={{ slug: workspace.slug }} aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"} className={railItem(section === "inbox")}>
+        <Icon icon={InboxIcon} size={18} />
+      </Link>
       <Link to="/$slug/archive" params={{ slug: workspace.slug }} aria-label="Archive" className={railItem(section === "archive")}>
         <Icon icon={Archive01Icon} size={18} />
       </Link>
       <Link to={firstSettingsPage(workspace)} params={{ slug: workspace.slug }} aria-label="Settings" className={railItem(section === "settings")}>
         <Icon icon={Settings01Icon} size={18} />
       </Link>
+      <Bell workspace={workspace} size={18} className="mt-auto size-10 rounded-[10px] text-muted-foreground" />
     </nav>
+  );
+}
+
+/** How many notifications the user has not read yet. Undefined until it is known. */
+const useUnread = (workspace: Workspace) => useQuery(inboxCountsQuery(workspace.slug)).data?.unread;
+
+/** Leads to what is new in the inbox, which is the only page about notifications. */
+function Bell({ workspace, size, className }: { workspace: Workspace; size: number; className: string }) {
+  const unread = useUnread(workspace);
+  return (
+    <Link
+      to="/$slug/inbox"
+      params={{ slug: workspace.slug }}
+      search={{ tab: "unread" }}
+      aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
+      className={`flex shrink-0 items-center justify-center ${className}`}
+    >
+      <span className="relative">
+        <Icon icon={Notification01Icon} size={size} />
+        {unread ? <span className="absolute -top-[2px] -right-[2px] size-[7px] rounded-full bg-destructive outline-[1.5px] outline-background md:outline-canvas" /> : null}
+      </span>
+    </Link>
   );
 }
 
@@ -166,12 +201,14 @@ type SidebarProps = {
   section: Section;
   project: Project | undefined;
   parts: PaidParts | undefined;
+  /** Those of the paid features about this workspace. */
+  pages: WorkspacePages;
   /** On a phone the sidebar also has to lead to what the rail shows on larger screens. */
   withRail?: boolean;
   className?: string;
 };
 
-function Sidebar({ workspace, section, project, parts, withRail = false, className }: SidebarProps) {
+function Sidebar({ workspace, section, project, parts, pages, withRail = false, className }: SidebarProps) {
   return (
     <nav
       aria-label={section === "settings" ? "Settings" : workspace.name}
@@ -192,6 +229,9 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
           <SidebarLink to="/$slug/settings/preferences" workspace={workspace} icon={PreferenceHorizontalIcon}>
             Preferences
           </SidebarLink>
+          <SidebarLink to="/$slug/settings/notifications" workspace={workspace} icon={Notification01Icon}>
+            Notifications
+          </SidebarLink>
           <SidebarLink to="/$slug/settings/security" workspace={workspace} icon={SecurityCheckIcon}>
             Security
           </SidebarLink>
@@ -210,22 +250,13 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
                 Labels
               </SidebarLink>
               <ImportLink workspace={workspace} />
+              <PaidLinks workspace={workspace} pages={pages} />
             </div>
           )}
           {parts && (
             <div className="mt-3 flex flex-col gap-0.5">
               <SidebarHeading>Installation</SidebarHeading>
-              {Object.entries(parts.installationPages).map(([name, { title, icon }]) => (
-                <Link
-                  key={name}
-                  to="/$slug/settings/$page"
-                  params={{ slug: workspace.slug, page: name }}
-                  className={`${sidebarLink} aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
-                >
-                  <Icon icon={icon} />
-                  {title}
-                </Link>
-              ))}
+              <PaidLinks workspace={workspace} pages={Object.entries(parts.installationPages)} />
             </div>
           )}
           <ProjectLinks workspace={workspace} settings />
@@ -241,6 +272,11 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
           <SidebarLink to="/$slug" workspace={workspace} icon={Home01Icon}>
             Home
           </SidebarLink>
+          {withRail && (
+            <SidebarLink to="/$slug/inbox" workspace={workspace} icon={InboxIcon}>
+              Inbox
+            </SidebarLink>
+          )}
           {withRail && (
             <SidebarLink to="/$slug/archive" workspace={workspace} icon={Archive01Icon}>
               Archive
@@ -266,13 +302,30 @@ function Sidebar({ workspace, section, project, parts, withRail = false, classNa
 
 /** For those who may import into every project, or into their own. */
 function ImportLink({ workspace }: { workspace: Workspace }) {
+  const demo = useDemo();
   const own = useInfiniteQuery(projectsQuery(workspace.slug, { manage: true }));
+  if (demo) return null;
   if (!can(workspace, "project.manage") && !own.data?.pages[0]?.items.length) return null;
   return (
     <SidebarLink to="/$slug/settings/import-export" workspace={workspace} icon={Download01Icon} withSubpages>
       Import & export
     </SidebarLink>
   );
+}
+
+function PaidLinks({ workspace, pages }: { workspace: Workspace; pages: [name: string, { title: string; icon: IconSvgElement }][] }) {
+  return pages.map(([name, { title, icon }]) => (
+    <Link
+      key={name}
+      to="/$slug/settings/$page"
+      params={{ slug: workspace.slug, page: name }}
+      activeOptions={{ includeSearch: false }}
+      className={`${sidebarLink} aria-[current=page]:bg-muted aria-[current=page]:font-medium`}
+    >
+      <Icon icon={icon} />
+      {title}
+    </Link>
+  ));
 }
 
 function NewWorkItemButton() {
@@ -308,7 +361,8 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
   const query = useInfiniteQuery(projectsQuery(workspace.slug, { manage: settings }));
   const projects = query.data?.pages.flatMap((page) => page.items) ?? [];
   // Every other page about a project belongs to its work items.
-  const inList = !useMatchRoute()({ to: "/$slug/projects/$project" });
+  const matches = useMatchRoute();
+  const inList = !matches({ to: "/$slug/projects/$project" }) && !matches({ to: "/$slug/projects/$project/cycles" });
   if (projects.length === 0) return null;
   return (
     <div className="mt-3 flex flex-col gap-0.5">
@@ -335,6 +389,10 @@ function ProjectLinks({ workspace, settings = false, current }: ProjectLinksProp
                 <span className="flex-1">Work items</span>
                 <span className="text-[12px] font-normal text-muted-foreground">{project.item_count}</span>
               </Link>
+              <Link to="/$slug/projects/$project/cycles" params={{ slug: workspace.slug, project: project.identifier }} className={projectPage}>
+                <Icon icon={RefreshIcon} className="text-destructive" />
+                Cycles
+              </Link>
             </div>
           )}
         </Fragment>
@@ -352,7 +410,7 @@ const projectPage = "flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 t
 const sidebarLink = "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[14px] transition-colors duration-150 hover:bg-accent";
 
 type SidebarLinkProps = {
-  to: "/$slug" | "/$slug/projects" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "security"}`;
+  to: "/$slug" | "/$slug/projects" | "/$slug/inbox" | "/$slug/archive" | `/$slug/settings/${"general" | "members" | "labels" | "import-export" | "profile" | "preferences" | "notifications" | "security"}`;
   workspace: Workspace;
   icon: IconSvgElement;
   /** Whether it is also the current one on the pages below it. */
@@ -376,7 +434,7 @@ function SidebarLink({ to, workspace, icon, withSubpages = false, children }: Si
   );
 }
 
-function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellProps, "workspace" | "title" | "project"> & { section: Section; parts: PaidParts | undefined }) {
+function MobileTopBar({ workspace, title, section, project, parts, pages }: Pick<ShellProps, "title"> & SidebarProps) {
   const drawer = useRef<HTMLDialogElement>(null);
   const close = () => drawer.current?.close();
   return (
@@ -393,6 +451,7 @@ function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellP
       <button type="button" aria-label="Search" aria-haspopup="dialog" onClick={useOpenPalette()} className="flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-accent">
         <Icon icon={Search01Icon} size={20} />
       </button>
+      <Bell workspace={workspace} size={20} className="size-9 rounded-full hover:bg-accent" />
       {/* A click on the dialog itself is a click on its backdrop; Escape closes it natively. */}
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
       <dialog
@@ -403,7 +462,7 @@ function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellP
         }}
         className="open:animate-sheet m-0 h-dvh max-h-none border-r border-border bg-background text-foreground backdrop:bg-overlay"
       >
-        <Sidebar workspace={workspace} section={section} project={project} parts={parts} withRail />
+        <Sidebar workspace={workspace} section={section} project={project} parts={parts} pages={pages} withRail />
       </dialog>
     </header>
   );
@@ -411,6 +470,7 @@ function MobileTopBar({ workspace, title, section, project, parts }: Pick<ShellP
 
 function TabBar({ workspace, section }: { workspace: Workspace; section: Section }) {
   const item = "flex flex-1 flex-col items-center gap-1 py-1 text-[10px] font-medium";
+  const unread = useUnread(workspace);
   return (
     <nav aria-label="Main" className="flex h-[84px] shrink-0 border-t border-border bg-background px-2 pt-2 pb-7 md:hidden">
       <Link to="/$slug" activeOptions={{ exact: true }} params={{ slug: workspace.slug }} className={`${item} ${section === "home" ? "" : "text-muted-foreground"}`}>
@@ -420,6 +480,17 @@ function TabBar({ workspace, section }: { workspace: Workspace; section: Section
       <Link to="/$slug/projects" params={{ slug: workspace.slug }} className={`${item} ${section === "projects" ? "" : "text-muted-foreground"}`}>
         <Icon icon={CheckmarkCircle02Icon} size={22} />
         Work
+      </Link>
+      <Link to="/$slug/inbox" params={{ slug: workspace.slug }} aria-label={unread ? `Inbox, ${unread} unread` : "Inbox"} className={`${item} ${section === "inbox" ? "" : "text-muted-foreground"}`}>
+        <span className="relative">
+          <Icon icon={InboxIcon} size={22} />
+          {unread ? (
+            <span className="absolute -top-1.5 left-3 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-on-destructive">
+              {unread > 99 ? "99+" : unread}
+            </span>
+          ) : null}
+        </span>
+        Inbox
       </Link>
       <button type="button" aria-haspopup="dialog" onClick={useOpenPalette()} className={`${item} text-muted-foreground`}>
         <Icon icon={Search01Icon} size={22} />

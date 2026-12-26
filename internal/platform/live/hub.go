@@ -192,7 +192,7 @@ func (h *Hub) publish(signal event.Signal) {
 				continue
 			}
 		default:
-			if signal.WorkspaceID != s.workspaceID {
+			if signal.WorkspaceID != s.workspaceID || signal.UserID != uuid.Nil && signal.UserID != s.userID {
 				continue
 			}
 		}

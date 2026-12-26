@@ -10,6 +10,7 @@ import { type Draft, mention, moved, searchAt } from "./mentions";
 type Props = {
   place: { slug: string; project: string };
   label: string;
+  placeholder?: string;
   draft: Draft;
   onChange: (draft: Draft) => void;
   onSend: () => void;
@@ -29,7 +30,7 @@ type Props = {
 const maxShown = 6;
 
 /** A field for the text of a comment. After an @ it offers the people who see the project. */
-export function CommentForm({ place, label, draft, onChange, onSend, onCancel, pending, error, focused = false, files, tools, children }: Props) {
+export function CommentForm({ place, label, placeholder = "Leave a comment… use @ to mention", draft, onChange, onSend, onCancel, pending, error, focused = false, files, tools, children }: Props) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState<number>();
@@ -112,7 +113,7 @@ export function CommentForm({ place, label, draft, onChange, onSend, onCancel, p
           aria-autocomplete="list"
           aria-controls={chosen && `${id}-people`}
           aria-activedescendant={chosen && `${id}-${chosen.user_id}`}
-          placeholder="Leave a comment… use @ to mention"
+          placeholder={placeholder}
           value={draft.text}
           readOnly={pending}
           onChange={(event) => change({ ...draft, text: event.target.value }, event.target.selectionStart)}

@@ -48,6 +48,98 @@ func (q *Queries) CountArchive(ctx context.Context, arg CountArchiveParams) (Cou
 	return i, err
 }
 
+const countCycleItems = `-- name: CountCycleItems :many
+SELECT i.cycle_id::uuid AS cycle_id, i.assignee_id, COALESCE(u.name, '') AS assignee_name, i.total, i.completed, i.in_progress, i.without_estimate, i.points, i.points_left
+FROM (
+    SELECT w.cycle_id, w.assignee_id, count(*)::int AS total,
+        count(*) FILTER (WHERE s.category = 'done')::int AS completed,
+        count(*) FILTER (WHERE s.category = 'in_progress')::int AS in_progress,
+        count(*) FILTER (WHERE w.estimate IS NULL)::int AS without_estimate,
+        COALESCE(sum(w.estimate), 0)::int AS points,
+        COALESCE(sum(w.estimate) FILTER (WHERE s.category <> 'done'), 0)::int AS points_left
+    FROM work_items w JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+    WHERE w.workspace_id = $1 AND w.project_id = $2 AND w.cycle_id = ANY ($3::uuid[]) AND w.archived_at IS NULL
+    GROUP BY w.cycle_id, w.assignee_id) i
+LEFT JOIN users u ON u.id = i.assignee_id
+ORDER BY i.cycle_id, (i.assignee_id IS NULL), i.total DESC, u.name, i.assignee_id
+`
+
+type CountCycleItemsParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Cycles      []uuid.UUID
+}
+
+type CountCycleItemsRow struct {
+	CycleID         uuid.UUID
+	AssigneeID      *uuid.UUID
+	AssigneeName    string
+	Total           int32
+	Completed       int32
+	InProgress      int32
+	WithoutEstimate int32
+	Points          int32
+	PointsLeft      int32
+}
+
+// How far cycles are, for each person with work items in them and for nobody, those with the most
+// work items first. Adding them up gives the numbers of a cycle, so all of them agree.
+func (q *Queries) CountCycleItems(ctx context.Context, arg CountCycleItemsParams) ([]CountCycleItemsRow, error) {
+	rows, err := q.db.Query(ctx, countCycleItems, arg.WorkspaceID, arg.ProjectID, arg.Cycles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountCycleItemsRow
+	for rows.Next() {
+		var i CountCycleItemsRow
+		if err := rows.Scan(
+			&i.CycleID,
+			&i.AssigneeID,
+			&i.AssigneeName,
+			&i.Total,
+			&i.Completed,
+			&i.InProgress,
+			&i.WithoutEstimate,
+			&i.Points,
+			&i.PointsLeft,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countCycles = `-- name: CountCycles :one
+SELECT count(*) FILTER (WHERE completed_at IS NULL AND starts_on <= $1::date)::int AS active,
+    count(*) FILTER (WHERE completed_at IS NULL AND starts_on > $1::date)::int AS upcoming,
+    count(*) FILTER (WHERE completed_at IS NOT NULL)::int AS completed
+FROM cycles WHERE workspace_id = $2 AND project_id = $3
+`
+
+type CountCyclesParams struct {
+	Today       pgtype.Date
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+}
+
+type CountCyclesRow struct {
+	Active    int32
+	Upcoming  int32
+	Completed int32
+}
+
+func (q *Queries) CountCycles(ctx context.Context, arg CountCyclesParams) (CountCyclesRow, error) {
+	row := q.db.QueryRow(ctx, countCycles, arg.Today, arg.WorkspaceID, arg.ProjectID)
+	var i CountCyclesRow
+	err := row.Scan(&i.Active, &i.Upcoming, &i.Completed)
+	return i, err
+}
+
 const countLabels = `-- name: CountLabels :one
 SELECT count(*) FROM labels WHERE workspace_id = $1 AND ($2::text = '' OR label_group = $2::text)
 `
@@ -64,6 +156,40 @@ func (q *Queries) CountLabels(ctx context.Context, arg CountLabelsParams) (int64
 	return count, err
 }
 
+const countLongUnread = `-- name: CountLongUnread :one
+SELECT count(*)::int AS total, count(*) FILTER (WHERE n.first_read_at IS NULL OR n.first_read_at > n.created_at + INTERVAL '7 days')::int AS unread
+FROM notifications n
+JOIN memberships m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+WHERE n.workspace_id = $1 AND n.created_at <= now() - INTERVAL '7 days' AND n.created_at > now() - INTERVAL '180 days'
+  AND n.in_app AND p.archived_at IS NULL
+  AND (m.role = ANY ($2::text[]) OR p.visibility = 'workspace' AND m.role = ANY ($3::text[])
+    OR p.lead_id = m.user_id OR EXISTS (
+      SELECT FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = m.user_id))
+`
+
+type CountLongUnreadParams struct {
+	WorkspaceID uuid.UUID
+	AllRoles    []string
+	OpenRoles   []string
+}
+
+type CountLongUnreadRow struct {
+	Total  int32
+	Unread int32
+}
+
+// Of the notifications of present members that are older than a week, how many were not read
+// in their first one. Read ones are deleted later, so older ones would only count when they are not.
+// Like the inbox, it leaves out archived projects and those that the member may not see, with the
+// same rules as ListProjectPeople.
+func (q *Queries) CountLongUnread(ctx context.Context, arg CountLongUnreadParams) (CountLongUnreadRow, error) {
+	row := q.db.QueryRow(ctx, countLongUnread, arg.WorkspaceID, arg.AllRoles, arg.OpenRoles)
+	var i CountLongUnreadRow
+	err := row.Scan(&i.Total, &i.Unread)
+	return i, err
+}
+
 const countMembers = `-- name: CountMembers :one
 SELECT count(*) FROM memberships WHERE workspace_id = $1
 `
@@ -73,6 +199,49 @@ func (q *Queries) CountMembers(ctx context.Context, workspaceID uuid.UUID) (int6
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countNotifications = `-- name: CountNotifications :one
+SELECT count(*)::int AS everything, count(*) FILTER (WHERE n.reason = 'mention')::int AS mentions, count(*) FILTER (WHERE n.reason = 'assignment')::int AS assigned,
+    count(*) FILTER (WHERE n.read_at IS NULL)::int AS unread, COALESCE(max(n.shown_at), 'epoch')::timestamptz AS newest_at
+FROM notifications n JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+WHERE n.workspace_id = $1 AND n.user_id = $2 AND p.archived_at IS NULL
+  AND ($3::boolean OR p.id = ANY ($4::uuid[]))
+  AND n.in_app AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+`
+
+type CountNotificationsParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+}
+
+type CountNotificationsRow struct {
+	Everything int32
+	Mentions   int32
+	Assigned   int32
+	Unread     int32
+	NewestAt   time.Time
+}
+
+// What ListNotifications finds in each tab.
+func (q *Queries) CountNotifications(ctx context.Context, arg CountNotificationsParams) (CountNotificationsRow, error) {
+	row := q.db.QueryRow(ctx, countNotifications,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AllProjects,
+		arg.Projects,
+	)
+	var i CountNotificationsRow
+	err := row.Scan(
+		&i.Everything,
+		&i.Mentions,
+		&i.Assigned,
+		&i.Unread,
+		&i.NewestAt,
+	)
+	return i, err
 }
 
 const countProgress = `-- name: CountProgress :one
@@ -339,7 +508,7 @@ func (q *Queries) FindWords(ctx context.Context, arg FindWordsParams) ([]FindWor
 
 const findWorkItem = `-- name: FindWorkItem :one
 SELECT w.id, w.project_id, p.identifier, p.name AS project_name, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date,
-    w.estimate, w.parent_id, w.created_by, w.version, w.created_at, w.document_id,
+    w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version, w.created_at, w.document_id,
     GREATEST(w.updated_at, COALESCE(d.updated_at, w.updated_at))::timestamptz AS updated_at, w.archived_at,
     COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
     ARRAY(SELECT l.label_id FROM work_item_labels l
@@ -385,6 +554,7 @@ type FindWorkItemRow struct {
 	DueDate          *time.Time
 	Estimate         *int32
 	ParentID         *uuid.UUID
+	CycleID          *uuid.UUID
 	CreatedBy        *uuid.UUID
 	Version          int32
 	CreatedAt        time.Time
@@ -425,6 +595,7 @@ func (q *Queries) FindWorkItem(ctx context.Context, arg FindWorkItemParams) (Fin
 		&i.DueDate,
 		&i.Estimate,
 		&i.ParentID,
+		&i.CycleID,
 		&i.CreatedBy,
 		&i.Version,
 		&i.CreatedAt,
@@ -438,6 +609,23 @@ func (q *Queries) FindWorkItem(ctx context.Context, arg FindWorkItemParams) (Fin
 		&i.SubTaskCount,
 		&i.DoneSubTaskCount,
 	)
+	return i, err
+}
+
+const getCalendar = `-- name: GetCalendar :one
+SELECT timezone, (now() AT TIME ZONE timezone)::date AS today FROM workspaces WHERE id = $1
+`
+
+type GetCalendarRow struct {
+	Timezone string
+	Today    pgtype.Date
+}
+
+// The timezone of the workspace, and the day that it is there.
+func (q *Queries) GetCalendar(ctx context.Context, workspaceID uuid.UUID) (GetCalendarRow, error) {
+	row := q.db.QueryRow(ctx, getCalendar, workspaceID)
+	var i GetCalendarRow
+	err := row.Scan(&i.Timezone, &i.Today)
 	return i, err
 }
 
@@ -464,7 +652,7 @@ func (q *Queries) GetTimezones(ctx context.Context, arg GetTimezonesParams) (Get
 
 const groupWorkItems = `-- name: GroupWorkItems :many
 WITH counted AS (
-    SELECT CASE $1::text WHEN 'status' THEN w.status_id WHEN 'label' THEN wl.label_id WHEN 'assignee' THEN w.assignee_id END AS id,
+    SELECT CASE $1::text WHEN 'status' THEN w.status_id WHEN 'label' THEN wl.label_id WHEN 'assignee' THEN w.assignee_id WHEN 'cycle' THEN w.cycle_id END AS id,
         CASE $1::text WHEN 'priority' THEN w.priority END AS priority, count(*)::int AS items
     FROM work_items w
     JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
@@ -474,21 +662,28 @@ WITH counted AS (
       AND (cardinality($5::text[]) = 0 OR w.priority = ANY ($5::text[]))
       AND (cardinality($6::uuid[]) = 0 AND NOT $7::boolean
         OR w.assignee_id = ANY ($6::uuid[]) OR $7::boolean AND w.assignee_id IS NULL)
-      AND (cardinality($8::uuid[]) = 0 OR EXISTS (
-        SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($8::uuid[])))
-      AND ($9::boolean OR s.category <> 'done')
-      AND ($10::text = '' OR strpos(lower(w.title), lower($10::text)) > 0)
+      AND (cardinality($8::uuid[]) = 0 AND NOT $9::boolean
+        OR w.cycle_id = ANY ($8::uuid[]) OR $9::boolean AND w.cycle_id IS NULL)
+      AND ($10::uuid[] IS NULL OR w.id = ANY ($10::uuid[]))
+      AND (cardinality($11::uuid[]) = 0 OR EXISTS (
+        SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($11::uuid[])))
+      AND ($12::boolean OR s.category <> 'done')
+      AND ($13::text = '' OR strpos(lower(w.title), lower($13::text)) > 0)
       AND ($1::text <> 'label' OR wl.label_id IS NOT NULL)
     GROUP BY 1, 2
 )
-SELECT COALESCE(c.priority, c.id::text, 'none')::text AS key, COALESCE(c.priority, s.name, l.name, u.name, '')::text AS name,
+SELECT COALESCE(c.priority, c.id::text, 'none')::text AS key, COALESCE(c.priority, s.name, l.name, u.name, y.name, '')::text AS name,
     CASE $1::text WHEN 'status' THEN s.position WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], c.priority)
-        WHEN 'assignee' THEN (c.id IS NULL)::int ELSE 0 END::int AS place,
+        WHEN 'assignee' THEN (c.id IS NULL)::int
+        WHEN 'cycle' THEN CASE WHEN y.id IS NULL THEN 90000000 WHEN y.completed_at IS NOT NULL THEN 60000000 - (y.starts_on - DATE '2000-01-01')
+            WHEN y.starts_on <= $14::date THEN y.starts_on - DATE '2000-01-01' ELSE 30000000 + (y.starts_on - DATE '2000-01-01') END
+        ELSE 0 END::int AS place,
     c.items
 FROM counted c
 LEFT JOIN project_statuses s ON $1::text = 'status' AND s.workspace_id = $2 AND s.id = c.id
 LEFT JOIN labels l ON $1::text = 'label' AND l.workspace_id = $2 AND l.id = c.id
 LEFT JOIN users u ON $1::text = 'assignee' AND u.id = c.id
+LEFT JOIN cycles y ON $1::text = 'cycle' AND y.workspace_id = $2 AND y.id = c.id
 ORDER BY 3, 2, 1
 `
 
@@ -500,9 +695,13 @@ type GroupWorkItemsParams struct {
 	Priorities  []string
 	Assignees   []uuid.UUID
 	Unassigned  bool
+	Cycles      []uuid.UUID
+	NoCycle     bool
+	OnlyIds     []uuid.UUID
 	Labels      []uuid.UUID
 	Completed   bool
 	Title       string
+	Today       pgtype.Date
 }
 
 type GroupWorkItemsRow struct {
@@ -513,7 +712,8 @@ type GroupWorkItemsRow struct {
 }
 
 // How many work items there are for each value of one field, in the order in which people
-// expect the values. Nobody is the last assignee. Names are looked up after counting.
+// expect the values. Nobody is the last assignee. The active cycle is the first one, then come the
+// next ones, the completed ones and no cycle. Names are looked up after counting.
 func (q *Queries) GroupWorkItems(ctx context.Context, arg GroupWorkItemsParams) ([]GroupWorkItemsRow, error) {
 	rows, err := q.db.Query(ctx, groupWorkItems,
 		arg.GroupBy,
@@ -523,9 +723,13 @@ func (q *Queries) GroupWorkItems(ctx context.Context, arg GroupWorkItemsParams) 
 		arg.Priorities,
 		arg.Assignees,
 		arg.Unassigned,
+		arg.Cycles,
+		arg.NoCycle,
+		arg.OnlyIds,
 		arg.Labels,
 		arg.Completed,
 		arg.Title,
+		arg.Today,
 	)
 	if err != nil {
 		return nil, err
@@ -543,6 +747,37 @@ func (q *Queries) GroupWorkItems(ctx context.Context, arg GroupWorkItemsParams) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveCycleIDs = `-- name: ListActiveCycleIDs :many
+SELECT id FROM cycles
+WHERE workspace_id = $1 AND project_id = $2 AND completed_at IS NULL AND starts_on <= $3::date
+`
+
+type ListActiveCycleIDsParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Today       pgtype.Date
+}
+
+func (q *Queries) ListActiveCycleIDs(ctx context.Context, arg ListActiveCycleIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listActiveCycleIDs, arg.WorkspaceID, arg.ProjectID, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1031,6 +1266,373 @@ func (q *Queries) ListCommentsToExport(ctx context.Context, arg ListCommentsToEx
 	return items, nil
 }
 
+const listCycleEntries = `-- name: ListCycleEntries :many
+SELECT n.work_item_id, p.id AS from_id, COALESCE(p.name, '') AS from_name
+FROM (
+    SELECT DISTINCT ON (e.subject_id) e.subject_id AS work_item_id, (e.created_at AT TIME ZONE $1::text)::date AS entered_on,
+        (e.changes -> 'cycle_id' ->> 'old')::uuid AS from_id
+    FROM events e JOIN work_items w ON w.workspace_id = e.workspace_id AND w.id = e.subject_id
+    WHERE e.workspace_id = $2 AND e.cycle_id = $3::uuid AND w.cycle_id = e.cycle_id AND w.archived_at IS NULL
+    ORDER BY e.subject_id, e.id DESC) n
+JOIN cycles c ON c.workspace_id = $2 AND c.id = $3::uuid
+LEFT JOIN cycles p ON p.workspace_id = c.workspace_id AND p.project_id = c.project_id AND p.id = n.from_id
+    AND p.starts_on < c.starts_on AND p.starts_on <= n.entered_on
+WHERE n.entered_on > c.starts_on OR p.id IS NOT NULL
+ORDER BY p.starts_on, n.work_item_id
+`
+
+type ListCycleEntriesParams struct {
+	Timezone    string
+	WorkspaceID uuid.UUID
+	CycleID     uuid.UUID
+}
+
+type ListCycleEntriesRow struct {
+	WorkItemID uuid.UUID
+	FromID     *uuid.UUID
+	FromName   string
+}
+
+// How the work items of a cycle came into it the last time: after its first day, or directly from
+// an earlier cycle that had started then, or before.
+func (q *Queries) ListCycleEntries(ctx context.Context, arg ListCycleEntriesParams) ([]ListCycleEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listCycleEntries, arg.Timezone, arg.WorkspaceID, arg.CycleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCycleEntriesRow
+	for rows.Next() {
+		var i ListCycleEntriesRow
+		if err := rows.Scan(&i.WorkItemID, &i.FromID, &i.FromName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCycleHistory = `-- name: ListCycleHistory :many
+WITH item_events AS MATERIALIZED (
+    SELECT e.id, e.workspace_id, e.type, e.actor_id, e.subject_type, e.subject_id, e.changes, e.cause_id, e.depth, e.created_at, e.project_id, e.subject_version, e.import_id, e.other_project_id, e.cycle_id
+    FROM (SELECT DISTINCT events.subject_id AS id FROM events WHERE events.workspace_id = $1 AND events.cycle_id = $2::uuid) i
+    CROSS JOIN LATERAL (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM events WHERE events.workspace_id = $1 AND events.subject_id = i.id OFFSET 0) e
+    WHERE e.type IN ('work_item.archived', 'work_item.restored')
+       OR e.type IN ('work_item.created', 'work_item.updated') AND e.changes ?| ARRAY['cycle_id', 'status_id', 'estimate']
+), status_events AS (
+    SELECT e.id, e.workspace_id, e.type, e.actor_id, e.subject_type, e.subject_id, e.changes, e.cause_id, e.depth, e.created_at, e.project_id, e.subject_version, e.import_id, e.other_project_id, e.cycle_id
+    FROM (SELECT DISTINCT (item_events.changes -> 'status_id' ->> 'new')::uuid AS id FROM item_events) s
+    CROSS JOIN LATERAL (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM events WHERE events.workspace_id = $1 AND events.subject_id = s.id OFFSET 0) e
+    WHERE e.type IN ('project_status.updated', 'project_status.deleted') AND e.changes ? 'category'
+)
+SELECT e.subject_id, e.type, e.created_at,
+    (e.changes ? 'cycle_id')::boolean AS sets_cycle, COALESCE(e.cycle_id = $2::uuid, false)::boolean AS in_cycle,
+    COALESCE((e.changes -> 'status_id' ->> 'new')::uuid, '00000000-0000-0000-0000-000000000000')::uuid AS status_id, COALESCE(e.changes -> 'status_id' ->> 'new_category', '')::text AS status_category,
+    COALESCE(e.changes -> 'category' ->> 'old', '')::text AS old_category, COALESCE(e.changes -> 'category' ->> 'new', '')::text AS new_category,
+    (e.changes ? 'estimate')::boolean AS sets_estimate, COALESCE((e.changes -> 'estimate' ->> 'new')::int, -1)::int AS estimate
+FROM (SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM item_events UNION ALL SELECT id, workspace_id, type, actor_id, subject_type, subject_id, changes, cause_id, depth, created_at, project_id, subject_version, import_id, other_project_id, cycle_id FROM status_events) e
+ORDER BY e.id
+`
+
+type ListCycleHistoryParams struct {
+	WorkspaceID uuid.UUID
+	CycleID     uuid.UUID
+}
+
+type ListCycleHistoryRow struct {
+	SubjectID      uuid.UUID
+	Type           string
+	CreatedAt      time.Time
+	SetsCycle      bool
+	InCycle        bool
+	StatusID       uuid.UUID
+	StatusCategory string
+	OldCategory    string
+	NewCategory    string
+	SetsEstimate   bool
+	Estimate       int32
+}
+
+// Every recorded change that says whether, and how, a work item counted in a cycle, for all of
+// those that were ever in it. Changes of the category of a status, and its deletion, count for the
+// work items that had it, also when it is gone. An estimate of -1 is none. The IDs are in the order
+// in which things happened. OFFSET 0 makes the database look up the events of each subject. It
+// would rather read all of the workspace.
+func (q *Queries) ListCycleHistory(ctx context.Context, arg ListCycleHistoryParams) ([]ListCycleHistoryRow, error) {
+	rows, err := q.db.Query(ctx, listCycleHistory, arg.WorkspaceID, arg.CycleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCycleHistoryRow
+	for rows.Next() {
+		var i ListCycleHistoryRow
+		if err := rows.Scan(
+			&i.SubjectID,
+			&i.Type,
+			&i.CreatedAt,
+			&i.SetsCycle,
+			&i.InCycle,
+			&i.StatusID,
+			&i.StatusCategory,
+			&i.OldCategory,
+			&i.NewCategory,
+			&i.SetsEstimate,
+			&i.Estimate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCycles = `-- name: ListCycles :many
+WITH placed AS (
+    SELECT c.id, c.workspace_id, c.project_id, c.name, c.description, c.starts_on, c.ends_on, c.lead_id, c.completed_at, c.version, c.created_at, c.updated_at, CASE WHEN c.completed_at IS NOT NULL THEN 'completed' WHEN c.starts_on <= $1::date THEN 'active' ELSE 'upcoming' END AS state,
+        (CASE WHEN c.completed_at IS NOT NULL THEN 60000000 - (c.starts_on - DATE '2000-01-01')
+            WHEN c.starts_on <= $1::date THEN c.starts_on - DATE '2000-01-01'
+            ELSE 30000000 + (c.starts_on - DATE '2000-01-01') END)::bigint AS place
+    FROM cycles c
+    WHERE c.workspace_id = $2 AND c.project_id = $3
+)
+SELECT c.id, c.name, c.description, c.starts_on, c.ends_on, c.lead_id, c.completed_at, c.version, c.created_at, c.state::text AS state, c.place, COALESCE(u.name, '') AS lead_name
+FROM placed c LEFT JOIN users u ON u.id = c.lead_id
+WHERE ($4::text = '' OR c.state = $4::text)
+  AND ($5::uuid IS NULL OR c.id = $5::uuid)
+  AND ($6::text = '' OR strpos(lower(c.name), lower($6::text)) > 0)
+  AND (NOT $7::boolean OR (c.place, c.id) > ($8::bigint, $9::uuid))
+ORDER BY c.place, c.id
+LIMIT $10::int
+`
+
+type ListCyclesParams struct {
+	Today       pgtype.Date
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	State       string
+	OnlyID      *uuid.UUID
+	Search      string
+	HasCursor   bool
+	AfterPlace  int64
+	AfterID     uuid.UUID
+	MaxRows     int32
+}
+
+type ListCyclesRow struct {
+	ID          uuid.UUID
+	Name        string
+	Description string
+	StartsOn    pgtype.Date
+	EndsOn      pgtype.Date
+	LeadID      *uuid.UUID
+	CompletedAt *time.Time
+	Version     int32
+	CreatedAt   time.Time
+	State       string
+	Place       int64
+	LeadName    string
+}
+
+// The active one first, then the next ones, then the completed ones, the last one first. place says
+// so with one number.
+func (q *Queries) ListCycles(ctx context.Context, arg ListCyclesParams) ([]ListCyclesRow, error) {
+	rows, err := q.db.Query(ctx, listCycles,
+		arg.Today,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.State,
+		arg.OnlyID,
+		arg.Search,
+		arg.HasCursor,
+		arg.AfterPlace,
+		arg.AfterID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCyclesRow
+	for rows.Next() {
+		var i ListCyclesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.StartsOn,
+			&i.EndsOn,
+			&i.LeadID,
+			&i.CompletedAt,
+			&i.Version,
+			&i.CreatedAt,
+			&i.State,
+			&i.Place,
+			&i.LeadName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDayEnds = `-- name: ListDayEnds :many
+SELECT ((d::date + 1)::timestamp AT TIME ZONE $1::text)::timestamptz AS ends_at
+FROM generate_series($2::date::timestamp, $3::date::timestamp, INTERVAL '1 day') AS d
+ORDER BY d
+`
+
+type ListDayEndsParams struct {
+	Timezone string
+	FirstDay pgtype.Date
+	LastDay  pgtype.Date
+}
+
+// The moments at which days are over in a timezone, which is not always 24 hours after the last one.
+func (q *Queries) ListDayEnds(ctx context.Context, arg ListDayEndsParams) ([]time.Time, error) {
+	rows, err := q.db.Query(ctx, listDayEnds, arg.Timezone, arg.FirstDay, arg.LastDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []time.Time
+	for rows.Next() {
+		var ends_at time.Time
+		if err := rows.Scan(&ends_at); err != nil {
+			return nil, err
+		}
+		items = append(items, ends_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDueItems = `-- name: ListDueItems :many
+SELECT w.id, w.project_id, w.assignee_id::uuid AS assignee_id, w.due_date::date AS due_date, COALESCE(NULLIF(u.timezone, ''), ws.timezone)::text AS timezone
+FROM work_items w
+JOIN workspaces ws ON ws.id = w.workspace_id
+JOIN projects p ON p.workspace_id = w.workspace_id AND p.id = w.project_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+JOIN users u ON u.id = w.assignee_id
+WHERE w.workspace_id = $1 AND w.due_date BETWEEN $2::date AND $3::date
+  AND w.archived_at IS NULL AND p.archived_at IS NULL AND ws.archived_at IS NULL AND s.category <> 'done'
+ORDER BY w.id
+`
+
+type ListDueItemsParams struct {
+	WorkspaceID uuid.UUID
+	FirstDay    pgtype.Date
+	LastDay     pgtype.Date
+}
+
+type ListDueItemsRow struct {
+	ID         uuid.UUID
+	ProjectID  uuid.UUID
+	AssigneeID uuid.UUID
+	DueDate    pgtype.Date
+	Timezone   string
+}
+
+// What is due in these days and not completed, with the timezone of whoever has it.
+func (q *Queries) ListDueItems(ctx context.Context, arg ListDueItemsParams) ([]ListDueItemsRow, error) {
+	rows, err := q.db.Query(ctx, listDueItems, arg.WorkspaceID, arg.FirstDay, arg.LastDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDueItemsRow
+	for rows.Next() {
+		var i ListDueItemsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.AssigneeID,
+			&i.DueDate,
+			&i.Timezone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listForEmail = `-- name: ListForEmail :many
+SELECT n.id, n.email_reason::text AS reason, n.shown_at
+FROM notifications n
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
+WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.awaits_email AND n.email_reason = ANY ($3::text[])
+  AND n.read_at IS NULL AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+  AND p.archived_at IS NULL AND ($4::boolean OR p.id = ANY ($5::uuid[]))
+  AND (w.archived_at IS NULL OR w.archived_at > now() - $6::interval)
+  AND (n.email_reason NOT IN ('mention', 'comment')
+    OR EXISTS (SELECT FROM work_item_comments c WHERE c.workspace_id = n.workspace_id AND c.id = n.comment_id))
+  AND (n.email_reason <> 'due_date' OR w.archived_at IS NULL AND s.category <> 'done' AND w.due_date = n.due_date AND w.assignee_id = n.user_id)
+ORDER BY n.shown_at DESC, n.id DESC
+`
+
+type ListForEmailParams struct {
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	Reasons     []string
+	AllProjects bool
+	Projects    []uuid.UUID
+	Retention   time.Duration
+}
+
+type ListForEmailRow struct {
+	ID      uuid.UUID
+	Reason  string
+	ShownAt time.Time
+}
+
+// What an email to one person has to say now, the latest first: what waits for one, is still unread
+// and may still be seen by them. A comment that is deleted says nothing any more, and nobody needs a
+// reminder of something that is finished, archived, due on another day or not theirs any more.
+func (q *Queries) ListForEmail(ctx context.Context, arg ListForEmailParams) ([]ListForEmailRow, error) {
+	rows, err := q.db.Query(ctx, listForEmail,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Reasons,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Retention,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListForEmailRow
+	for rows.Next() {
+		var i ListForEmailRow
+		if err := rows.Scan(&i.ID, &i.Reason, &i.ShownAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listImports = `-- name: ListImports :many
 SELECT i.id, i.file_name, i.state, i.row_count, i.created_count, i.left_out_count, i.started_at::timestamptz AS started_at, i.finished_at,
     i.started_by, COALESCE(u.name, '') AS starter_name, p.id AS project_id, p.name AS project_name, p.identifier AS project_identifier
@@ -1406,6 +2008,8 @@ UNION ALL
 SELECT l.id, l.name FROM labels l WHERE l.workspace_id = $1 AND l.id = ANY ($2::uuid[])
 UNION ALL
 SELECT u.id, u.name FROM users u WHERE u.id = ANY ($2::uuid[])
+UNION ALL
+SELECT c.id, c.name FROM cycles c WHERE c.workspace_id = $1 AND c.id = ANY ($2::uuid[])
 `
 
 type ListNamesParams struct {
@@ -1418,7 +2022,7 @@ type ListNamesRow struct {
 	Name string
 }
 
-// The present names of statuses, labels and people. Events from before names were stored in them
+// The present names of statuses, labels, people and cycles. Events from before names were stored in them
 // need these.
 func (q *Queries) ListNames(ctx context.Context, arg ListNamesParams) ([]ListNamesRow, error) {
 	rows, err := q.db.Query(ctx, listNames, arg.WorkspaceID, arg.Ids)
@@ -1430,6 +2034,133 @@ func (q *Queries) ListNames(ctx context.Context, arg ListNamesParams) ([]ListNam
 	for rows.Next() {
 		var i ListNamesRow
 		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNotifications = `-- name: ListNotifications :many
+SELECT n.id, why.reason::text AS reason, n.due_date AS reminds_of, n.in_app, n.shown_at, n.read_at, n.done_at, n.snoozed_until, n.project_id, n.work_item_id, n.actor_id, COALESCE(a.name, '') AS actor_name,
+    p.identifier, w.number, w.title, w.priority, w.due_date, w.archived_at, c.id AS comment_id, COALESCE(c.body, '') AS comment,
+    COALESCE(first.changes, '{}')::jsonb AS first_changes, COALESCE(last.changes, '{}')::jsonb AS last_changes, COALESCE(s.category = 'done', false)::boolean AS completed,
+    COALESCE((SELECT e.changes -> 'code' ->> 'old' FROM events e
+        WHERE w.id IS NULL AND e.workspace_id = n.workspace_id AND e.subject_id = n.work_item_id AND e.type = 'work_item.deleted' LIMIT 1), '')::text AS old_code
+FROM notifications n
+CROSS JOIN LATERAL (SELECT CASE WHEN $1::boolean THEN COALESCE(n.email_reason, n.reason) ELSE n.reason END AS reason) why
+JOIN projects p ON p.workspace_id = n.workspace_id AND p.id = n.project_id
+LEFT JOIN users a ON a.id = n.actor_id
+LEFT JOIN work_items w ON w.workspace_id = n.workspace_id AND w.id = n.work_item_id
+LEFT JOIN work_item_comments c ON c.workspace_id = n.workspace_id AND c.id = n.comment_id
+LEFT JOIN events first ON why.reason = 'status' AND first.workspace_id = n.workspace_id AND first.id = n.event_id
+LEFT JOIN events last ON why.reason = 'status' AND last.workspace_id = n.workspace_id AND last.id = n.last_event_id
+LEFT JOIN project_statuses s ON s.workspace_id = n.workspace_id AND s.id = (last.changes -> 'status_id' ->> 'new')::uuid
+WHERE n.workspace_id = $2 AND n.user_id = $3 AND p.archived_at IS NULL
+  AND ($4::boolean OR p.id = ANY ($5::uuid[]))
+  AND (n.in_app OR $1::boolean)
+  AND (n.id = ANY ($6::uuid[]) OR cardinality($6::uuid[]) = 0 AND n.done_at IS NULL AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+    AND ($7::text = 'all' OR $7::text = 'unread' AND n.read_at IS NULL
+      OR $7::text = 'mentions' AND n.reason = 'mention' OR $7::text = 'assigned' AND n.reason = 'assignment'))
+  AND (NOT $8::boolean OR (n.shown_at, n.id) < ($9::timestamptz, $10::uuid))
+ORDER BY n.shown_at DESC, n.id DESC
+LIMIT $11::int
+`
+
+type ListNotificationsParams struct {
+	ForEmail    bool
+	WorkspaceID uuid.UUID
+	UserID      uuid.UUID
+	AllProjects bool
+	Projects    []uuid.UUID
+	Only        []uuid.UUID
+	Tab         string
+	HasCursor   bool
+	BeforeTime  time.Time
+	BeforeID    uuid.UUID
+	MaxRows     int32
+}
+
+type ListNotificationsRow struct {
+	ID           uuid.UUID
+	Reason       string
+	RemindsOf    *time.Time
+	InApp        bool
+	ShownAt      time.Time
+	ReadAt       *time.Time
+	DoneAt       *time.Time
+	SnoozedUntil *time.Time
+	ProjectID    uuid.UUID
+	WorkItemID   uuid.UUID
+	ActorID      *uuid.UUID
+	ActorName    string
+	Identifier   string
+	Number       *int32
+	Title        *string
+	Priority     *string
+	DueDate      *time.Time
+	ArchivedAt   *time.Time
+	CommentID    *uuid.UUID
+	Comment      string
+	FirstChanges []byte
+	LastChanges  []byte
+	Completed    bool
+	OldCode      string
+}
+
+// One page of the inbox of one person, the latest first, or only some notifications of theirs,
+// which may be done or snoozed. Those of projects that they do not see are missing, and unless they
+// are for an email, also those that somebody only wants by email. An email has a reason of its own.
+func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]ListNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, listNotifications,
+		arg.ForEmail,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AllProjects,
+		arg.Projects,
+		arg.Only,
+		arg.Tab,
+		arg.HasCursor,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNotificationsRow
+	for rows.Next() {
+		var i ListNotificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Reason,
+			&i.RemindsOf,
+			&i.InApp,
+			&i.ShownAt,
+			&i.ReadAt,
+			&i.DoneAt,
+			&i.SnoozedUntil,
+			&i.ProjectID,
+			&i.WorkItemID,
+			&i.ActorID,
+			&i.ActorName,
+			&i.Identifier,
+			&i.Number,
+			&i.Title,
+			&i.Priority,
+			&i.DueDate,
+			&i.ArchivedAt,
+			&i.CommentID,
+			&i.Comment,
+			&i.FirstChanges,
+			&i.LastChanges,
+			&i.Completed,
+			&i.OldCode,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1864,6 +2595,40 @@ func (q *Queries) ListRolesNow(ctx context.Context, workspaceID uuid.UUID) ([]Li
 	return items, nil
 }
 
+const listStatusCategories = `-- name: ListStatusCategories :many
+SELECT id, category FROM project_statuses WHERE workspace_id = $1 AND project_id = $2
+`
+
+type ListStatusCategoriesParams struct {
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+}
+
+type ListStatusCategoriesRow struct {
+	ID       uuid.UUID
+	Category string
+}
+
+func (q *Queries) ListStatusCategories(ctx context.Context, arg ListStatusCategoriesParams) ([]ListStatusCategoriesRow, error) {
+	rows, err := q.db.Query(ctx, listStatusCategories, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStatusCategoriesRow
+	for rows.Next() {
+		var i ListStatusCategoriesRow
+		if err := rows.Scan(&i.ID, &i.Category); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTeam = `-- name: ListTeam :many
 SELECT u.id AS user_id, u.name, u.title, (p.lead_id IS NOT DISTINCT FROM u.id)::boolean AS leads, (count(*) OVER ())::int AS total
 FROM projects p
@@ -1992,7 +2757,7 @@ func (q *Queries) ListWorkItemRefs(ctx context.Context, arg ListWorkItemRefsPara
 
 const listWorkItems = `-- name: ListWorkItems :many
 WITH sorted AS (
-    SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.created_by, w.version,
+    SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
         w.created_at, w.updated_at, (CASE $1::text
             WHEN 'due_date' THEN COALESCE(w.due_date - DATE '2000-01-01', 2147483647) -- those without one come last
             WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
@@ -2007,16 +2772,21 @@ WITH sorted AS (
       AND ($6::text IS NULL OR w.priority = $6::text)
       AND ($7::uuid IS NULL OR w.assignee_id = $7::uuid)
       AND (NOT $8::boolean OR w.assignee_id IS NULL)
-      AND (cardinality($9::uuid[]) = 0 OR w.status_id = ANY ($9::uuid[]))
-      AND (cardinality($10::text[]) = 0 OR w.priority = ANY ($10::text[]))
-      AND (cardinality($11::uuid[]) = 0 AND NOT $12::boolean
-        OR w.assignee_id = ANY ($11::uuid[]) OR $12::boolean AND w.assignee_id IS NULL)
-      AND (cardinality($13::uuid[]) = 0 OR EXISTS (
-        SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($13::uuid[])))
-      AND ($14::boolean OR s.category <> 'done')
-      AND ($15::text = '' OR strpos(lower(w.title), lower($15::text)) > 0)
+      AND ($9::uuid IS NULL OR w.cycle_id = $9::uuid)
+      AND (NOT $10::boolean OR w.cycle_id IS NULL)
+      AND (cardinality($11::uuid[]) = 0 OR w.status_id = ANY ($11::uuid[]))
+      AND (cardinality($12::text[]) = 0 OR w.priority = ANY ($12::text[]))
+      AND (cardinality($13::uuid[]) = 0 AND NOT $14::boolean
+        OR w.assignee_id = ANY ($13::uuid[]) OR $14::boolean AND w.assignee_id IS NULL)
+      AND (cardinality($15::uuid[]) = 0 AND NOT $16::boolean
+        OR w.cycle_id = ANY ($15::uuid[]) OR $16::boolean AND w.cycle_id IS NULL)
+      AND ($17::uuid[] IS NULL OR w.id = ANY ($17::uuid[]))
+      AND (cardinality($18::uuid[]) = 0 OR EXISTS (
+        SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($18::uuid[])))
+      AND ($19::boolean OR s.category <> 'done')
+      AND ($20::text = '' OR strpos(lower(w.title), lower($20::text)) > 0)
 )
-SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.created_by, w.version,
+SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assignee_text, w.due_date, w.estimate, w.parent_id, w.cycle_id, w.created_by, w.version,
     w.created_at, w.updated_at, w.number_key, w.text_key::text AS text_key,
     COALESCE(a.name, '') AS assignee_name, COALESCE(c.name, '') AS creator_name,
     ARRAY(SELECT l.label_id FROM work_item_labels l
@@ -2028,10 +2798,10 @@ SELECT w.id, w.number, w.title, w.status_id, w.priority, w.assignee_id, w.assign
         WHERE t.workspace_id = $2 AND t.project_id = $3 AND t.parent_id = w.id
         AND t.archived_at IS NULL AND ts.category = 'done')::int AS done_sub_task_count
 FROM sorted w LEFT JOIN users a ON a.id = w.assignee_id LEFT JOIN users c ON c.id = w.created_by
-WHERE NOT $16::boolean
-   OR (w.number_key, w.text_key, w.id) > ($17::bigint, $18::text COLLATE "C", $19::uuid)
+WHERE NOT $21::boolean
+   OR (w.number_key, w.text_key, w.id) > ($22::bigint, $23::text COLLATE "C", $24::uuid)
 ORDER BY w.number_key, w.text_key, w.id
-LIMIT $20::int
+LIMIT $25::int
 `
 
 type ListWorkItemsParams struct {
@@ -2043,10 +2813,15 @@ type ListWorkItemsParams struct {
 	OnlyPriority   *string
 	OnlyAssignee   *uuid.UUID
 	OnlyUnassigned bool
+	OnlyCycle      *uuid.UUID
+	OnlyNoCycle    bool
 	Statuses       []uuid.UUID
 	Priorities     []string
 	Assignees      []uuid.UUID
 	Unassigned     bool
+	Cycles         []uuid.UUID
+	NoCycle        bool
+	OnlyIds        []uuid.UUID
 	Labels         []uuid.UUID
 	Completed      bool
 	Title          string
@@ -2068,6 +2843,7 @@ type ListWorkItemsRow struct {
 	DueDate          *time.Time
 	Estimate         *int32
 	ParentID         *uuid.UUID
+	CycleID          *uuid.UUID
 	CreatedBy        *uuid.UUID
 	Version          int32
 	CreatedAt        time.Time
@@ -2094,10 +2870,15 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 		arg.OnlyPriority,
 		arg.OnlyAssignee,
 		arg.OnlyUnassigned,
+		arg.OnlyCycle,
+		arg.OnlyNoCycle,
 		arg.Statuses,
 		arg.Priorities,
 		arg.Assignees,
 		arg.Unassigned,
+		arg.Cycles,
+		arg.NoCycle,
+		arg.OnlyIds,
 		arg.Labels,
 		arg.Completed,
 		arg.Title,
@@ -2125,6 +2906,7 @@ func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([
 			&i.DueDate,
 			&i.Estimate,
 			&i.ParentID,
+			&i.CycleID,
 			&i.CreatedBy,
 			&i.Version,
 			&i.CreatedAt,
@@ -2272,29 +3054,36 @@ WITH listed AS (
           AND (cardinality($2::text[]) = 0 OR w.priority = ANY ($2::text[]))
           AND (cardinality($3::uuid[]) = 0 AND NOT $4::boolean
             OR COALESCE(w.assignee_id = ANY ($3::uuid[]), false) OR $4::boolean AND w.assignee_id IS NULL)
-          AND (cardinality($5::uuid[]) = 0 OR EXISTS (
-            SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($5::uuid[])))
-          AND ($6::boolean OR s.category <> 'done')
-          AND ($7::text = '' OR strpos(lower(w.title), lower($7::text)) > 0)
+          AND (cardinality($5::uuid[]) = 0 AND NOT $6::boolean
+            OR COALESCE(w.cycle_id = ANY ($5::uuid[]), false) OR $6::boolean AND w.cycle_id IS NULL)
+          AND ($7::uuid[] IS NULL OR w.id = ANY ($7::uuid[]))
+          AND (cardinality($8::uuid[]) = 0 OR EXISTS (
+            SELECT FROM work_item_labels f WHERE f.workspace_id = w.workspace_id AND f.work_item_id = w.id AND f.label_id = ANY ($8::uuid[])))
+          AND ($9::boolean OR s.category <> 'done')
+          AND ($10::text = '' OR strpos(lower(w.title), lower($10::text)) > 0)
         ) AS matches,
-        CASE $8::text WHEN 'status' THEN s.position
+        CASE $11::text WHEN 'status' THEN s.position
             WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
-            WHEN 'assignee' THEN (w.assignee_id IS NULL)::int ELSE 0 END AS group_place,
-        CASE $8::text WHEN 'assignee' THEN COALESCE(u.name, '') WHEN 'status' THEN s.name ELSE '' END AS group_name,
-        CASE $8::text WHEN 'assignee' THEN COALESCE(w.assignee_id::text, 'none') ELSE '' END AS group_key,
-        (CASE $9::text
+            WHEN 'assignee' THEN (w.assignee_id IS NULL)::int
+            WHEN 'cycle' THEN CASE WHEN y.id IS NULL THEN 90000000 WHEN y.completed_at IS NOT NULL THEN 60000000 - (y.starts_on - DATE '2000-01-01')
+                WHEN y.starts_on <= $12::date THEN y.starts_on - DATE '2000-01-01' ELSE 30000000 + (y.starts_on - DATE '2000-01-01') END
+            ELSE 0 END AS group_place,
+        CASE $11::text WHEN 'assignee' THEN COALESCE(u.name, '') WHEN 'status' THEN s.name WHEN 'cycle' THEN COALESCE(y.name, '') ELSE '' END AS group_name,
+        CASE $11::text WHEN 'assignee' THEN COALESCE(w.assignee_id::text, 'none') WHEN 'cycle' THEN COALESCE(w.cycle_id::text, 'none') ELSE '' END AS group_key,
+        (CASE $13::text
             WHEN 'due_date' THEN COALESCE(w.due_date - DATE '2000-01-01', 2147483647)
             WHEN 'priority' THEN array_position(ARRAY['urgent', 'high', 'medium', 'low', 'none'], w.priority)
             WHEN 'created' THEN -extract(epoch FROM w.created_at) * 1000000
             WHEN 'updated' THEN -extract(epoch FROM w.updated_at) * 1000000
             ELSE 0 END)::bigint AS number_key,
-        (CASE WHEN $9::text = 'manual' THEN w.rank ELSE '' END) COLLATE "C" AS text_key
+        (CASE WHEN $13::text = 'manual' THEN w.rank ELSE '' END) COLLATE "C" AS text_key
     FROM work_items w
     JOIN project_statuses s ON s.workspace_id = w.workspace_id AND s.id = w.status_id
     LEFT JOIN users u ON u.id = w.assignee_id
-    WHERE w.workspace_id = $10 AND w.project_id = $11 AND w.archived_at IS NULL
+    LEFT JOIN cycles y ON y.workspace_id = w.workspace_id AND y.id = w.cycle_id
+    WHERE w.workspace_id = $14 AND w.project_id = $15 AND w.archived_at IS NULL
 ), me AS (
-    SELECT id, number, matches, group_place, group_name, group_key, number_key, text_key FROM listed WHERE id = $12::uuid
+    SELECT id, number, matches, group_place, group_name, group_key, number_key, text_key FROM listed WHERE id = $16::uuid
 )
 SELECT m.matches::boolean AS matches,
     (SELECT count(*) FROM listed l WHERE l.matches AND (l.group_place, l.group_name, l.group_key, l.number_key, l.text_key, l.id) <= (m.group_place, m.group_name, m.group_key, m.number_key, m.text_key, m.id))::int AS place,
@@ -2311,10 +3100,14 @@ type PlaceWorkItemParams struct {
 	Priorities  []string
 	Assignees   []uuid.UUID
 	Unassigned  bool
+	Cycles      []uuid.UUID
+	NoCycle     bool
+	OnlyIds     []uuid.UUID
 	Labels      []uuid.UUID
 	Completed   bool
 	Title       string
 	GroupBy     string
+	Today       pgtype.Date
 	Sort        string
 	WorkspaceID uuid.UUID
 	ProjectID   uuid.UUID
@@ -2339,10 +3132,14 @@ func (q *Queries) PlaceWorkItem(ctx context.Context, arg PlaceWorkItemParams) (P
 		arg.Priorities,
 		arg.Assignees,
 		arg.Unassigned,
+		arg.Cycles,
+		arg.NoCycle,
+		arg.OnlyIds,
 		arg.Labels,
 		arg.Completed,
 		arg.Title,
 		arg.GroupBy,
+		arg.Today,
 		arg.Sort,
 		arg.WorkspaceID,
 		arg.ProjectID,

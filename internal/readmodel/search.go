@@ -162,9 +162,9 @@ func (s *Service) searchWorkItems(ctx context.Context, actor authz.Actor, in *se
 				}
 				switch row.FoundIn {
 				case "description":
-					item.Excerpt = excerpt(row.Description, terms)
+					item.Excerpt = excerptAround(row.Description, terms)
 				case "comment":
-					item.Excerpt = excerpt(names.Replace(row.Comment), terms)
+					item.Excerpt = excerptAround(names.Replace(row.Comment), terms)
 				}
 				body.Items = append(body.Items, item)
 			}
@@ -272,8 +272,8 @@ const (
 	excerptLength = 120
 )
 
-// excerpt returns the part of a text with the most of the terms.
-func excerpt(text string, terms []string) *excerptBody {
+// excerptAround returns the part of a text with the most of the terms.
+func excerptAround(text string, terms []string) *excerptBody {
 	text = strings.Join(strings.Fields(text), " ")
 	spans := findTerms(text, terms)
 	best, most := 0, 0

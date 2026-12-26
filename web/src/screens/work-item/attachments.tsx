@@ -6,6 +6,7 @@ import { useAttachments, workItemKey } from "../../api/queries";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { Icon } from "../../components/icon";
+import { useDemo } from "../../demo";
 import { fileSize } from "../../file-size";
 import { AttachedFile, FileInput, UploadRow, useDrop, useNoStrayDrops, usePagePaste } from "./files";
 import { useUnsaved } from "./unsaved";
@@ -14,11 +15,12 @@ import { useUploads } from "./uploads";
 /** The files of a work item, and the place to add more. */
 export function Attachments({ slug, id, readOnly }: { slug: string; id: string; readOnly: boolean }) {
   const queryClient = useQueryClient();
+  const canAdd = !useDemo() && !readOnly;
   const { items, error, isComplete } = useAttachments(slug, id);
   const uploads = useUploads({ slug, item: id, onDone: () => loadAgain(queryClient, workItemKey(slug, id)) });
   useUnsaved(uploads.isSending, "files");
-  const { over, handlers } = useDrop(uploads, !readOnly);
-  usePagePaste(uploads, !readOnly);
+  const { over, handlers } = useDrop(uploads, canAdd);
+  usePagePaste(uploads, canAdd);
   useNoStrayDrops();
   const input = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -26,7 +28,7 @@ export function Attachments({ slug, id, readOnly }: { slug: string; id: string; 
   const known = new Set(items.map((file) => file.id));
   const pending = uploads.uploads.filter(({ attachment }) => !attachment || !known.has(attachment.id));
 
-  if (readOnly && isComplete && items.length === 0 && pending.length === 0) return null;
+  if (!canAdd && isComplete && items.length === 0 && pending.length === 0) return null;
   return (
     <section aria-labelledby="attachments" className="flex flex-col gap-3" {...handlers}>
       <div className="flex items-center gap-2.5">
@@ -65,7 +67,7 @@ export function Attachments({ slug, id, readOnly }: { slug: string; id: string; 
           ))}
         </ul>
         <output className="sr-only">{uploads.arrived}</output>
-        {!readOnly && (
+        {canAdd && (
           <>
             <FileInput input={input} onChoose={uploads.add} />
             <button

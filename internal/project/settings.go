@@ -236,13 +236,18 @@ func (s *Service) update(ctx context.Context, actor authz.Actor, ref string, in 
 	return p, err
 }
 
-// unassignOutsiders takes the work items of a project that became private away from everyone
+// unassignOutsiders takes the work items and cycles of a project that became private away from everyone
 // who does not see it anymore.
 func (s *Service) unassignOutsiders(ctx context.Context, c change, p store.Project) error {
 	people, err := s.items.Assignees(ctx, c.tx, p.WorkspaceID, p.ID)
 	if err != nil {
 		return err
 	}
+	leads, err := s.cycles.CycleLeads(ctx, c.tx, p.WorkspaceID, p.ID)
+	if err != nil {
+		return err
+	}
+	people = append(people, leads...)
 	roles, err := s.members.HoldRoles(ctx, c.tx, p.WorkspaceID, people...)
 	if err != nil {
 		return err

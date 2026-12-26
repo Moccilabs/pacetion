@@ -24,7 +24,7 @@ func TestExcerpt(t *testing.T) {
 		"the longest term wins":       {"empty", "e empty emp", "[empty]"},
 		"no HTML":                     {"<b>bold</b> &amp;", "b bold", "<[b]>[bold]</[b]> &amp;"},
 	} {
-		got := excerpt(tc.text, searchTerms(tc.search))
+		got := excerptAround(tc.text, searchTerms(tc.search))
 		units := utf16.Encode([]rune(got.Text))
 		var marked strings.Builder
 		at := 0

@@ -10,10 +10,11 @@ export const roles: Record<Role, { name: string; phrase: string }> = {
   guest: { name: "Guest", phrase: "a Guest" },
 };
 
-type Permission =
+export type Permission =
   | "workspace.manage"
   | "workspace.delete"
   | "workspace.export"
+  | "audit_log.view"
   | "project.create"
   | "project.manage"
   | "label.manage"
@@ -26,6 +27,9 @@ export const can = (workspace: Workspace, permission: Permission) => workspace.p
 
 /** The same for one project: owners, admins and its lead may change it. */
 export const canManageProject = (project: Project) => project.permissions.includes("project.manage");
+
+/** Everyone who sees a project may plan its cycles, except guests. */
+export const canPlanCycles = (project: Project) => project.permissions.includes("cycle.manage");
 
 /** The roles the signed-in user may give, change and take away. */
 export function manageableRoles(workspace: Workspace): Role[] {

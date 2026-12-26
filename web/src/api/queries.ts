@@ -1,7 +1,7 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Role } from "../roles";
-import { api, ApiError, type Label } from "./client";
+import { api, ApiError, type Cycle, type Label } from "./client";
 import type { operations } from "./schema";
 
 export const instanceQuery = queryOptions({
@@ -20,6 +20,12 @@ export const meQuery = queryOptions({
       throw error;
     }
   },
+});
+
+/** The demo of the visitor, on an installation in demo mode. */
+export const demoQuery = queryOptions({
+  queryKey: ["demo"],
+  queryFn: async ({ signal }) => (await api.GET("/api/v1/demo", { signal })).data!,
 });
 
 /** The workspace to open after signing in: the one the user joined first. */
@@ -163,6 +169,21 @@ export const resetLinkQuery = (token: string) =>
     },
   });
 
+/** What a link to stop emails is about. Null when it does not work. */
+export const unsubscribeQuery = (token: string) =>
+  queryOptions({
+    queryKey: ["unsubscribe", token],
+    queryFn: async ({ signal }) => {
+      try {
+        return (await api.POST("/api/v1/unsubscribe/lookup", { body: { token }, signal })).data!;
+      } catch (error) {
+        // 422: longer than any token.
+        if (error instanceof ApiError && (error.status === 400 || error.status === 422)) return null;
+        throw error;
+      }
+    },
+  });
+
 /** Whether this installation sends invites by email. Without it, people pass the links on. */
 export function useSendsEmail(): boolean {
   return useQuery({ ...instanceQuery, staleTime: 60_000 }).data?.features.includes("email") ?? false;
@@ -202,6 +223,35 @@ export const overviewQuery = (slug: string, project: string) =>
     },
   });
 
+/** Everything about the cycles of a workspace, or of one project. */
+export const cyclesKey = (slug: string, ...project: [] | [string]) => ["workspaces", "cycles", slug, ...project];
+
+export type CycleFilter = { state?: Cycle["state"] | undefined; search?: string; limit?: number };
+
+/** The active cycles, then the upcoming ones from the next on, then the completed ones from the last on. */
+export const cyclesQuery = (slug: string, project: string, { state, search = "", limit = 50 }: CycleFilter = {}) =>
+  infiniteQueryOptions({
+    queryKey: [...cyclesKey(slug, project), "list", { state, search, limit }],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit, ...(state && { state }), ...(search && { search }), ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/cycles", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All cycles of a project, for choosing some of them. */
+export const useAllCycles = (slug: string, project: string, enabled = true) =>
+  useAllPages(useInfiniteQuery({ ...cyclesQuery(slug, project, { limit: 100 }), enabled }));
+
+/** Everything that the page says about one cycle, from one moment. */
+export const cycleProgressQuery = (slug: string, project: string, cycle: string) =>
+  queryOptions({
+    queryKey: [...cyclesKey(slug, project), "progress", cycle],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress", { params: { path: { slug, project, cycle } }, signal })).data!,
+  });
+
 export type ArchiveTab = "all" | "projects" | "work-items";
 
 export const archiveKey = (slug: string) => ["workspaces", "archive", slug];
@@ -216,6 +266,52 @@ export const archiveQuery = (slug: string, tab: ArchiveTab) =>
     },
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor,
+  });
+
+export type InboxTab = "all" | "mentions" | "assigned" | "unread";
+
+/** Everything about the inbox of the user, and what they follow. */
+export const inboxKey = (slug: string, ...part: string[]) => ["workspaces", "inbox", slug, ...part];
+
+/** What is neither done nor snoozed, the latest first. */
+export const inboxQuery = (slug: string, tab: InboxTab) =>
+  infiniteQueryOptions({
+    queryKey: inboxKey(slug, "list", tab),
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { tab, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/inbox", { params: { path: { slug }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** How many there are in each tab. Every page shows the unread ones, and signals keep them right. */
+export const inboxCountsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "counts"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/inbox/counts", { params: { path: { slug } }, signal })).data!,
+    staleTime: 60_000,
+  });
+
+/** One notification, also when it is done or snoozed. */
+export const notificationQuery = (slug: string, id: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "one", id),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/inbox/{notification}", { params: { path: { slug, notification: id } }, signal })).data!,
+  });
+
+/** Whether the user follows a work item. */
+export const subscriptionQuery = (slug: string, item: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "subscription", item),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/work-items/{item}/subscription", { params: { path: { slug, item } }, signal })).data!,
+  });
+
+/** What the user hears about, and where. */
+export const notificationSettingsQuery = (slug: string) =>
+  queryOptions({
+    queryKey: inboxKey(slug, "settings"),
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/notification-settings", { params: { path: { slug } }, signal })).data!,
   });
 
 /** The projects that the user may import into. */
