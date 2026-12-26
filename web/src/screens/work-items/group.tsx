@@ -182,9 +182,9 @@ export function useNear(ref: RefObject<HTMLElement | null>, wanted: boolean): bo
   return near;
 }
 
-/** What scrolls the element: a column of the board, or the page. */
+/** What scrolls the element: a column of the board, a table with its own bars, or the page. */
 const scrollerOf = (element: HTMLElement, isWide: boolean): HTMLElement | null =>
-  (isWide && element.closest<HTMLElement>("[data-scrolls]")) || element.closest("main");
+  element.closest<HTMLElement>("[data-scrolls=always]") || (isWide && element.closest<HTMLElement>("[data-scrolls]")) || element.closest("main");
 
 /** Grey bars in place of rows that are on their way. */
 export function SkeletonRows({ count, columns }: { count: number; columns: number }) {

@@ -32,6 +32,10 @@ export type StoredDocument = components["schemas"]["DocumentBody"];
 export type WorkItemGroup = components["schemas"]["WorkItemGroupBody"];
 export type NewWorkItem = components["schemas"]["NewWorkItemBody"];
 export type Priority = WorkItem["priority"];
+/** A saved view of the work items of a project. */
+export type SavedView = components["schemas"]["ListedViewBody"];
+export type ViewSettings = components["schemas"]["ViewSettings"];
+export type MissingFilter = components["schemas"]["MissingFilterBody"];
 export type Cycle = components["schemas"]["ListedCycleBody"];
 export type CycleProgress = components["schemas"]["CycleProgressBody"];
 export type Burndown = components["schemas"]["BurndownBody"];

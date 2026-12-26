@@ -10,4 +10,9 @@ func RegisterExport(r *export.Registry) {
 		// The column is empty once whoever led a completed cycle has left.
 		Values: map[string]string{"lead_id": "CASE WHEN completed_at IS NULL THEN lead_id ELSE (result #>> '{lead,id}')::uuid END"},
 	})
+	r.Add(export.Table{
+		Name: "views", About: "The saved views of all projects. settings has their filters, columns and order, with IDs of statuses, labels, people and cycles. They hold no results. The ones with an owner_id are personal views of whoever asked for the export.",
+		Columns: "id project_id name owner_id settings created_by updated_by version created_at updated_at",
+		Private: &export.Private{Owner: "owner_id", About: "personal views of other people"},
+	})
 }

@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { api, type Cycle } from "../../api/client";
 import { Button } from "../../components/button";
 import { Alert } from "../../components/feedback";
 import { SelectField, TextField } from "../../components/field";
 import { Modal, ModalActions } from "../../components/modal";
+import { Option } from "../../components/option";
 import { useToast } from "../../components/toast";
 import { useFieldErrors } from "../../form";
 import { count } from "../../time";
@@ -109,7 +110,7 @@ export function CompleteCycleModal({ place, cycle: listed, cycles, error, today,
     },
   });
   const option = (value: Goal, title: string, description: string, more?: ReactNode) => (
-    <Option checked={goal === value} onChoose={() => setGoal(value)} title={title} description={description}>
+    <Option name="leftovers" checked={goal === value} onChoose={() => setGoal(value)} title={title} description={description}>
       {more}
     </Option>
   );
@@ -175,29 +176,4 @@ function described({ total, completed: { count: done } }: Cycle, rest: number): 
   if (rest === 0) return `${total === 1 ? "Its work item is" : `All ${total} work items are`} done. Its numbers stay as they are now.`;
   if (total === 1) return "Its work item is not done. Choose where it goes.";
   return `${done} of ${count(total, "work item")} ${done === 1 ? "is" : "are"} done. Choose where the ${done > 0 ? "other " : ""}${rest === 1 ? "one goes" : `${rest} go`}.`;
-}
-
-type OptionProps = { checked: boolean; onChoose: () => void; title: string; description: string; /** More to decide, once it is chosen. */ children: ReactNode };
-
-function Option({ checked, onChoose, title, description, children }: OptionProps) {
-  const id = useId();
-  return (
-    <div className={`rounded-md border ${checked ? "border-foreground" : "border-border"}`}>
-      <label htmlFor={id} className="flex cursor-pointer items-center gap-3 px-3.5 py-[13px]">
-        <input
-          id={id}
-          type="radio"
-          name="leftovers"
-          checked={checked}
-          onChange={onChoose}
-          className="size-4 shrink-0 cursor-pointer appearance-none rounded-full border border-input bg-background outline-none checked:border-foreground checked:bg-foreground checked:shadow-[inset_0_0_0_3px_var(--background)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        />
-        <span className="flex min-w-0 flex-col gap-0.5 text-[14px] leading-[normal] font-medium break-words">
-          {title}
-          <span className="text-[13px] font-normal text-muted-foreground">{description}</span>
-        </span>
-      </label>
-      {checked && children && <div className="flex flex-col gap-4 px-3.5 pb-3.5">{children}</div>}
-    </div>
-  );
 }

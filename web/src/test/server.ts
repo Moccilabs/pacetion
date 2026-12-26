@@ -4,6 +4,7 @@ import { answerInbox, changed, settings } from "./inbox";
 import type { FakeCycle } from "./cycles";
 import { answerProjects, type FakeProject } from "./projects";
 import type { Page } from "./work-item-page";
+import type { FakeView } from "./views";
 import type { FakeWorkItem } from "./work-items";
 
 export type Answer = { status?: number; body?: unknown };
@@ -78,7 +79,7 @@ export const problem = (status: number, code: string, detail = "", extra = {}): 
 const respond = ({ status = 200, body }: Answer) => new Response(body === undefined ? null : JSON.stringify(body), { status });
 
 /** An in-memory Pacetion. `pictures` are those of other people, by their ID. Tests replace single operations with `on`. */
-export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; pages?: Record<string, Page>; inbox?: Notification[]; pictures?: Record<string, string> } = {}) {
+export function fakeServer(initial: { user?: User | null; workspaces?: Workspace[]; setupRequired?: boolean; sendsEmail?: boolean; members?: Member[]; invites?: Invite[]; sessions?: Session[]; projects?: FakeProject[]; labels?: Label[]; workItems?: FakeWorkItem[]; cycles?: FakeCycle[]; views?: FakeView[]; pages?: Record<string, Page>; inbox?: Notification[]; pictures?: Record<string, string> } = {}) {
   const state = {
     user: initial.user ?? null,
     workspaces: (initial.workspaces ?? []).map((workspace) => ({ ...workspace })),
@@ -91,6 +92,7 @@ export function fakeServer(initial: { user?: User | null; workspaces?: Workspace
     labels: initial.labels ?? [],
     workItems: initial.workItems ?? [],
     cycles: initial.cycles ?? [],
+    views: initial.views ?? [],
     pages: initial.pages ?? {},
     inbox: initial.inbox ?? [],
     following: {} as Record<string, boolean>,

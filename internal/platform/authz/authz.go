@@ -41,6 +41,10 @@ const (
 	WorkItemArchive Permission = "work_item.archive"
 	// CycleManage allows planning the cycles of a project. Putting work items into them only needs WorkItemEdit.
 	CycleManage Permission = "cycle.manage"
+	// ViewShare allows sharing a saved view with everyone who sees the project. A personal view needs only ProjectView.
+	ViewShare Permission = "view.share"
+	// ViewManage allows changing and deleting saved views that are shared.
+	ViewManage Permission = "view.manage"
 	// CommentCreate allows adding comments to work items.
 	CommentCreate Permission = "comment.create"
 	// CommentEdit allows changing and deleting comments. No role has it: it is for whoever wrote them.
@@ -76,9 +80,9 @@ func Roles() []Role { return []Role{Owner, Admin, Member, Guest} }
 // listed here is denied.
 var workspaceGrants = map[Role][]Permission{
 	Owner: {WorkspaceView, WorkspaceManage, WorkspaceDelete, WorkspaceExport, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, ViewShare, ViewManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage, OwnerManage},
 	Admin: {WorkspaceView, WorkspaceManage, AuditLogView, ProjectView, ProjectViewOpen, ProjectCreate, ProjectLead, ProjectManage,
-		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
+		WorkItemCreate, WorkItemEdit, WorkItemArchive, CycleManage, ViewShare, ViewManage, CommentCreate, AttachmentCreate, AttachmentDelete, LabelManage, MemberView, MemberManage},
 	Member: {WorkspaceView, ProjectViewOpen, ProjectCreate, ProjectLead, MemberView},
 	Guest:  {WorkspaceView},
 }
@@ -87,11 +91,11 @@ var (
 	// projectGrants hold for everyone in the projects that they may see.
 	projectGrants = []Permission{ProjectView, WorkItemCreate, WorkItemEdit, CommentCreate, AttachmentCreate}
 	// memberGrants also hold for everyone but guests there.
-	memberGrants = []Permission{CycleManage}
+	memberGrants = []Permission{CycleManage, ViewShare}
 	// leadGrants also hold for the lead of a project.
-	leadGrants = []Permission{ProjectManage, WorkItemArchive, AttachmentDelete}
+	leadGrants = []Permission{ProjectManage, WorkItemArchive, AttachmentDelete, ViewManage}
 	// creatorGrants also hold for whoever created something, as long as they see its project.
-	creatorGrants = []Permission{WorkItemArchive, CommentEdit, AttachmentDelete}
+	creatorGrants = []Permission{WorkItemArchive, CommentEdit, AttachmentDelete, ViewManage}
 )
 
 // Grants returns the permissions that a role has in the whole workspace. Clients use
@@ -140,16 +144,21 @@ type Actor struct {
 
 // Resource is what the actor wants to touch. ProjectID is empty for resources
 // that belong to the workspace itself. CreatorID is only set for things whose creator may
-// do more with them than others.
+// do more with them than others. OwnerID is only set for what is personal: whatever their role,
+// nobody else may do anything with it, or learn that it exists.
 type Resource struct {
 	WorkspaceID uuid.UUID
 	ProjectID   uuid.UUID
 	CreatorID   uuid.UUID
+	OwnerID     uuid.UUID
 }
 
 // Can reports whether the actor may use the permission on one resource.
 func Can(actor Actor, permission Permission, resource Resource) bool {
 	if resource.WorkspaceID == uuid.Nil || resource.WorkspaceID != actor.WorkspaceID {
+		return false
+	}
+	if resource.OwnerID != uuid.Nil && resource.OwnerID != actor.UserID {
 		return false
 	}
 	if slices.Contains(workspaceGrants[actor.Role], permission) {

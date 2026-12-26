@@ -85,7 +85,7 @@ func (q *Queries) AddRows(ctx context.Context, arg AddRowsParams) error {
 }
 
 const beginExport = `-- name: BeginExport :one
-UPDATE exports SET attempts = attempts + 1 WHERE workspace_id = $1 AND id = $2 AND state = 'running' RETURNING attempts
+UPDATE exports SET attempts = attempts + 1 WHERE workspace_id = $1 AND id = $2 AND state = 'running' RETURNING attempts, requested_by
 `
 
 type BeginExportParams struct {
@@ -93,11 +93,16 @@ type BeginExportParams struct {
 	ID          uuid.UUID
 }
 
-func (q *Queries) BeginExport(ctx context.Context, arg BeginExportParams) (int32, error) {
+type BeginExportRow struct {
+	Attempts    int32
+	RequestedBy *uuid.UUID
+}
+
+func (q *Queries) BeginExport(ctx context.Context, arg BeginExportParams) (BeginExportRow, error) {
 	row := q.db.QueryRow(ctx, beginExport, arg.WorkspaceID, arg.ID)
-	var attempts int32
-	err := row.Scan(&attempts)
-	return attempts, err
+	var i BeginExportRow
+	err := row.Scan(&i.Attempts, &i.RequestedBy)
+	return i, err
 }
 
 const completeExport = `-- name: CompleteExport :one

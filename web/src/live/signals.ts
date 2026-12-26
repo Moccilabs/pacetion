@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query";
-import { archiveKey, cyclesKey, inboxKey, overviewKey, workItemKey, workItemsKey } from "../api/queries";
+import { archiveKey, cyclesKey, inboxKey, overviewKey, viewsKey, workItemKey, workItemsKey } from "../api/queries";
 import type { components } from "../api/schema";
 
 /** Says that something changed, with names and IDs but without content (AD-5). */
@@ -34,6 +34,8 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       // Work items say which one they belong to, also in their history, and lose one that is deleted.
       // The inbox says what became of one that it reminds of.
       return { queries: [cyclesKey(slug, project), workItemsKey(slug, project), workItemKey(slug), inboxKey(slug)] };
+    case "view":
+      return { queries: [viewsKey(slug, project)] };
     case "attachment":
       return { queries: [workItemKey(slug)] };
     case "document":
@@ -42,9 +44,10 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
       return { queries: [about("project", project), overviewKey(slug, project), workItemsKey(slug, project), workItemKey(slug), about("projects"), cyclesKey(slug, project)] };
     case "project":
       // Codes of work items start with the identifier of the project.
-      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug), cyclesKey(slug, project), inboxKey(slug)], route: true };
+      return { queries: [about("projects"), about("project"), overviewKey(slug), archiveKey(slug), workItemsKey(slug, project), workItemKey(slug), cyclesKey(slug, project), viewsKey(slug, project), inboxKey(slug)], route: true };
     case "project_member":
-      return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), cyclesKey(slug, project), inboxKey(slug)] };
+      // A filter by someone who has left finds nobody, and only their role lets some people change a view.
+      return { queries: [about("projects"), about("project", project), overviewKey(slug, project), archiveKey(slug), cyclesKey(slug, project), viewsKey(slug, project), workItemsKey(slug, project), inboxKey(slug)] };
     case "label":
       return { queries: [about("labels"), ...(type === "label.deleted" ? [workItemsKey(slug), workItemKey(slug)] : [])] };
     case "import":
@@ -52,14 +55,14 @@ export function outdatedBy({ type, project_id: project = "" }: Signal, slug: str
     case "export":
       return { queries: [about("exports")] };
     case "member":
-      return { queries: [about("members"), about("project"), about("pictures"), overviewKey(slug), archiveKey(slug), cyclesKey(slug), inboxKey(slug)] };
+      return { queries: [about("members"), about("project"), about("pictures"), overviewKey(slug), archiveKey(slug), cyclesKey(slug), viewsKey(slug), workItemsKey(slug), inboxKey(slug)] };
     case "invite":
       return { queries: [about("invites")] };
     case "join_link":
       return { queries: [about("join-link")] };
     case "workspace":
-      // Its timezone decides which day it is for a cycle.
-      return { queries: [cyclesKey(slug)], route: true };
+      // Its timezone decides which day it is for a cycle, and what is due this week.
+      return { queries: [cyclesKey(slug), workItemsKey(slug)], route: true };
     default:
       return { queries: [] };
   }

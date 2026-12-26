@@ -18,11 +18,11 @@ import { InviteButton } from "../members/invite-button";
 import { useAccessCheck } from "../members/table-parts";
 import { useArchive, useItemChange, useRestore } from "../work-items/changes";
 import { useRemember } from "../search/recent";
-import { filtersOf, type ListSearch, priorities, viewOf } from "../work-items/view";
+import { filtersOf, priorities, viewOf } from "../work-items/view";
 import { Activity } from "./activity";
 import { Attachments } from "./attachments";
 import { Description } from "./description";
-import { ItemLink, useListState } from "./item-link";
+import { ItemLink, useOrigin } from "./item-link";
 import { ItemSearch } from "./item-search";
 import { Properties } from "./properties";
 import { SubTasks } from "./sub-tasks";
@@ -36,7 +36,7 @@ export function WorkItemScreen({ user, workspace, project, code }: ScreenProps) 
   const { slug } = workspace;
   const { data: details, error } = useQuery(workItemDetailsQuery(slug, code));
   useAccessCheck(error);
-  const list = useListState();
+  const origin = useOrigin();
   useRemember(user.id, workspace.id, details?.work_item.id);
   // The route has loaded it.
   if (!details) return null;
@@ -60,7 +60,7 @@ export function WorkItemScreen({ user, workspace, project, code }: ScreenProps) 
       <title>{`${item.code} ${item.title} · Pacetion`}</title>
       <UnsavedGuard>
         {/* It stays while people go from one to the next, and so does the focus on its buttons. */}
-        <TopBar slug={slug} project={project} details={details} list={list} />
+        <TopBar slug={slug} project={project} details={details} origin={origin} />
         <Content key={item.id} user={user} slug={slug} details={details} />
       </UnsavedGuard>
     </AppShell>
@@ -69,22 +69,34 @@ export function WorkItemScreen({ user, workspace, project, code }: ScreenProps) 
 
 const barButton = "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent";
 
-type TopBarProps = { slug: string; project: Project; details: WorkItemDetails; list: ListSearch | undefined };
+type TopBarProps = { slug: string; project: Project; details: WorkItemDetails; origin: ReturnType<typeof useOrigin> };
 
-function TopBar({ slug, project, details, list }: TopBarProps) {
+function TopBar({ slug, project, details, origin }: TopBarProps) {
   const item = details.work_item;
+  const { list, view } = origin;
+  const back = "flex min-w-0 items-center gap-1.5 rounded-md text-[14px] text-muted-foreground hover:text-foreground";
+  const arrow = (
+    <span className={barButton}>
+      <Icon icon={ArrowLeft01Icon} />
+    </span>
+  );
   return (
     <div className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-background pr-4 pl-3">
-      <Link to="/$slug/projects/$project/work-items" params={{ slug, project: project.identifier }} search={list ?? {}} className="flex min-w-0 items-center gap-1.5 rounded-md text-[14px] text-muted-foreground hover:text-foreground">
-        <span className={barButton}>
-          <Icon icon={ArrowLeft01Icon} />
-        </span>
-        <span className="truncate">Work items</span>
-      </Link>
+      {view ? (
+        <Link to="/$slug/projects/$project/views/$view" params={{ slug, project: project.identifier, view: view.id }} search={view.search} className={back}>
+          {arrow}
+          <span className="truncate">Views</span>
+        </Link>
+      ) : (
+        <Link to="/$slug/projects/$project/work-items" params={{ slug, project: project.identifier }} search={list ?? {}} className={back}>
+          {arrow}
+          <span className="truncate">Work items</span>
+        </Link>
+      )}
       <span className="text-[14px] text-muted-foreground">/</span>
       <span className="shrink-0 font-mono text-[13px] font-medium">{item.code}</span>
       <div className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0.5">
-        {list && !details.archived_at && <Pager slug={slug} id={item.id} list={list} />}
+        {(list || view) && !details.archived_at && <Pager slug={slug} id={item.id} origin={origin} />}
         <CopyLinkIcon text={`${window.location.origin}/${slug}/work-items/${item.code}`} icon={Link01Icon} />
         {!details.archived_at && <SubscribeButton key={item.id} slug={slug} item={item.id} />}
         {!details.archived_at && <ItemActions slug={slug} project={project.id} item={item} />}
@@ -94,14 +106,12 @@ function TopBar({ slug, project, details, list }: TopBarProps) {
 }
 
 /** Leads to the work items before and after this one in the list that it was opened from. */
-function Pager({ slug, id, list }: { slug: string; id: string; list: ListSearch }) {
-  const view = viewOf(list);
-  const order = view.layout === "board" ? { group_by: "status" as const, sort: "manual" as const } : { group_by: view.group, sort: view.sort };
+function Pager({ slug, id, origin }: { slug: string; id: string; origin: ReturnType<typeof useOrigin> }) {
   // The buttons of the one before stay for a moment, and keep the focus.
-  const { data } = useQuery({ ...neighborsQuery(slug, id, { ...filtersOf(view), ...order }), placeholderData: keepPreviousData });
+  const { data } = useQuery({ ...neighborsQuery(slug, id, orderOf(origin)), placeholderData: keepPreviousData });
   const step = (name: string, icon: ReactNode, code: string | undefined) =>
     code ? (
-      <ItemLink slug={slug} code={code} list={list} className={barButton}>
+      <ItemLink slug={slug} code={code} {...origin} className={barButton}>
         <span className="sr-only">{`${name}: ${code}`}</span>
         {icon}
       </ItemLink>
@@ -119,6 +129,16 @@ function Pager({ slug, id, list }: { slug: string; id: string; list: ListSearch 
       <span className="mx-1 h-5 w-px bg-border" />
     </>
   );
+}
+
+/** The filters and the order of the list, the board or the view, for the server. */
+function orderOf({ list, view: opened }: ReturnType<typeof useOrigin>) {
+  if (opened) {
+    const { sheet } = opened;
+    return { ...filtersOf(sheet), group_by: sheet.group, sort: sheet.sort, order: sheet.order };
+  }
+  const view = viewOf(list ?? {});
+  return { ...filtersOf(view), ...(view.layout === "board" ? { group_by: "status" as const, sort: "manual" as const } : { group_by: view.group, sort: view.sort }) };
 }
 
 function ItemActions({ slug, project, item }: { slug: string; project: string; item: WorkItem }) {

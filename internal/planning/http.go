@@ -143,6 +143,7 @@ type completedCycleOutput struct {
 
 // Register adds the operations. members is a group from workspace.Service.MemberGroup.
 func (s *Service) Register(members huma.API) {
+	s.registerViews(members)
 	tags := []string{"Cycles"}
 	const overlap = "Days that another cycle of the project has already get 409 with the code `cycle_overlap`."
 	huma.Register(members, huma.Operation{

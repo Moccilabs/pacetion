@@ -1,4 +1,4 @@
-import { Add01Icon, Archive01Icon, CubeIcon, Folder01Icon, Home01Icon, CommandIcon, InboxIcon, RefreshIcon, Search01Icon, Settings01Icon, Tag01Icon, UserMultipleIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Archive01Icon, CubeIcon, Folder01Icon, Home01Icon, CommandIcon, InboxIcon, RefreshIcon, Search01Icon, Settings01Icon, Tag01Icon, UserMultipleIcon, ViewIcon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, linkOptions, type LinkProps } from "@tanstack/react-router";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -328,7 +328,8 @@ function useActions(workspace: Workspace, current: Project | undefined, search: 
   }
   if (current) {
     const cycles = linkOptions({ to: "/$slug/projects/$project/cycles", params: { slug, project: current.identifier } });
-    actions.push(go("Cycles", RefreshIcon, cycles, { always: true, usual: true }));
+    const views = linkOptions({ to: "/$slug/projects/$project/views", params: { slug, project: current.identifier } });
+    actions.push(go("Cycles", RefreshIcon, cycles, { always: true, usual: true }), go("Views", ViewIcon, views, { always: true, usual: true }));
   }
   actions.push(
     go("Home", Home01Icon, linkOptions({ to: "/$slug", params: { slug } }), { always: true }),

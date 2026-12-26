@@ -27,3 +27,17 @@ type Cycle struct {
 	CompletedBy *uuid.UUID
 	Result      []byte
 }
+
+type View struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	ProjectID   uuid.UUID
+	Name        string
+	OwnerID     *uuid.UUID
+	Settings    []byte
+	CreatedBy   *uuid.UUID
+	UpdatedBy   *uuid.UUID
+	Version     int32
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}

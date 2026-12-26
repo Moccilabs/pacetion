@@ -16,6 +16,9 @@ export type Order = keyof typeof orders;
 /** Stands for work items without an assignee, for the server too. */
 export const nobody = "none";
 
+/** Stands for whoever looks, for the server too. */
+export const me = "me";
+
 /** Stand for work items without a cycle, and in one that is active, for the server too. */
 export const noCycle = "none";
 export const activeCycle = "active";
@@ -23,18 +26,28 @@ export const activeCycle = "active";
 /** The scope of the work items that came into a cycle after its first day. Any other scope is the earlier cycle that they come from. */
 export const addedLater = "added";
 
-const filterNames = ["status", "priority", "assignee", "label", "cycle"] as const;
+/** What the due date can be, for the server too. The workspace decides when a week starts. */
+export const dueDates = { overdue: "Overdue", this_week: "This week", none: "No due date" };
+
+export const filterNames = ["status", "priority", "assignee", "label", "cycle", "due"] as const;
 export type FilterName = (typeof filterNames)[number];
 
+/** Which work items there are. A list, a board and a saved view have the same filters, but only a view filters by due date. */
+export type Filters = { title: string; completed: boolean; scope: string } & Record<FilterName, string[]>;
+
 /** What the page shows, as it stands in the URL. Everything that is missing is as usual. */
-export type ListSearch = { layout?: Layout; group?: Grouping; sort?: Order; title?: string; completed?: false; /** Only together with one cycle. */ scope?: string } & Partial<Record<FilterName, string>>;
+export type ListSearch = { layout?: Layout; group?: Grouping; sort?: Order } & Omit<FilterSearch, "due">;
+export type FilterSearch = { title?: string; completed?: false; /** Only together with one cycle. */ scope?: string } & Partial<Record<FilterName, string>>;
 
 /** The same with all values, for the page. A board always has statuses as columns, in the order that people choose. */
-export type View = { layout: Layout; group: Grouping; sort: Order; title: string; completed: boolean; scope: string } & Record<FilterName, string[]>;
+export type View = { layout: Layout; group: Grouping; sort: Order } & Filters;
 
 export const maxTitle = 255;
 
-const isKey = <T extends object>(object: T, key: unknown): key is keyof T => typeof key === "string" && Object.hasOwn(object, key);
+/** The most points that a work item can have. */
+export const maxEstimate = 100;
+
+export const isKey = <T extends object>(object: T, key: unknown): key is keyof T => typeof key === "string" && Object.hasOwn(object, key);
 
 const isId = /^[\w-]{1,64}$/;
 
@@ -47,9 +60,16 @@ export function parseSearch(search: Record<string, unknown>): ListSearch {
   if (isKey(layouts, search.layout) && search.layout !== "list") parsed.layout = search.layout;
   if (isKey(groupings, search.group) && search.group !== "status") parsed.group = search.group;
   if (isKey(orders, search.sort) && search.sort !== "due_date") parsed.sort = search.sort;
+  const { due: _, ...filters } = parseFilters(search);
+  return { ...parsed, ...filters };
+}
+
+/** The part of the URL that says which work items there are. */
+export function parseFilters(search: Record<string, unknown>): FilterSearch {
+  const parsed: FilterSearch = {};
   for (const name of filterNames) {
     const values = typeof search[name] === "string" ? search[name].split(",") : [];
-    const known = values.filter((value) => (name === "priority" ? isKey(priorities, value) : isId.test(value)));
+    const known = values.filter((value) => (name === "priority" ? isKey(priorities, value) : name === "due" ? isKey(dueDates, value) : isId.test(value)));
     if (known.length > 0) parsed[name] = [...new Set(known)].join(",");
   }
   if (hasScope(parsed.cycle) && typeof search.scope === "string" && isId.test(search.scope)) parsed.scope = search.scope;
@@ -64,6 +84,10 @@ export const viewOf = (search: ListSearch): View => ({
   layout: search.layout ?? "list",
   group: search.group ?? "status",
   sort: search.sort ?? "due_date",
+  ...readFilters(search),
+});
+
+export const readFilters = (search: FilterSearch): Filters => ({
   title: search.title ?? "",
   completed: search.completed ?? true,
   status: search.status?.split(",") ?? [],
@@ -71,12 +95,20 @@ export const viewOf = (search: ListSearch): View => ({
   assignee: search.assignee?.split(",") ?? [],
   label: search.label?.split(",") ?? [],
   cycle: search.cycle?.split(",") ?? [],
+  due: search.due?.split(",") ?? [],
   scope: search.scope ?? "",
 });
 
 /** The parameters of the URL for a view, without those that are as usual. */
 export const searchOf = (view: View): ListSearch =>
-  parseSearch({ ...view, ...Object.fromEntries(filterNames.map((name) => [name, view[name].join(",")])) });
+  parseSearch({ ...view, ...writeFilters(view) });
+
+export const writeFilters = (filters: Filters): Record<string, unknown> => ({
+  title: filters.title,
+  completed: filters.completed,
+  scope: filters.scope,
+  ...Object.fromEntries(filterNames.map((name) => [name, filters[name].join(",")])),
+});
 
 /** What the page of a work item has to know about the list that it was opened from. The same view is the same object. */
 export const useListOf = (view: View): ListSearch => {
@@ -85,12 +117,13 @@ export const useListOf = (view: View): ListSearch => {
 };
 
 /** The filters for the server. */
-export const filtersOf = (view: View) => ({
+export const filtersOf = (view: Filters) => ({
   ...(view.status.length > 0 && { status: view.status }),
   ...(view.priority.length > 0 && { priority: view.priority as Priority[] }),
   ...(view.assignee.length > 0 && { assignee: view.assignee }),
   ...(view.label.length > 0 && { label: view.label }),
   ...(view.cycle.length > 0 && { cycle: view.cycle }),
+  ...(view.due.length > 0 && { due: view.due as (keyof typeof dueDates)[] }),
   ...(view.scope && { scope: view.scope }),
   ...(view.title && { title: view.title }),
   ...(!view.completed && { completed: false }),

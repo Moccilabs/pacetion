@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, notFound, Outlet, redirect, type RouterHistory } from "@tanstack/react-router";
 import { ApiError, type Instance, type Project, type WorkItemDetails } from "./api/client";
-import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
+import { cycleProgressQuery, descriptionQuery, firstWorkspaceQuery, instanceQuery, importQuery, invitationQuery, meQuery, projectQuery, projectsQuery, resetLinkQuery, unsubscribeQuery, viewQuery, workItemDetailsQuery, workspaceQuery } from "./api/queries";
 import { PageLoading } from "./components/feedback";
 import { isDemo } from "./demo";
 import { PicturesProvider } from "./components/pictures";
@@ -39,6 +39,8 @@ import { SecurityScreen } from "./screens/settings/security";
 import { SetupScreen } from "./screens/setup";
 import { SignInScreen } from "./screens/sign-in";
 import { WorkItemScreen } from "./screens/work-item/item";
+import { isBuiltIn, parseViewSearch, type ViewSearch } from "./screens/views/settings";
+import { ViewsScreen } from "./screens/views/views";
 import { WorkItemsScreen } from "./screens/work-items/list";
 import { type ListSearch, parseSearch } from "./screens/work-items/view";
 import { UnsubscribeScreen } from "./screens/unsubscribe";
@@ -264,10 +266,10 @@ const projectsRoute = createRoute({
   },
 });
 
-type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/settings/projects/$project";
+type ProjectPage = "/$slug/projects/$project" | "/$slug/projects/$project/work-items" | "/$slug/projects/$project/cycles" | "/$slug/projects/$project/cycles/$cycle" | "/$slug/projects/$project/views" | "/$slug/projects/$project/views/$view" | "/$slug/settings/projects/$project";
 
 /** Returns the project. Its former identifiers also lead to it, and keep what the page shows. */
-async function requireProject({ queryClient }: Context, params: { slug: string; project: string; cycle?: string }, to: ProjectPage, search: ListSearch | CyclesSearch = {}) {
+async function requireProject({ queryClient }: Context, params: { slug: string; project: string; cycle?: string; view?: string }, to: ProjectPage, search: ListSearch | CyclesSearch | ViewSearch = {}) {
   let project: Project;
   try {
     project = await queryClient.fetchQuery(projectQuery(params.slug, params.project));
@@ -337,6 +339,37 @@ const completedCycleRoute = createRoute({
   component: function CompletedCycle() {
     const { user, workspace, project, cycle } = completedCycleRoute.useRouteContext();
     return <CompletedCycleScreen key={cycle.id} user={user} workspace={workspace} project={project} cycle={cycle} />;
+  },
+});
+
+const viewsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/views",
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: "/$slug/projects/$project/views/$view", params: { ...params, view: "all-work" }, replace: true });
+  },
+});
+
+const viewRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/projects/$project/views/$view",
+  validateSearch: parseViewSearch,
+  beforeLoad: async ({ context, params, search }) => {
+    const project = await requireProject(context, params, "/$slug/projects/$project/views/$view", search);
+    if (isBuiltIn(params.view)) return { project };
+    try {
+      await context.queryClient.fetchQuery(viewQuery(params.slug, project.id, params.view));
+    } catch (error) {
+      // 422: no ID.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 422)) throw notFound();
+      throw error;
+    }
+    return { project };
+  },
+  component: function View() {
+    const { user, workspace, project } = viewRoute.useRouteContext();
+    // The router keeps rejected parameters.
+    return <ViewsScreen key={project.id} user={user} workspace={workspace} project={project} view={viewRoute.useParams().view} search={parseViewSearch(viewRoute.useSearch())} />;
   },
 });
 
@@ -591,6 +624,8 @@ const routeTree = rootRoute.addChildren([
     workItemsRoute,
     cyclesRoute,
     completedCycleRoute,
+    viewsRoute,
+    viewRoute,
     workItemRoute,
     archiveRoute,
     inboxRoute,

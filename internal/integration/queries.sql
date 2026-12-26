@@ -97,7 +97,7 @@ ORDER BY id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: BeginExport :one
-UPDATE exports SET attempts = attempts + 1 WHERE workspace_id = @workspace_id AND id = @id AND state = 'running' RETURNING attempts;
+UPDATE exports SET attempts = attempts + 1 WHERE workspace_id = @workspace_id AND id = @id AND state = 'running' RETURNING attempts, requested_by;
 
 -- name: ReturnExportAttempt :exec
 -- An orderly shutdown is no failure of the export.

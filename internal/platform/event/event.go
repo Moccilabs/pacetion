@@ -123,6 +123,13 @@ const (
 	// subject is what the text belongs to, such as a work item.
 	DocumentUpdated Type = "document.updated"
 
+	// ViewCreated, ViewUpdated and ViewDeleted are about a saved view. Only its owner may learn of
+	// what happens to a personal one, which Event.PrivateTo says. Sharing a view, or making it
+	// personal, is an event for everyone, and has only the field visibility.
+	ViewCreated Type = "view.created"
+	ViewUpdated Type = "view.updated"
+	ViewDeleted Type = "view.deleted"
+
 	// ImportStarted, ImportCompleted and ImportFailed are about one file. What it creates has
 	// events of its own, which name the import in Event.ImportID.
 	ImportStarted   Type = "import.started"
@@ -190,9 +197,11 @@ type Event struct {
 	// OtherProjectID is set when the event also says something about another project. Then only
 	// people who see both may learn of it.
 	OtherProjectID uuid.UUID
-	ActorID        uuid.UUID // empty when the system acted
-	SubjectType    string
-	SubjectID      uuid.UUID
+	// PrivateTo is set when only this person may learn of it, whatever others may see in the project.
+	PrivateTo   uuid.UUID
+	ActorID     uuid.UUID // empty when the system acted
+	SubjectType string
+	SubjectID   uuid.UUID
 	// SubjectName is what people call the subject, for a Recorder that cannot look it up: because it
 	// is gone, or because Changes does not say it. It is not stored with the event.
 	SubjectName string
@@ -266,13 +275,13 @@ func (p *Publisher) Publish(ctx context.Context, tx pgx.Tx, events ...Event) err
 			version = &e.SubjectVersion
 		}
 		rows.Queue(`
-			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID), nullable(e.CycleID))
+			INSERT INTO events (id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, private_to)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+			id, e.WorkspaceID, nullable(e.ProjectID), e.Type, nullable(e.ActorID), e.SubjectType, e.SubjectID, version, changes, nullable(e.CauseID), e.Depth, nullable(e.ImportID), nullable(e.OtherProjectID), nullable(e.CycleID), nullable(e.PrivateTo))
 		// A page loads the same again, however many work items an import has added to it.
 		if about := (topic{e.ImportID, e.ProjectID, e.Type}); !quiet && (e.ImportID == uuid.Nil || !told[about]) {
 			told[about] = true
-			signal, err := json.Marshal(Signal{ID: id, WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, OtherProjectID: e.OtherProjectID, Type: e.Type, SubjectID: e.SubjectID})
+			signal, err := json.Marshal(Signal{ID: id, WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID, OtherProjectID: e.OtherProjectID, Type: e.Type, SubjectID: e.SubjectID, UserID: e.PrivateTo})
 			if err != nil {
 				return err
 			}
@@ -375,12 +384,12 @@ func RecordChanges(ctx context.Context, tx pgx.Tx, t InstanceType, actorID uuid.
 
 func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	var e Event
-	var projectID, actorID, causeID, importID, otherProjectID, cycleID *uuid.UUID
+	var projectID, actorID, causeID, importID, otherProjectID, cycleID, privateTo *uuid.UUID
 	var version *int32
 	err := tx.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, created_at
+		SELECT id, workspace_id, project_id, type, actor_id, subject_type, subject_id, subject_version, changes, cause_id, depth, import_id, other_project_id, cycle_id, private_to, created_at
 		FROM events WHERE id = $1`, id).
-		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &cycleID, &e.CreatedAt)
+		Scan(&e.ID, &e.WorkspaceID, &projectID, &e.Type, &actorID, &e.SubjectType, &e.SubjectID, &version, &e.Changes, &causeID, &e.Depth, &importID, &otherProjectID, &cycleID, &privateTo, &e.CreatedAt)
 	if projectID != nil {
 		e.ProjectID = *projectID
 	}
@@ -398,6 +407,9 @@ func load(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Event, error) {
 	}
 	if cycleID != nil {
 		e.CycleID = *cycleID
+	}
+	if privateTo != nil {
+		e.PrivateTo = *privateTo
 	}
 	if version != nil {
 		e.SubjectVersion = *version

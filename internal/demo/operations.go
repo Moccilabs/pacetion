@@ -114,6 +114,12 @@ var Operations = map[string]bool{
 	"get-cycle-progress": true,
 	"complete-cycle":     true,
 
+	"list-views":  true,
+	"create-view": true,
+	"get-view":    true,
+	"update-view": true,
+	"delete-view": true,
+
 	"list-work-items":         true,
 	"list-work-item-groups":   true,
 	"search-work-items":       true,

@@ -17,6 +17,7 @@ import (
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/event"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/worklist"
 	"github.com/Moccilabs/pacetion/internal/readmodel/store"
 )
 
@@ -102,9 +103,9 @@ type workItemRefsOutput struct {
 
 type neighborsInput struct {
 	WorkItemPath
-	WorkItemFilters
+	worklist.Filters
+	worklist.Order
 	GroupBy string `query:"group_by" enum:"status,priority,assignee,cycle,none" default:"status"`
-	Sort    string `query:"sort" enum:"due_date,priority,created,updated,manual" default:"due_date"`
 }
 
 type neighborsBody struct {
@@ -245,10 +246,10 @@ func (s *Service) listLinks(ctx context.Context, actor authz.Actor, in *listLink
 
 func (s *Service) neighbors(ctx context.Context, actor authz.Actor, in *neighborsInput) (body neighborsBody, err error) {
 	params := store.PlaceWorkItemParams{
-		WorkspaceID: actor.WorkspaceID, GroupBy: in.GroupBy, Sort: in.Sort, Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
-		Title: in.Title, Completed: in.Completed,
+		WorkspaceID: actor.WorkspaceID, GroupBy: in.GroupBy, Sort: in.Sort, Descending: in.Descending(), Due: filled(in.Due), Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
+		Title: in.Title, Completed: !in.Completed.Not,
 	}
-	if params.Assignees, params.Unassigned, err = in.assignees(); err != nil {
+	if err := checkFilters(&in.Filters); err != nil {
 		return body, err
 	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
@@ -261,16 +262,12 @@ func (s *Service) neighbors(ctx context.Context, actor authz.Actor, in *neighbor
 			return httpapi.NotFound() // no list has it
 		}
 		params.ProjectID, params.WorkItemID = item.ProjectID, item.ID
-		cycles, err := in.cycles(ctx, q, actor.WorkspaceID, item.ProjectID)
+		f, err := findFilters(ctx, q, actor, item.ProjectID, &in.Filters)
 		if err != nil {
 			return err
 		}
-		params.Cycles, params.NoCycle, params.OnlyIds = cycles.ids, cycles.none, cycles.only
-		calendar, err := q.GetCalendar(ctx, actor.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		params.Today = calendar.Today
+		params.Assignees, params.Unassigned, params.Cycles, params.NoCycle, params.OnlyIds = f.people, f.nobody, f.cycles, f.noCycle, f.only
+		params.Today, params.WeekStart = f.calendar.Today, f.calendar.WeekStart
 		row, err := q.PlaceWorkItem(ctx, params)
 		if err != nil {
 			return err

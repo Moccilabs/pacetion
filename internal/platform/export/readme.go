@@ -10,7 +10,7 @@ import (
 )
 
 // writeReadme explains the files to whoever opens the ZIP file.
-func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file, missing []string) error {
+func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file, withheld, missing []string) error {
 	line := func(format string, args ...any) { fmt.Fprintf(w, format+"\r\n", args...) } // some editors on Windows need both
 	line("PACETION WORKSPACE EXPORT")
 	line("")
@@ -67,6 +67,9 @@ func (r *Registry) writeReadme(w *bufio.Writer, at time.Time, files []file, miss
 	line("NOT IN THE EXPORT")
 	line("")
 	line("Passwords, sessions and anything else that lets someone sign in.")
+	for _, text := range withheld {
+		line("%s, which only these people can see.", text)
+	}
 	for _, name := range slices.Sorted(maps.Keys(r.skipped)) {
 		line("%s: %s", name, r.skipped[name])
 	}

@@ -252,6 +252,29 @@ export const cycleProgressQuery = (slug: string, project: string, cycle: string)
       (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/cycles/{cycle}/progress", { params: { path: { slug, project, cycle } }, signal })).data!,
   });
 
+/** Everything about the saved views of a workspace, or of one project. */
+export const viewsKey = (slug: string, ...project: [] | [string]) => ["workspaces", "views", slug, ...project];
+
+const viewsQuery = (slug: string, project: string) =>
+  infiniteQueryOptions({
+    queryKey: [...viewsKey(slug, project), "list"],
+    queryFn: async ({ signal, pageParam }) => {
+      const query = { limit: 100, ...(pageParam && { cursor: pageParam }) };
+      return (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/views", { params: { path: { slug, project }, query }, signal })).data!;
+    },
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next_cursor,
+  });
+
+/** All views of a project that the user may see: their own and the shared ones. */
+export const useAllViews = (slug: string, project: string) => useAllPages(useInfiniteQuery(viewsQuery(slug, project)));
+
+export const viewQuery = (slug: string, project: string, view: string) =>
+  queryOptions({
+    queryKey: [...viewsKey(slug, project), "one", view],
+    queryFn: async ({ signal }) => (await api.GET("/api/v1/workspaces/{slug}/projects/{project}/views/{view}", { params: { path: { slug, project, view } }, signal })).data!.view,
+  });
+
 export type ArchiveTab = "all" | "projects" | "work-items";
 
 export const archiveKey = (slug: string) => ["workspaces", "archive", slug];

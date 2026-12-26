@@ -14,7 +14,7 @@ import { count } from "../../time";
 import type { Change } from "../work-items/changes";
 import { Assignee, CycleIcon, LabelPills, NoAccount, PriorityIcon, refStatus, StatusIcon } from "../work-items/fields";
 import { AssigneePicker, CyclePicker, DueDatePicker, LabelPicker, PriorityPicker, StatusPicker } from "../work-items/pickers";
-import { dayOf, fullDate, priorities, today } from "../work-items/view";
+import { dayOf, fullDate, maxEstimate, priorities, today } from "../work-items/view";
 import { ItemLink } from "./item-link";
 import { ItemSearch } from "./item-search";
 
@@ -200,8 +200,6 @@ const Property = ({ name, value: words, shown, readOnly, children }: PropertyPro
     )}
   </Row>
 );
-
-const maxEstimate = 100;
 
 function EstimatePicker({ value: points, onPick }: { value: number | undefined; onPick: (points: number | undefined) => void }) {
   const [typed, setTyped] = useState(points === undefined ? "" : String(points));

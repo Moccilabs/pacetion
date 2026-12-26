@@ -1,5 +1,5 @@
-// Package planning owns cycles: the fixed periods of work in a project. Which work items belong
-// to a cycle is written by the module workitem.
+// Package planning owns cycles, the fixed periods of work in a project, and saved views of its work
+// items. Which work items belong to a cycle is written by the module workitem.
 package planning
 
 import (
@@ -44,6 +44,7 @@ type Users interface {
 type Projects interface {
 	Find(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ref string) (uuid.UUID, error)
 	Identifier(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (string, error)
+	Hold(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
 	HoldAlone(ctx context.Context, tx pgx.Tx, workspaceID, projectID uuid.UUID) (identifier string, err error)
 	WithAccess(ctx context.Context, tx pgx.Tx, actor authz.Actor) (authz.Actor, error)
 }
@@ -68,7 +69,7 @@ type Results interface {
 	ResultLead(cycleID uuid.UUID, result []byte) (id *uuid.UUID, name string, err error)
 }
 
-// Service manages cycles.
+// Service manages cycles and saved views.
 type Service struct {
 	db         *tenancy.DB
 	events     *event.Publisher

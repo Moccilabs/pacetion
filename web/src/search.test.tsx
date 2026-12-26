@@ -95,7 +95,7 @@ describe("the empty field", () => {
     await dialog.findByText("Recently opened");
     expect(rows()).toEqual([
       ["Recently opened", "*Ship it"],
-      ["Actions", "Create work item", "Go to Cycles", "Go to Home", "Go to Projects", "Go to Settings"],
+      ["Actions", "Create work item", "Go to Cycles", "Go to Views", "Go to Home", "Go to Projects", "Go to Settings"],
     ]);
     await userEvent.type(field(), "empty");
     await userEvent.click(await dialog.findByRole("option", { name: /Onboarding/ }));

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -15,100 +16,69 @@ import (
 
 	"github.com/Moccilabs/pacetion/internal/platform/authz"
 	"github.com/Moccilabs/pacetion/internal/platform/httpapi"
+	"github.com/Moccilabs/pacetion/internal/platform/worklist"
 	"github.com/Moccilabs/pacetion/internal/readmodel/store"
 )
 
 const (
-	// nobody stands for work items without an assignee, in filters and as the key of a group.
-	nobody = "none"
+	// nobody stands for work items without an assignee, as the key of a group.
+	nobody = worklist.Nobody
 	// noCycle does the same for work items without a cycle.
-	noCycle = "none"
-	// activeCycle stands for the cycle that is active now, or several if one has not been completed.
-	activeCycle = "active"
-	// addedLate stands for work items that came into a cycle after its first day.
-	addedLate = "added"
+	noCycle = worklist.NoCycle
 )
 
-// WorkItemFilters are the same for the list and its groups.
-type WorkItemFilters struct {
-	Status    []uuid.UUID `query:"status" nullable:"false" maxItems:"100" doc:"Only work items with one of these statuses."`
-	Priority  []string    `query:"priority" nullable:"false" enum:"none,low,medium,high,urgent" maxItems:"5"`
-	Assignee  []string    `query:"assignee" nullable:"false" maxItems:"100" doc:"IDs of people, or none for work items of nobody."`
-	Label     []uuid.UUID `query:"label" nullable:"false" maxItems:"100" doc:"Only work items with at least one of these labels."`
-	Cycle     []string    `query:"cycle" nullable:"false" maxItems:"100" doc:"IDs of cycles, active for the cycle that is active now, or none for work items without a cycle."`
-	Scope     string      `query:"scope" maxLength:"100" doc:"Together with the ID of one cycle in cycle: added for the work items that came into it after its first day, or the ID of the earlier cycle that they were carried over from."`
-	Title     string      `query:"title" maxLength:"255" pattern:"^[^\\p{Cc}]*$" patternDescription:"text on one line" doc:"Part of the title."`
-	Completed bool        `query:"completed" default:"true" doc:"Whether work items in a status that means done are listed too."`
-}
-
-// assignees splits the filter into people and nobody.
-func (in *WorkItemFilters) assignees() (ids []uuid.UUID, unassigned bool, err error) {
-	ids = []uuid.UUID{}
-	for _, value := range in.Assignee {
-		if value == nobody {
-			unassigned = true
-			continue
-		}
-		id, err := uuid.Parse(value)
-		if err != nil {
-			return nil, false, invalidQuery("assignee", "expected the ID of a person or none")
-		}
-		ids = append(ids, id)
+// checkFilters returns a 422 for filters that no list understands.
+func checkFilters(in *worklist.Filters) error {
+	var invalid *worklist.Invalid
+	if err := in.Check(); errors.As(err, &invalid) {
+		return invalidQuery(invalid.Filter, invalid.Message)
+	} else if err != nil {
+		return err
 	}
-	return ids, unassigned, nil
+	return nil
 }
 
-// cycleFilter is the filters about cycles in the form that the queries need.
-type cycleFilter struct {
-	ids []uuid.UUID
-	// none also lets work items without a cycle through.
-	none bool
+// foundFilters is what filters stand for right now, in the form that the queries need.
+type foundFilters struct {
+	people []uuid.UUID
+	// nobody also lets work items without an assignee through, and noCycle those without a cycle.
+	nobody, noCycle bool
+	cycles          []uuid.UUID
 	// only are the work items that the filter scope leaves. nil means all.
-	only []uuid.UUID
+	only     []uuid.UUID
+	calendar store.GetCalendarRow
 }
 
-// cycles looks up what the filters about cycles stand for right now.
-func (in *WorkItemFilters) cycles(ctx context.Context, q *store.Queries, workspaceID, projectID uuid.UUID) (f cycleFilter, err error) {
-	f.ids = []uuid.UUID{}
-	for _, value := range in.Cycle {
-		switch value {
-		case noCycle:
-			f.none = true
-		case activeCycle:
-			calendar, err := q.GetCalendar(ctx, workspaceID)
-			if err != nil {
-				return f, err
-			}
-			active, err := q.ListActiveCycleIDs(ctx, store.ListActiveCycleIDsParams{WorkspaceID: workspaceID, ProjectID: projectID, Today: calendar.Today})
-			if err != nil {
-				return f, err
-			}
-			// The empty ID finds nothing when there is no active cycle. No ID at all would find everything.
-			f.ids = append(append(f.ids, uuid.Nil), active...)
-		default:
-			id, err := uuid.Parse(value)
-			if err != nil {
-				return f, invalidQuery("cycle", "expected the ID of a cycle, active or none")
-			}
-			f.ids = append(f.ids, id)
+// findFilters looks up what the filters stand for when this actor asks.
+func findFilters(ctx context.Context, q *store.Queries, actor authz.Actor, projectID uuid.UUID, in *worklist.Filters) (f foundFilters, err error) {
+	if f.people, f.nobody, err = in.People(actor.UserID); err != nil {
+		return f, err
+	}
+	cycles, err := in.Cycles()
+	if err != nil {
+		return f, err
+	}
+	f.cycles, f.noCycle = cycles.IDs, cycles.None
+	if f.calendar, err = q.GetCalendar(ctx, actor.WorkspaceID); err != nil {
+		return f, err
+	}
+	if cycles.Active {
+		active, err := q.ListActiveCycleIDs(ctx, store.ListActiveCycleIDsParams{WorkspaceID: actor.WorkspaceID, ProjectID: projectID, Today: f.calendar.Today})
+		if err != nil {
+			return f, err
 		}
+		// The empty ID finds nothing when there is no active cycle. No ID at all would find everything.
+		f.cycles = append(append(f.cycles, uuid.Nil), active...)
 	}
 	if in.Scope == "" {
 		return f, nil
 	}
-	if len(in.Cycle) != 1 || len(f.ids) != 1 {
-		return f, invalidQuery("scope", "send the ID of one cycle with it")
-	}
-	from, err := uuid.Parse(in.Scope)
-	if err != nil && in.Scope != addedLate {
-		return f, invalidQuery("scope", "expected added or the ID of a cycle")
-	}
-	calendar, err := q.GetCalendar(ctx, workspaceID)
+	from, err := in.CarriedFrom()
 	if err != nil {
 		return f, err
 	}
-	changes, err := readScopeChanges(ctx, q, workspaceID, f.ids[0], calendar.Timezone)
-	if f.only = changes.added; in.Scope != addedLate {
+	changes, err := readScopeChanges(ctx, q, actor.WorkspaceID, cycles.IDs[0], f.calendar.Timezone)
+	if f.only = changes.added; in.Scope != worklist.AddedLate {
 		f.only = filled(changes.carried[from])
 	}
 	return f, err
@@ -129,11 +99,11 @@ func filled[T any](list []T) []T {
 type listWorkItemsInput struct {
 	Slug    string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	Project string `path:"project" maxLength:"200" doc:"The ID of the project, or any identifier that it has or had."`
-	WorkItemFilters
+	worklist.Filters
+	worklist.Order
 	GroupBy string `query:"group_by" enum:"status,priority,assignee,cycle" doc:"Together with group: only one group of the list."`
 	Group   string `query:"group" maxLength:"100" doc:"The key of a group from list-work-item-groups."`
 	Parent  string `query:"parent" format:"uuid" doc:"Only the sub-tasks of the work item with this ID."`
-	Sort    string `query:"sort" enum:"due_date,priority,created,updated,manual" default:"due_date" doc:"Work items without a due date come last, urgent ones and those created or updated last come first."`
 	Cursor  string `query:"cursor" maxLength:"2000" doc:"next_cursor of the previous page. It belongs to one order."`
 	Limit   int    `query:"limit" minimum:"1" maximum:"100" default:"50"`
 }
@@ -180,19 +150,27 @@ type workItemListOutput struct {
 type groupWorkItemsInput struct {
 	Slug    string `path:"slug" maxLength:"200" doc:"The workspace's part of the URL."`
 	Project string `path:"project" maxLength:"200" doc:"The ID of the project, or any identifier that it has or had."`
-	WorkItemFilters
+	worklist.Filters
 	GroupBy string `query:"group_by" enum:"status,priority,assignee,cycle,label" default:"status" doc:"A work item with several labels counts for each of them."`
 }
 
 type workItemGroupBody struct {
-	Key   string `json:"key" doc:"The ID of the status, person, cycle or label, the priority, or none for work items of nobody and those without a cycle."`
-	Name  string `json:"name" doc:"Empty for nobody and for no cycle."`
-	Count int    `json:"count"`
+	Key      string `json:"key" doc:"The ID of the status, person, cycle or label, the priority, or none for work items of nobody and those without a cycle."`
+	Name     string `json:"name" doc:"Empty for nobody and for no cycle."`
+	Count    int    `json:"count"`
+	Estimate int    `json:"estimate" doc:"The sum of the estimates, in points."`
+}
+
+type missingFilterBody struct {
+	Filter string `json:"filter" enum:"status,assignee,label,cycle,scope" doc:"The name of the filter."`
+	Value  string `json:"value" doc:"The ID that stands for nothing any more, or for nothing that the signed-in user may know about."`
 }
 
 type workItemGroupsBody struct {
 	Groups []workItemGroupBody `json:"groups" nullable:"false" doc:"Only those with work items, in the order in which to show them."`
 	Total  int                 `json:"total" doc:"How many work items the project has, whatever the filters."`
+	// The page of a view explains with it why nothing matches.
+	Missing []missingFilterBody `json:"missing" nullable:"false" doc:"The values of the filters that find nothing, because what they stand for was deleted or is hidden from the signed-in user."`
 }
 
 type workItemGroupsOutput struct {
@@ -314,16 +292,21 @@ func (in *listWorkItemsInput) only(q *store.ListWorkItemsParams) error {
 }
 
 func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *listWorkItemsInput) (body workItemListBody, err error) {
-	after, err := parsePosition(in.Cursor, in.Sort)
+	// A cursor belongs to one order in one direction.
+	sort := in.Sort
+	if in.Descending() {
+		sort += " desc"
+	}
+	after, err := parsePosition(in.Cursor, sort)
 	if err != nil {
 		return body, err
 	}
 	params := store.ListWorkItemsParams{
-		WorkspaceID: actor.WorkspaceID, Sort: in.Sort, Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
-		Title: in.Title, Completed: in.Completed, MaxRows: int32(in.Limit + 1),
+		WorkspaceID: actor.WorkspaceID, Sort: in.Sort, Descending: in.Descending(), Due: filled(in.Due), Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
+		Title: in.Title, Completed: !in.Completed.Not, MaxRows: int32(in.Limit + 1),
 		HasCursor: in.Cursor != "", AfterNumber: after.Number, AfterText: after.Text, AfterID: after.ID,
 	}
-	if params.Assignees, params.Unassigned, err = in.assignees(); err != nil {
+	if err := checkFilters(&in.Filters); err != nil {
 		return body, err
 	}
 	if err := in.only(&params); err != nil {
@@ -343,11 +326,12 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 			return err
 		}
 		params.ProjectID = p.ID
-		cycles, err := in.cycles(ctx, q, actor.WorkspaceID, p.ID)
+		f, err := findFilters(ctx, q, actor, p.ID, &in.Filters)
 		if err != nil {
 			return err
 		}
-		params.Cycles, params.NoCycle, params.OnlyIds = cycles.ids, cycles.none, cycles.only
+		params.Assignees, params.Unassigned, params.Cycles, params.NoCycle, params.OnlyIds = f.people, f.nobody, f.cycles, f.noCycle, f.only
+		params.Today, params.WeekStart = f.calendar.Today, f.calendar.WeekStart
 		rows, err := q.ListWorkItems(ctx, params)
 		if err != nil {
 			return err
@@ -355,7 +339,7 @@ func (s *Service) listWorkItems(ctx context.Context, actor authz.Actor, in *list
 		if len(rows) > in.Limit {
 			rows = rows[:in.Limit]
 			last := rows[in.Limit-1]
-			if body.NextCursor, err = (position{Sort: in.Sort, Number: last.NumberKey, Text: last.TextKey, ID: last.ID}).cursor(); err != nil {
+			if body.NextCursor, err = (position{Sort: sort, Number: last.NumberKey, Text: last.TextKey, ID: last.ID}).cursor(); err != nil {
 				return err
 			}
 		}
@@ -389,10 +373,10 @@ func toWorkItem(actor authz.Actor, p store.FindProjectRow, row store.ListWorkIte
 
 func (s *Service) groupWorkItems(ctx context.Context, actor authz.Actor, in *groupWorkItemsInput) (body workItemGroupsBody, err error) {
 	params := store.GroupWorkItemsParams{
-		WorkspaceID: actor.WorkspaceID, GroupBy: in.GroupBy, Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
-		Title: in.Title, Completed: in.Completed,
+		WorkspaceID: actor.WorkspaceID, GroupBy: in.GroupBy, Due: filled(in.Due), Statuses: filled(in.Status), Priorities: filled(in.Priority), Labels: filled(in.Label),
+		Title: in.Title, Completed: !in.Completed.Not,
 	}
-	if params.Assignees, params.Unassigned, err = in.assignees(); err != nil {
+	if err := checkFilters(&in.Filters); err != nil {
 		return body, err
 	}
 	err = s.db.InWorkspace(ctx, actor.WorkspaceID, func(tx pgx.Tx) error {
@@ -402,26 +386,26 @@ func (s *Service) groupWorkItems(ctx context.Context, actor authz.Actor, in *gro
 			return err
 		}
 		params.ProjectID = p.ID
-		cycles, err := in.cycles(ctx, q, actor.WorkspaceID, p.ID)
+		f, err := findFilters(ctx, q, actor, p.ID, &in.Filters)
 		if err != nil {
 			return err
 		}
-		params.Cycles, params.NoCycle, params.OnlyIds = cycles.ids, cycles.none, cycles.only
-		calendar, err := q.GetCalendar(ctx, actor.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		params.Today = calendar.Today
+		params.Assignees, params.Unassigned, params.Cycles, params.NoCycle, params.OnlyIds = f.people, f.nobody, f.cycles, f.noCycle, f.only
+		params.Today, params.WeekStart = f.calendar.Today, f.calendar.WeekStart
 		rows, err := q.GroupWorkItems(ctx, params)
 		if err != nil {
 			return err
 		}
 		body.Groups = make([]workItemGroupBody, len(rows))
 		for n, row := range rows {
-			body.Groups[n] = workItemGroupBody{Key: row.Key, Name: row.Name, Count: int(row.Items)}
+			body.Groups[n] = workItemGroupBody{Key: row.Key, Name: row.Name, Count: int(row.Items), Estimate: int(row.Points)}
 		}
 		total, err := q.CountWorkItems(ctx, store.CountWorkItemsParams{WorkspaceID: actor.WorkspaceID, ProjectID: p.ID})
 		body.Total = int(total)
+		if err != nil {
+			return err
+		}
+		body.Missing, err = missingFilters(ctx, q, actor, p.ID, &in.Filters)
 		return err
 	})
 	return body, err

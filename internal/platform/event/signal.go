@@ -36,22 +36,24 @@ type Signal struct {
 	OtherProjectID uuid.UUID `json:"other_project_id,omitzero"`
 	Type           Type      `json:"type"`
 	SubjectID      uuid.UUID `json:"subject_id,omitzero"`
-	// UserID is set when only this person may learn of it: SessionEnded and InboxChanged.
+	// UserID is set when only this person may learn of it: SessionEnded, InboxChanged and events with
+	// Event.PrivateTo.
 	UserID uuid.UUID `json:"user_id,omitzero"`
 }
 
-// Since returns one signal for every type and projects of the events from the last moments. They
+// Since returns one signal for every type, projects and person of the events from the last moments. They
 // have no ID and no subject. tx must be opened with tenancy.InWorkspace.
 func Since(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, ago time.Duration) ([]Signal, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT type, coalesce(project_id, '00000000-0000-0000-0000-000000000000'), coalesce(other_project_id, '00000000-0000-0000-0000-000000000000') FROM events
+		SELECT DISTINCT type, coalesce(project_id, '00000000-0000-0000-0000-000000000000'), coalesce(other_project_id, '00000000-0000-0000-0000-000000000000'),
+			coalesce(private_to, '00000000-0000-0000-0000-000000000000') FROM events
 		WHERE workspace_id = $1 AND created_at > now() - $2::interval`, workspaceID, ago)
 	if err != nil {
 		return nil, err
 	}
 	signals, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Signal, error) {
 		s := Signal{WorkspaceID: workspaceID}
-		err := row.Scan(&s.Type, &s.ProjectID, &s.OtherProjectID)
+		err := row.Scan(&s.Type, &s.ProjectID, &s.OtherProjectID, &s.UserID)
 		return s, err
 	})
 	if err != nil {
